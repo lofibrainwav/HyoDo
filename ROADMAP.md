@@ -5,19 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.22.9 is the latest published release (2026-11-29 UTC). Its published
-files, attestations and installation were independently verified. The
-official readback remains failed on a description link; see
-[`docs/releases/4.22.9.md`](docs/releases/4.22.9.md). Prior release receipts
-remain under `docs/releases/`.
+HyoDo 4.22.10 is the latest published release (2026-11-29 UTC). All nine
+release-chain steps were observed, including PyPI provenance and install
+readback; see the [4.22.10 receipt](docs/releases/4.22.10.md). The official
+4.22.9 readback failed on a description link and remains recorded in the
+[4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.22.9 is the latest published release.
-HyoDo 4.22.10 is the current release target recorded by VERSION, not yet
-published. See the [previous release receipt](docs/releases/4.22.9.md) for
-publication evidence and the [candidate notes](docs/releases/4.22.10.md) for
-the new target.
+HyoDo 4.22.10 is the latest published release.
+HyoDo 4.22.10 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/4.22.10.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -49,10 +47,11 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 4.22.10 (release candidate)
+### 4.22.10 (released 2026-11-29 UTC)
 
-Correct the Factory documentation link in PyPI metadata and enforce the
-description check before upload. This does not change runtime behavior.
+The Factory documentation link in PyPI metadata is pinned to the release
+tag. Both archives passed the description check before upload and the
+official readback passed after publication. Runtime behavior is unchanged.
 
 ### 4.22.9 (published 2026-11-29 UTC; official readback failed)
 
