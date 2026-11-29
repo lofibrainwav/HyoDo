@@ -80,10 +80,14 @@ def test_history_persistence_is_separate_from_gate_status(
 ) -> None:
     monkeypatch.setenv(GATES_TRUST_ENV_VAR, "1")
     _gates(tmp_path)
-    monkeypatch.setattr("hyodo.cli.main.append_history_receipt", lambda *a, **k: persisted)
+    if not persisted:
+        (tmp_path / ".hyodo/history.jsonl").mkdir()
     evidence = collect_dashboard_evidence(tmp_path)
     assert evidence["gates"]["smoke"]["status"] == "PASS"
-    assert evidence["history_receipt"]["persistence"] == ("OBSERVED" if persisted else "UNOBSERVED")
+    history = evidence["history_receipt"]
+    assert isinstance(history, dict)
+    assert history["persistence"] == ("OBSERVED" if persisted else "UNOBSERVED")
+    assert ("entry_digest" in history) is persisted
 
 
 @pytest.mark.parametrize("missing", [0, 1])

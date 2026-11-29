@@ -185,6 +185,7 @@ class UserGateResult:
     pillar: str
     status: str
     message: str
+    execution_observed: bool = False
 
 
 def load_gates_config(root: Path) -> GatesConfig | None:
@@ -992,21 +993,35 @@ def _run_one_gate(gate: UserGate, root: Path, *, verbose: bool) -> UserGateResul
         return UserGateResult(gate.name, gate.pillar, "SKIP", f"{binary} not installed")
     except subprocess.TimeoutExpired as exc:
         return UserGateResult(
-            gate.name, gate.pillar, "FAIL", _timeout_message(exc.stdout, exc.stderr)
+            gate.name,
+            gate.pillar,
+            "FAIL",
+            _timeout_message(exc.stdout, exc.stderr),
+            execution_observed=True,
         )
 
     if completed.returncode == 0:
         message = _tail(completed.stdout) if verbose else ""
-        return UserGateResult(gate.name, gate.pillar, "PASS", message or "ok")
+        return UserGateResult(
+            gate.name, gate.pillar, "PASS", message or "ok", execution_observed=True
+        )
 
     message = _failure_message(completed.stdout, completed.stderr)
     if completed.returncode in gate.unobserved_exit_codes:
         detail = f"UNOBSERVED (exit code {completed.returncode})"
         return UserGateResult(
-            gate.name, gate.pillar, "SKIP", f"{detail}: {message}" if message else detail
+            gate.name,
+            gate.pillar,
+            "SKIP",
+            f"{detail}: {message}" if message else detail,
+            execution_observed=True,
         )
     return UserGateResult(
-        gate.name, gate.pillar, "FAIL", message or f"exit code {completed.returncode}"
+        gate.name,
+        gate.pillar,
+        "FAIL",
+        message or f"exit code {completed.returncode}",
+        execution_observed=True,
     )
 
 

@@ -32,8 +32,13 @@ content-identity guarantee.
 
 Dashboard evidence adds `history_receipt.persistence`:
 
-- `OBSERVED`: `append_history_receipt` returned success for this collection.
-- `UNOBSERVED`: it reported failure; the existing warning is also emitted.
+- `OBSERVED`: this collection's history row was written and read back from
+  the regular ledger under the checkout pinned before measurement, without
+  following ledger path links. Readback verifies the exact JSON bytes at a
+  line boundary and the terminating LF. The sibling `entry_digest` is the
+  `sha256:` digest of those UTF-8 JSON bytes, excluding the line ending.
+- `UNOBSERVED`: the append could not be confirmed, including on platforms
+  without descriptor-relative no-follow I/O. The existing warning is emitted.
 
 This records append success separately from the actual gate results. A failed
 append does not rewrite a passing command into a failed command. Nor may a
@@ -41,6 +46,26 @@ passing gate be used as proof that its receipt was stored. Append success is
 not a guarantee of disk durability, independent attestation, host consumption,
 or execution authority. Historical rows and the pinned history schema are
 unchanged.
+
+The Eternity lens export can cite this single row as `local:history-append`
+(with a numeric suffix if a user gate has the same name). The row binds each
+gate's explicit pillar (`null` for an unattributed gate) and execution marker.
+At least one `PASS` or `FAIL` must come from a process that actually started;
+configuration diagnostics, launch errors, and missing markers do not qualify.
+The dashboard samples target revision and dirty state before and after running
+gates. It checks that the requested path still names the original checkout
+before the append and when finalizing the evidence. Stable path aliases are
+accepted. History writes and metrics require a matching descriptor acquired
+before the gates ran; an unavailable descriptor does not prevent independently
+binding gate evidence to a stable checkout. If checkout identity cannot be
+confirmed, the dashboard withholds target binding and historical metrics, even
+if a replacement has the same commit and dirty state. A changed revision or
+dirty state also withholds the revision binding. These checks are not an atomic
+snapshot and cannot rule out changes restored between checks or changes after
+certification. The exporter checks the dashboard schema version, canonical gate
+statuses and pillars, measurement timestamp, clean target binding, gate
+execution, and digest consistency from the envelope. It reads no ledger and
+makes no claim about other rows or the trustworthiness of an unsigned envelope.
 
 ## MCP reader roots and runtime aliases
 
