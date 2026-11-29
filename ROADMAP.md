@@ -5,19 +5,18 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.22.8 is the latest published release (2026-11-26 UTC). Its signed
-tag, GitHub Release, SBOM, PyPI provenance and install smoke are measured
-9/9 OBSERVED in `docs/releases/4.22.8.md`. The prior 4.22.7 release is
-separately sealed in `docs/releases/4.22.7.md`. The earlier 4.22.2 package
-was published, but its in-repository release-chain receipt has not been
-reconciled. Prior release receipts remain under `docs/releases/`.
+HyoDo 4.22.9 is the latest published release (2026-11-29 UTC). Its published
+files, attestations and installation were independently verified. The
+official readback remains failed on a description link; see
+[`docs/releases/4.22.9.md`](docs/releases/4.22.9.md). Prior release receipts
+remain under `docs/releases/`.
 
 ## Current release
 
-HyoDo 4.22.8 is the latest published release.
-HyoDo 4.22.9 is the current release target recorded by VERSION, not yet
-published. See the [previous release receipt](docs/releases/4.22.8.md) for
-publication evidence and the [candidate notes](docs/releases/4.22.9.md) for
+HyoDo 4.22.9 is the latest published release.
+HyoDo 4.22.10 is the current release target recorded by VERSION, not yet
+published. See the [previous release receipt](docs/releases/4.22.9.md) for
+publication evidence and the [candidate notes](docs/releases/4.22.10.md) for
 the new target.
 HyoDo 4.21.2
 remains an incomplete immutable
@@ -50,7 +49,12 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 4.22.9 (release candidate)
+### 4.22.10 (release candidate)
+
+Correct the Factory documentation link in PyPI metadata and enforce the
+description check before upload. This does not change runtime behavior.
+
+### 4.22.9 (published 2026-11-29 UTC; official readback failed)
 
 Bind the Eternity receipt to the current run's verified local history row
 without suppressing independently valid gate evidence when history I/O is
