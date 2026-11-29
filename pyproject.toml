@@ -86,7 +86,7 @@ dev = [
     "mcp>=1.27,<3",
     # Capped: generate_sbom.py depends on the `environment` CLI surface
     # (--output-reproducible, --pyproject, --mc-type); re-validate before a major bump.
-    "cyclonedx-bom>=7.0,<9",
+    "cyclonedx-bom>=7.0,<10",
 ]
 mcp = [
     "mcp>=1.27,<3",
