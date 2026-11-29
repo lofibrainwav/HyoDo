@@ -5,6 +5,21 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.22.9] - 2026-11-29
+
+### Fixed
+
+- Dashboard evidence can link Eternity to the verified JSONL row appended by
+  the current run. A replaced checkout, partial row, redirected ledger, or
+  malformed envelope cannot support that claim.
+- A failed history append or unavailable descriptor does not erase gate
+  evidence independently bound to the same clean checkout.
+
+### Documentation
+
+- The source-only Factory Developer Preview includes a reproducible quickstart.
+  Factory remains outside the PyPI package.
+
 ## [4.22.8] - 2026-11-26
 
 ### Fixed

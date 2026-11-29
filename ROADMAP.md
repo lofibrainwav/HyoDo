@@ -15,8 +15,10 @@ reconciled. Prior release receipts remain under `docs/releases/`.
 ## Current release
 
 HyoDo 4.22.8 is the latest published release.
-HyoDo 4.22.8 is the current release target recorded by VERSION, now published.
-See [the release receipt](docs/releases/4.22.8.md) for publication evidence.
+HyoDo 4.22.9 is the current release target recorded by VERSION, not yet
+published. See the [previous release receipt](docs/releases/4.22.8.md) for
+publication evidence and the [candidate notes](docs/releases/4.22.9.md) for
+the new target.
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -47,6 +49,12 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.22.9 (release candidate)
+
+Bind the Eternity receipt to the current run's verified local history row
+without suppressing independently valid gate evidence when history I/O is
+unavailable. The Factory Developer Preview remains source-only.
 
 ### 4.22.8 (released 2026-11-26 UTC)
 
