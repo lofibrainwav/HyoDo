@@ -45,3 +45,20 @@ def test_no_expression_interpolation_inside_run_blocks():
         (job_name, step_name) for job_name, step_name, script in _run_blocks() if "${{" in script
     ]
     assert offenders == [], f"run: blocks with unbound ${{{{ }}}} interpolation: {offenders}"
+
+
+def test_metadata_validation_blocks_artifact_upload():
+    data = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    build = data["jobs"]["build"]["steps"]
+    names = [step["name"] for step in build]
+    name = "Verify description tags in built distributions"
+    assert name in names, "publish must check the built descriptions before the OIDC job"
+    index = names.index(name)
+    assert names.index("Build sdist and wheel") < index < names.index("Upload dist artifacts")
+    guard = build[index]
+    assert guard["env"]["HYODO_REQUIRE_BUILT_ARTIFACTS"] == "1"
+    assert guard["env"]["HYODO_DIST_DIR"] == "dist"
+    assert "test_built_artifacts_publish_the_rewritten_description" in guard["run"]
+    assert "continue-on-error" not in guard
+    assert "if" not in guard
+    assert data["jobs"]["publish"]["needs"] == "build"

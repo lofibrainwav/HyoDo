@@ -5,13 +5,88 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.22.10] - 2026-11-29
 
 ### Fixed
 
+- Pin the Factory quickstart link in PyPI metadata to the release tag.
+- Run the same description-link check on the built wheel and source archive
+  before upload. No runtime behavior changes from 4.22.9.
+
+## [4.22.9] - 2026-11-29
+
+### Fixed
+
+- Dashboard evidence can link Eternity to the verified JSONL row appended by
+  the current run. A replaced checkout, partial row, redirected ledger, or
+  malformed envelope cannot support that claim.
+- A failed history append or unavailable descriptor does not erase gate
+  evidence independently bound to the same clean checkout.
+
+### Documentation
+
+- The source-only Factory Developer Preview includes a reproducible quickstart.
+  Factory remains outside the PyPI package.
+
+## [4.22.8] - 2026-11-26
+
+### Fixed
+
+- `hyodo safe --json` and `hyodo policy check --json` emit ANSI-free, unwrapped
+  JSON under `FORCE_COLOR=1`, `CLICOLOR_FORCE=1`, narrow terminals, and TTYs.
+- Gate timeout and built-in gate failure paths retain bounded `stdout` and
+  `stderr` failure evidence without letting one stream erase the other.
+- `hyodo mcp stdio` binds `runtime_commit` from descriptor-pinned `root_fd`
+  using `O_NOFOLLOW` and `O_NONBLOCK`, supporting standard repositories,
+  detached `HEAD`, `packed-refs`, symbolic refs, and worktrees while failing
+  closed on symlinks, FIFOs, embedded NUL/control bytes, traversal, and
+  absolute `commondir` escapes.
+- Release pipeline readback requires exact publication and installation
+  readback evidence.
+
+## [Unreleased]
+
+## [4.22.7] - 2026-11-22
+
+### Fixed
+
+- Six-virtue lens receipts withhold coverage when the measuring code has
+  unverified provenance, the target commit differs from the requested SHA,
+  or the measurement time lacks a valid timezone. The history reader reports
+  an unreadable latest receipt without substituting an older measurement.
+- Public GitHub Release descriptions omit provisional release-chain receipts.
+
+## [4.22.6] - 2026-11-21
+
+Released exact-byte evaluation and file-inspection integrity corrections.
+The signed GitHub tag, SBOM, PyPI OIDC provenance and independent installation
+are measured 9/9 OBSERVED in `docs/releases/4.22.6.md`.
+
+### Added
+
+- `hyodo eval-compare --baseline <result.json> --candidate <result.json>` pairs two `hyodo eval` runs case by case and reports wins, losses, per-tag pass counts and an exact two-sided McNemar p-value. It refuses (`UNOBSERVED`, exit 2) when the runs observed different dataset bytes or case ids, or when either run did not complete. The verdict is evidence for review only; the exit code is 0 whenever a comparison was observed.
+
+### Fixed
+
+- Paired evaluation comparison now strictly rejects duplicate JSON keys,
+  non-finite and overflowing numbers, malformed canonical SHA-256 strings,
+  invalid case tags and invalid UTF-8 inputs. The CLI reports UNOBSERVED
+  with exit code 2 rather than accepting ambiguous evidence.
+- `hyodo eval` reads the dataset once and both parses and hashes that one snapshot, so `dataset_sha256` always describes the bytes that were evaluated; before, a file replaced between the parse and the hash read produced a receipt for different bytes. A dataset that is not valid UTF-8 is now `UNOBSERVED` (exit 2) instead of an uncaught `UnicodeDecodeError`, and a non-string `scoring` or custom `operator` (for example a list) is rejected as invalid input instead of crashing.
+- `hyodo eval` rejects ambiguous JSON in the dataset (`UNOBSERVED`, exit 2) and in runner stdout (failed run, `runner_output_not_json`): duplicate object keys, `NaN` / `Infinity` literals, numbers that overflow to infinity, and integers beyond Python's digit limit. Runner stdout that is not valid UTF-8 is also `runner_output_not_json` instead of an uncaught `UnicodeDecodeError`.
+- `hyodo eval` comparators no longer treat JSON booleans as numbers: `exact`, list `contains`, `json_path` and custom `equals` / `not_equals` / list `contains` compare `true` and `1` (or `false` and `0`) as different values, including inside nested objects and arrays, and custom `gt` / `gte` / `lt` / `lte` fail when either side is or contains a boolean. Equality is checked iteratively, so deeply nested values no longer risk a `RecursionError`. Numeric `1` and `1.0` still compare equal, and string `contains` is unchanged.
+- `hyodo inspect` chunks a file only when the chunk pass re-reads exactly the bytes (full SHA-256) that the digest pass read and secret-scanned. A file that changed between passes, could not be re-read, or was swapped for a symlink to a directory or outside the tree is no longer listed in `files` with stale bytes or chunked from unscanned bytes: it moves to `unreadable` (`changed_during_inspect`, `chunk_read_error:<Error>`, `chunk_symlink_*`), lowers `coverage`, and prints a warning. Before, a failed re-read was dropped silently with full coverage, and changed bytes were chunked without a secret scan. The exit code stays 0.
 - Factory example: on macOS, `killpg(pgid, 0)` answers `EPERM` for a group whose only members are unreaped zombies, so stale-lock recovery reported such a group `INVALID` and refused with `RUN_STATE_RECORD_INVALID`. A permission error now consults the `ps` scan: the group is `GONE` only when every listed member is a zombie and the scan is clean; another user's live group, an unparseable line or a failed `ps` stays `INVALID`. The `/proc`-only test is skipped on hosts without `/proc`.
 - Factory example: the pre-exec gate restores the default `SIGPIPE` and `SIGXFSZ` before `execvp`, so a gated skill handles a closed pipe like a directly spawned one (`yes | head -1` ends with 141 instead of looping on `EPIPE`).
 - Factory example: stale-lock checks no longer call a process gone when only its main thread is a zombie (`Threads:` > 1 in `/proc/<pid>/status`, unreadable status counts as alive), require two agreeing `/proc` scans before a group is `GONE`, and re-check `os.kill` when `/proc/<pid>` is missing (another PID namespace) instead of reporting the process gone.
+
+### Evidence
+
+- HyoDo #651 merged to main at a131314d4fc9421ffe056e471be7770e5aeac019.
+- 56 focused eval/inspect/compare tests passed in a clean candidate worktree;
+  synthetic read-race tests confirmed accurate digest and incomplete coverage.
+- Signed tag, PyPI publication, provenance, and clean install are UNOBSERVED
+  until measured by the existing versioned release pipeline.
 
 ## [4.22.5] - 2026-11-14
 

@@ -22,6 +22,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
-from enum import Enum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
@@ -100,8 +100,10 @@ from hyodo.dashboard import (
     render_dashboard_html,
     render_graph_html,
 )
+from hyodo.dashboard_contract import EVIDENCE_SCHEMA_VERSION, GateStatus
 from hyodo.dx_signals import DxSignals, collect_dx_signals
 from hyodo.eval import EvalInputError, run_evaluation
+from hyodo.eval_compare import compare_runs, load_run
 from hyodo.event_graph import render_event_graph_json, validate_event_edges
 from hyodo.events import (
     AGENT_EVENTS_RELATIVE_PATH,
@@ -192,10 +194,11 @@ from hyodo.pairing import (
 from hyodo.phash import phash_distance
 from hyodo.pillars import (
     HISTORY_RELATIVE_PATH,
-    append_history_receipt,
     collect_hyo_evidence,
     collect_in_evidence,
     collect_yeong_evidence,
+    persist_history_receipt,
+    pin_history_root,
 )
 from hyodo.policy import (
     POLICY_RELATIVE_PATH,
@@ -314,6 +317,20 @@ app.add_typer(admission_app, name="admission")
 app.add_typer(gates_app, name="gates")
 gates_app.add_typer(gates_trust_app, name="trust")
 console = Console()
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _emit_json(data: Any) -> None:
+    """Emit machine-readable JSON without ANSI escapes or soft line wrapping."""
+    console.out(json.dumps(data, indent=2), highlight=False)
+
+
+def _combine_gate_streams(stdout: str | None, stderr: str | None) -> str:
+    """Combine non-empty stdout and stderr without letting one stream erase the other."""
+    parts = [part.strip() for part in (stdout, stderr) if part and part.strip()]
+    return "\n".join(parts)
+
+
 _REEXPORTED_SKILLS_CLI = (
     _new_agent_event,
     _skills_ingest_from_node,
@@ -324,22 +341,18 @@ _REEXPORTED_SKILLS_CLI = (
 )
 
 
-class GateStatus(str, Enum):
-    """Enumerate the possible outcomes for an individual verification gate."""
-
-    PASS = "PASS"
-    FAIL = "FAIL"
-    SKIP = "SKIP"
-    UNSUPPORTED = "UNSUPPORTED"
-    UNOBSERVED_TOOL_UNAVAILABLE = "UNOBSERVED_TOOL_UNAVAILABLE"
-
-
 @dataclass(frozen=True)
 class GateResult:
     """Store an immutable status and human-readable message for a verification gate."""
 
     status: GateStatus
     message: str
+    execution_observed: bool = False
+
+    @classmethod
+    def after_execution(cls, status: GateStatus, message: str) -> GateResult:
+        """Record a gate whose process returned or timed out after launch."""
+        return cls(status, message, execution_observed=True)
 
 
 # hyodo.gates pillar name -> hyodo.dashboard.PILLAR_SPECS key. Both name the
@@ -473,21 +486,28 @@ def run_pyright_check(root: Path | None, verbose: bool = False) -> GateResult:
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=str(root))
         if result.returncode == 0:
-            return GateResult(GateStatus.PASS, "0 errors, 0 warnings")
+            return GateResult.after_execution(GateStatus.PASS, "0 errors, 0 warnings")
 
         error_count = result.stdout.count("error:") + result.stderr.count("error:")
         warning_count = result.stdout.count("warning:") + result.stderr.count("warning:")
-        detail = (result.stdout or result.stderr or "").strip()
+        detail = _combine_gate_streams(result.stdout, result.stderr)
         if verbose and detail:
-            return GateResult(
+            return GateResult.after_execution(
                 GateStatus.FAIL,
                 f"{error_count} errors, {warning_count} warnings\n{detail[:400]}",
             )
-        return GateResult(GateStatus.FAIL, f"{error_count} errors, {warning_count} warnings")
+        if error_count == 0 and warning_count == 0 and detail:
+            return GateResult.after_execution(
+                GateStatus.FAIL,
+                f"exit code {result.returncode}: {detail[-200:]}",
+            )
+        return GateResult.after_execution(
+            GateStatus.FAIL, f"{error_count} errors, {warning_count} warnings"
+        )
     except FileNotFoundError:
         return _missing_tool_result("pyright", root)
     except subprocess.TimeoutExpired:
-        return GateResult(GateStatus.FAIL, "timeout (>120s)")
+        return GateResult.after_execution(GateStatus.FAIL, "timeout (>120s)")
     except Exception as e:
         return GateResult(GateStatus.FAIL, f"exception: {e}")
 
@@ -517,23 +537,23 @@ def run_ruff_check(root: Path | None, fix: bool = False, verbose: bool = False) 
         lint_ok = lint.returncode == 0
         fmt_ok = fmt.returncode == 0
         if lint_ok and fmt_ok:
-            return GateResult(GateStatus.PASS, "lint + format passed")
+            return GateResult.after_execution(GateStatus.PASS, "lint + format passed")
 
         parts: list[str] = []
         if not lint_ok:
-            lint_msg = (lint.stdout or lint.stderr or "ruff check failed").strip()
+            lint_msg = _combine_gate_streams(lint.stdout, lint.stderr) or "ruff check failed"
             parts.append(f"lint: {lint_msg[:140]}")
         if not fmt_ok:
-            fmt_msg = (fmt.stdout or fmt.stderr or "ruff format failed").strip()
+            fmt_msg = _combine_gate_streams(fmt.stdout, fmt.stderr) or "ruff format failed"
             parts.append(f"format: {fmt_msg[:140]}")
         msg = "; ".join(parts)
         if len(msg) > 200:
             msg = msg[:200] + "..."
-        return GateResult(GateStatus.FAIL, msg or "ruff failed")
+        return GateResult.after_execution(GateStatus.FAIL, msg or "ruff failed")
     except FileNotFoundError:
         return _missing_tool_result("ruff", root)
     except subprocess.TimeoutExpired:
-        return GateResult(GateStatus.FAIL, "timeout (>60s)")
+        return GateResult.after_execution(GateStatus.FAIL, "timeout (>60s)")
     except Exception as e:
         return GateResult(GateStatus.FAIL, f"exception: {e}")
 
@@ -550,7 +570,7 @@ def run_pytest_check(root: Path | None, verbose: bool = False) -> GateResult:
     cmd = _tool_cmd("pytest", str(root / "tests"), "-q", "--tb=short", "-ra")
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=str(root))
-        output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+        output = _combine_gate_streams(result.stdout, result.stderr)
         skipped = [
             line.strip()
             for line in output.splitlines()
@@ -560,20 +580,26 @@ def run_pytest_check(root: Path | None, verbose: bool = False) -> GateResult:
         if result.returncode == 0:
             for line in output.split("\n"):
                 if "passed" in line.lower():
-                    return GateResult(GateStatus.PASS, f"{line.strip()}{skip_detail}")
-            return GateResult(GateStatus.PASS, f"All tests passed!{skip_detail}")
+                    return GateResult.after_execution(
+                        GateStatus.PASS, f"{line.strip()}{skip_detail}"
+                    )
+            return GateResult.after_execution(GateStatus.PASS, f"All tests passed!{skip_detail}")
 
-        detail = (result.stdout or result.stderr or "").strip()
+        detail = output
         if verbose and detail:
-            return GateResult(GateStatus.FAIL, f"exit code {result.returncode}\n{detail[-500:]}")
+            return GateResult.after_execution(
+                GateStatus.FAIL, f"exit code {result.returncode}\n{detail[-500:]}"
+            )
         summary = detail.splitlines()[-1] if detail else ""
         if summary:
-            return GateResult(GateStatus.FAIL, f"exit code {result.returncode}: {summary[:160]}")
-        return GateResult(GateStatus.FAIL, f"exit code {result.returncode}")
+            return GateResult.after_execution(
+                GateStatus.FAIL, f"exit code {result.returncode}: {summary[:160]}"
+            )
+        return GateResult.after_execution(GateStatus.FAIL, f"exit code {result.returncode}")
     except FileNotFoundError:
         return _missing_tool_result("pytest", root)
     except subprocess.TimeoutExpired:
-        return GateResult(GateStatus.FAIL, "timeout (>300s)")
+        return GateResult.after_execution(GateStatus.FAIL, "timeout (>300s)")
     except Exception as e:
         return GateResult(GateStatus.FAIL, f"exception: {e}")
 
@@ -595,30 +621,34 @@ def run_sbom_check(root: Path | None, verbose: bool = False) -> GateResult:
     except FileNotFoundError:
         return GateResult(GateStatus.SKIP, "python executable not found; SBOM not generated")
     except subprocess.TimeoutExpired:
-        return GateResult(GateStatus.SKIP, "SBOM generation timed out (>180s); not generated")
+        return GateResult.after_execution(
+            GateStatus.SKIP, "SBOM generation timed out (>180s); not generated"
+        )
     except OSError as e:  # genuine OS/environment failure — honest SKIP, never a false FAIL
         return GateResult(GateStatus.SKIP, f"SBOM not generated (environment): {e}")
     except Exception as e:  # unexpected error in HyoDo's own invocation path — a real defect
         return GateResult(GateStatus.FAIL, f"SBOM invocation error (unexpected): {e}")
 
     if result.returncode == 0:
-        return GateResult(GateStatus.PASS, "SBOM generated (public surface)")
+        return GateResult.after_execution(GateStatus.PASS, "SBOM generated (public surface)")
 
-    detail = (result.stderr.strip() or result.stdout.strip())[:200]
+    detail = _combine_gate_streams(result.stderr, result.stdout)[:200]
     if result.returncode == 2:
         # A scope violation means the SBOM was generated but is not the public
         # closure — a real defect, so it blocks.
-        return GateResult(GateStatus.FAIL, detail or "SBOM scope violation")
+        return GateResult.after_execution(GateStatus.FAIL, detail or "SBOM scope violation")
     if result.returncode == 3:
         # Exit 3 is the generator's *defined* environment/offline failure: it
         # could not build/install/inventory. Non-blocking, matching the honest
         # absent-script SKIP — never a false FAIL when the SBOM simply could not
         # be produced.
-        return GateResult(GateStatus.SKIP, detail or "SBOM not generated (environment)")
+        return GateResult.after_execution(
+            GateStatus.SKIP, detail or "SBOM not generated (environment)"
+        )
     # Any other exit code is an UNEXPECTED generator failure (bug, corrupt output,
     # unhandled exception → exit 1). Surfacing it as FAIL — not a silent SKIP —
     # keeps sec-1's anti-ghost-gate honesty contract.
-    return GateResult(
+    return GateResult.after_execution(
         GateStatus.FAIL, detail or f"SBOM generator failed (exit {result.returncode})"
     )
 
@@ -719,7 +749,6 @@ def _print_failure_guidance(failures: list[tuple[str, str]]) -> None:
     console.print("[yellow]Next action: fix the listed gate(s) and re-run hyodo check.[/yellow]")
 
 
-EVIDENCE_SCHEMA_VERSION = "hyodo.dashboard-evidence/v2"
 LOOPBACK_HOST = "127.0.0.1"
 
 
@@ -731,6 +760,33 @@ def collect_dashboard_evidence(root: Path) -> dict[str, object]:
     built-in HyoDo checkout preset. A malformed gates.toml is surfaced as one
     failing `gates_config` entry rather than silently falling back.
     """
+    # Gate binding needs a stable checkout, not permission to open a history pin.
+    try:
+        root_before = root.stat()
+    except (OSError, ValueError):
+        root_before = None
+    with pin_history_root(root) as root_fd:
+        return _collect_dashboard_evidence(root, root_before, root_fd)
+
+
+def _dashboard_root_matches(
+    root: Path, root_before: os.stat_result | None, root_fd: int | None
+) -> bool:
+    if root_before is None:
+        return False
+    try:
+        current = root.stat()
+        return os.path.samestat(current, root_before) and (
+            root_fd is None or os.path.samestat(current, os.fstat(root_fd))
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _collect_dashboard_evidence(
+    root: Path, root_before: os.stat_result | None, root_fd: int | None
+) -> dict[str, object]:
+    provenance_before = resolve_provenance(root).to_portable_dict()
     dashboard_trust = None
     try:
         gates_config = load_gates_config(root)
@@ -743,7 +799,9 @@ def collect_dashboard_evidence(root: Path) -> dict[str, object]:
         if gates_config is not None:
             dashboard_trust, user_gate_results = run_user_gates_with_trust(gates_config, root)
             gates = {
-                result.name: GateResult(GateStatus(result.status), result.message)
+                result.name: GateResult(
+                    GateStatus(result.status), result.message, result.execution_observed
+                )
                 for result in user_gate_results
             }
             # Preserve the HyoDo-owned lens attribution in the portable evidence
@@ -775,13 +833,19 @@ def collect_dashboard_evidence(root: Path) -> dict[str, object]:
     # scan that had actually run as unobserved. Name the state instead of guessing it.
     safety_measurable = "empty" not in safety_source and "no diff" not in safety_source
     safety_risk: int | None = safety["risk_score"] if safety_measurable else None
+    root_matched = _dashboard_root_matches(root, root_before, root_fd)
+    provenance = resolve_provenance(root).to_portable_dict() if root_matched else provenance_before
+    if any(provenance_before[key] != provenance[key] for key in ("target_commit", "target_dirty")):
+        # Preserve gate outcomes, but do not attach them to either revision.
+        provenance["target_commit"] = None
+        provenance["target_dirty"] = None
     evidence: dict[str, object] = {
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "target": str(root),
         "measured_at": datetime.now(timezone.utc).isoformat(),
         # The portable form: this dict is served over HTTP by `hyodo dashboard`,
         # so it carries commit ids and path digests, never a home directory.
-        "provenance": resolve_provenance(root).to_portable_dict(),
+        "provenance": provenance,
         "gates": {
             name: {**asdict(result), "pillar": gate_pillars.get(name)}
             for name, result in gates.items()
@@ -806,17 +870,36 @@ def collect_dashboard_evidence(root: Path) -> dict[str, object]:
             "fingerprint": dashboard_trust.fingerprint,
         }
     # Record this run before reading the ledger so Yeong includes it.
-    history_persisted = append_history_receipt(root, evidence)
-    evidence["history_receipt"] = {
-        "persistence": "OBSERVED" if history_persisted else "UNOBSERVED",
-    }
-    if not history_persisted:
-        console.print("[yellow]Could not append .hyodo/history.jsonl receipt.[/yellow]")
-    evidence["pillars"] = {
+    history_digest = None
+    empty_history: dict[str, Any] = {"sources": [], "metrics": {}}
+    yeong = empty_history
+    # Never retry a failed initial pin after the gates have run.
+    if root_fd is not None and root_matched:
+        history_digest = persist_history_receipt(root, evidence, root_fd=root_fd)
+        yeong = collect_yeong_evidence(root, root_fd=root_fd)
+    pillars = {
         "in": collect_in_evidence(root),
         "hyo": collect_hyo_evidence(root),
-        "yeong": collect_yeong_evidence(root),
+        "yeong": yeong,
     }
+    if not root_matched or not _dashboard_root_matches(root, root_before, root_fd):
+        # Keep the gate outcomes, not a target binding or ledger claim.
+        provenance.update(
+            target_commit=None,
+            target_dirty=None,
+            target_root_digest=None,
+            relation="SOURCE_UNOBSERVED",
+            validity="UNOBSERVED",
+        )
+        history_digest = None
+        pillars["yeong"] = empty_history
+    evidence["pillars"] = pillars
+    evidence["history_receipt"] = {
+        "persistence": "OBSERVED" if history_digest else "UNOBSERVED",
+        **({"entry_digest": history_digest} if history_digest else {}),
+    }
+    if not history_digest:
+        console.print("[yellow]Could not append .hyodo/history.jsonl receipt.[/yellow]")
     return evidence
 
 
@@ -1919,9 +2002,7 @@ def _resolve_audience_or_exit(
     except InvalidAudienceError as exc:
         reason = str(exc)
         if json_output:
-            console.print_json(
-                json.dumps({"decision": "UNOBSERVED", "reason": reason, "exit_code": 2})
-            )
+            _emit_json({"decision": "UNOBSERVED", "reason": reason, "exit_code": 2})
         else:
             console.print(f"[red]{reason}[/red] -- expected one of {', '.join(VALID_PROFILES)}.")
             console.print("[yellow]This is not a validation pass.[/yellow]")
@@ -2056,8 +2137,11 @@ def _verdict_output(
     )
     if json_output:
         if native_response:
-            assert captured is not None
-            console.print_json(captured.get())
+            if "json_payload" in state:
+                _emit_json(state["json_payload"])
+            else:
+                assert captured is not None
+                _emit_json(json.loads(_ANSI_CSI_RE.sub("", captured.get())))
             # Native hooks consume the JSON envelope, but the host also uses
             # the process status to enforce the decision.  Preserve the
             # command's exit code after releasing the captured stdout.
@@ -2121,12 +2205,14 @@ def _verdict_output(
                 payload["target_changed_during_run"] = True
             if provenance_post is not None:
                 payload["provenance_post"] = provenance_post.to_portable_dict()
+        elif "json_payload" in state:
+            payload = dict(state["json_payload"])
         else:
             assert captured is not None
-            payload = json.loads(captured.get())
+            payload = json.loads(_ANSI_CSI_RE.sub("", captured.get()))
         payload["verdict"] = verdict
         payload["audience"] = profile.profile
-        console.print_json(json.dumps(payload))
+        _emit_json(payload)
     else:
         verdict = render_verdict_line(*verdict_args, audience=profile.profile)
         if sampled_limitation:
@@ -3220,7 +3306,7 @@ def safe(
                 "total_scannable": result.get("total_scannable"),
                 "text_scannable_files": result.get("text_scannable_files"),
             }
-            console.print_json(json.dumps(payload))
+            verdict_state["json_payload"] = payload
             raise typer.Exit(exit_code)
 
         console.print(Panel.fit("HyoDo Safety Check (early warning)", style="bold yellow"))
@@ -4503,6 +4589,41 @@ def eval_command(
     raise typer.Exit(exit_code)
 
 
+@app.command("eval-compare")
+def eval_compare_command(
+    baseline: str = typer.Option(..., "--baseline", help="Baseline eval result JSON"),
+    candidate: str = typer.Option(..., "--candidate", help="Candidate eval result JSON"),
+    alpha: float = typer.Option(
+        0.05, "--alpha", min=0.0001, max=0.5, help="Significance level for the exact McNemar test"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit the full comparison as JSON"),
+):
+    """Pair two eval runs on the same dataset: wins, losses and an exact McNemar test.
+
+    Refuses (exit 2, UNOBSERVED) when the runs observed different dataset bytes or
+    case ids, or when either run did not complete. A verdict is evidence for
+    review, never a gate: the exit code is 0 whenever a comparison was observed.
+    """
+    try:
+        summary = compare_runs(load_run(Path(baseline)), load_run(Path(candidate)), alpha=alpha)
+        exit_code = 0
+    except EvalInputError as exc:
+        summary = {"status": "UNOBSERVED", "reason": str(exc)}
+        exit_code = 2
+    if json_output:
+        console.print_json(json.dumps(summary))
+    elif exit_code == 0:
+        console.print(
+            f"{summary['verdict']}: candidate {summary['candidate_pass_rate']:.1%} vs baseline "
+            f"{summary['baseline_pass_rate']:.1%} on {summary['cases']} cases; "
+            f"wins {summary['wins']}, losses {summary['losses']}, "
+            f"exact McNemar p={summary['mcnemar_exact_p']:.4f}"
+        )
+    else:
+        console.print(f"[red]UNOBSERVED[/red] eval-compare: {rich_escape(str(summary['reason']))}")
+    raise typer.Exit(exit_code)
+
+
 @app.command("skill-eval")
 def skill_eval_command(
     input_file: str = typer.Option(
@@ -5430,16 +5551,12 @@ def policy_check(
         data, err = _load_event_payload(file_path, stdin_flag)
         if err is not None:
             if json_output:
-                console.print_json(
-                    json.dumps(
-                        {
-                            "decision": "UNOBSERVED",
-                            "rule_id": None,
-                            "reason": err,
-                            "exit_code": 2,
-                        }
-                    )
-                )
+                verdict_state["json_payload"] = {
+                    "decision": "UNOBSERVED",
+                    "rule_id": None,
+                    "reason": err,
+                    "exit_code": 2,
+                }
             else:
                 console.print(f"[red]Cannot load event: {err}[/red]")
                 console.print("[yellow]This is not a validation pass.[/yellow]")
@@ -5450,16 +5567,12 @@ def policy_check(
             if hook not in _NATIVE_HOOKS:
                 message = f"unsupported --hook value: {hook}"
                 if json_output:
-                    console.print_json(
-                        json.dumps(
-                            {
-                                "decision": "UNOBSERVED",
-                                "rule_id": None,
-                                "reason": message,
-                                "exit_code": 2,
-                            }
-                        )
-                    )
+                    verdict_state["json_payload"] = {
+                        "decision": "UNOBSERVED",
+                        "rule_id": None,
+                        "reason": message,
+                        "exit_code": 2,
+                    }
                 else:
                     console.print(f"[red]{message}[/red]")
                 typer.echo(f"HYODO UNOBSERVED: {message}.", err=True)
@@ -5470,17 +5583,13 @@ def policy_check(
             if mapped is None:
                 mapping_exit = 0 if shadow else 2
                 if json_output:
-                    console.print_json(
-                        json.dumps(
-                            {
-                                "decision": "UNOBSERVED",
-                                "rule_id": None,
-                                "reason": map_err,
-                                "exit_code": mapping_exit,
-                                "shadow": shadow,
-                            }
-                        )
-                    )
+                    verdict_state["json_payload"] = {
+                        "decision": "UNOBSERVED",
+                        "rule_id": None,
+                        "reason": map_err,
+                        "exit_code": mapping_exit,
+                        "shadow": shadow,
+                    }
                 else:
                     console.print(f"[red]Cannot map {hook} hook payload: {map_err}[/red]")
                 stderr_prefix = "[SHADOW, not blocking] " if shadow else ""
@@ -5496,16 +5605,12 @@ def policy_check(
         ok, reasons, normalized = validate_event(data)
         if not ok or normalized is None:
             if json_output:
-                console.print_json(
-                    json.dumps(
-                        {
-                            "decision": "UNOBSERVED",
-                            "rule_id": None,
-                            "reason": ";".join(reasons),
-                            "exit_code": 2,
-                        }
-                    )
-                )
+                verdict_state["json_payload"] = {
+                    "decision": "UNOBSERVED",
+                    "rule_id": None,
+                    "reason": ";".join(reasons),
+                    "exit_code": 2,
+                }
             else:
                 console.print("[red]INVALID event — policy not evaluated.[/red]")
                 for reason in reasons:
@@ -5595,7 +5700,7 @@ def policy_check(
                 if decision.trust_level >= 2:
                     payload["ledger_write_required"] = True
                     payload["ledger_written"] = False
-            console.print_json(json.dumps(payload))
+            verdict_state["json_payload"] = payload
         else:
             color = "green" if decision.decision == "ALLOW" else "red"
             console.print(f"[{color}]{decision.decision}[/{color}]")

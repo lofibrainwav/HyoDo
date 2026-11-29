@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hyodo"
-version = "4.22.5"
+version = "4.22.10"
 description = "Local evidence verification for AI-assisted work. See what ran, what the evidence supports, and what remains unknown. HyoDo does not run or authorize agents."
 # The published description is built by hatch_build.py so its links are absolute:
 # PyPI has no repository around the text, so relative links 404 there while
@@ -94,7 +94,7 @@ mcp = [
 mutation = [
     # Receipt semantics and status codes are version-sensitive; keep these exact
     # until the mutation parser and configs are revalidated against an upgrade.
-    "mutmut==3.8.0",
+    "mutmut==3.8.1",
     "cosmic-ray==8.7.0",
 ]
 

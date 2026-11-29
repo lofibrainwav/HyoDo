@@ -46,6 +46,7 @@ from factory.lifecycle import (  # noqa: E402
     discover_skills,
     doctor,
     enable_target,
+    find_same_name_skill_conflicts,
     recover_stale_run_lock,
     remove_module,
     rollback_module,
@@ -75,10 +76,10 @@ from hyodo.host_promise_observation import (  # noqa: E402
     HOST_PROMISE_SCHEMA,
     load_host_promise_observation,
 )
-from hyodo.independent_verifier import verify_exact_candidate  # noqa: E402
+from hyodo.independent_verifier import observe_candidate, verify_exact_candidate  # noqa: E402
 from hyodo.lens_evidence import emit_all_lens_evidence  # noqa: E402
 from hyodo.nameplate import build_nameplate  # noqa: E402
-from hyodo.six_lens_runtime import measure_workspace_six_lenses  # noqa: E402
+from hyodo.six_lens_runtime import measure_six_lenses, measure_workspace_six_lenses  # noqa: E402
 from hyodo.skills import compute_lens  # noqa: E402
 
 
@@ -235,6 +236,59 @@ def build_and_verify_handoff(
     )
 
 
+def _history_lens_envelope(root: Path) -> dict[str, Any]:
+    """Adapt the newest saved history row to the existing lens input contract.
+
+    Read a 1 MiB tail plus one boundary byte. A missing, incomplete, oversized or
+    unreadable newest row is unobserved; never resurrect an older receipt.
+    Only the recorded time, provenance and explicit gate attribution cross
+    this boundary. Reading history does not manufacture native lens evidence.
+    """
+    history_path = root / ".hyodo" / "history.jsonl"
+    if not history_path.is_file():
+        return {}
+    limit = 1024 * 1024
+    try:
+        with history_path.open("rb") as stream:
+            size = stream.seek(0, 2)
+            start = max(0, size - limit - 1)
+            stream.seek(start)
+            tail = stream.read(limit + 1)
+            if stream.seek(0, 2) != size:
+                return {}
+        if start:
+            # The first row may start before this bounded window. Discard it
+            # rather than interpreting a suffix as a complete JSON document.
+            _, separator, tail = tail.partition(b"\n")
+            if not separator:
+                return {}
+        last = next((line for line in reversed(tail.splitlines()) if line.strip()), b"")
+        latest = json.loads(last.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return {}
+    if not isinstance(latest, dict):
+        return {}
+    schema = latest.get("schema_version")
+    if schema not in (None, "hyodo.history-receipt/v2"):
+        return {}
+    raw_gates = latest.get("gates")
+    raw_pillars = latest.get("pillars")
+    attributions = raw_pillars if isinstance(raw_pillars, dict) else {}
+    gates: dict[str, Any] = {}
+    if isinstance(raw_gates, dict):
+        for name, status in raw_gates.items():
+            if schema is None and isinstance(status, dict):
+                # Labeled compatibility path for legacy dashboard-style rows.
+                gates[name] = status
+            elif schema == "hyodo.history-receipt/v2" and isinstance(attributions.get(name), str):
+                gates[name] = {"status": status, "pillar": attributions[name]}
+    return {
+        "measured_at": latest.get("measured_at"),
+        "provenance": latest.get("provenance"),
+        "gates": gates,
+    }
+
+
 def run_unified_factory_pipeline(
     root: Path,
     *,
@@ -273,7 +327,24 @@ def run_unified_factory_pipeline(
         now=timestamp + 10.0,
     )
 
-    six_lenses = measure_workspace_six_lenses(root)
+    collection_error: str | None = None
+    try:
+        six_lenses = measure_workspace_six_lenses(root)
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
+        # A corrupt workspace record can fail inside the existing collector
+        # before the history adapter runs. Preserve only an independently read
+        # clean candidate identity; every evidence dimension stays unobserved.
+        collection_error = f"workspace_evidence_unreadable:{type(exc).__name__}"
+        candidate = observe_candidate(root)
+        six_lenses = measure_six_lenses(
+            {
+                "exact_artifact_sha": candidate.get("head_sha")
+                if candidate.get("worktree") == "CLEAN"
+                else "UNOBSERVED"
+            }
+        )
+        for plate in six_lenses["plates"]:
+            plate["residuals"].append(collection_error)
     exact_sha = six_lenses["exact_artifact_sha"]
     target_sha = exact_sha if exact_sha != "UNOBSERVED" else "0" * 40
     verified_at = utc_now_iso()
@@ -296,13 +367,13 @@ def run_unified_factory_pipeline(
         observed_at=verified_at,
     )
 
-    history_path = root / ".hyodo" / "history.jsonl"
     lens_receipts: list[dict[str, Any]] = []
-    if history_path.is_file() and exact_sha != "UNOBSERVED":
-        last_line = [
-            line for line in history_path.read_text(encoding="utf-8").splitlines() if line.strip()
-        ][-1]
-        lens_receipts = emit_all_lens_evidence(json.loads(last_line), exact_sha)
+    if exact_sha != "UNOBSERVED":
+        history_envelope = {} if collection_error else _history_lens_envelope(root)
+        lens_receipts = emit_all_lens_evidence(history_envelope, exact_sha)
+        if collection_error:
+            for receipt in lens_receipts:
+                receipt["residuals"].append(collection_error)
 
     return {
         "schema": "hyodo.factory-bundle/v1",
@@ -496,7 +567,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "discover":
         s_roots = args.search_root or [root.parent]
         found = discover_skills(s_roots, query=args.query)
-        print(json.dumps({"discovered": found}, indent=2, ensure_ascii=False))
+        conflicts = find_same_name_skill_conflicts(found)
+        print(
+            json.dumps({"discovered": found, "conflicts": conflicts}, indent=2, ensure_ascii=False)
+        )
     elif args.cmd == "gaps":
         gap_rep = analyze_capability_gaps(
             root,

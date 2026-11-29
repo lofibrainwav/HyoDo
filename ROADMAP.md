@@ -5,19 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.22.5 is the latest published release (2026-11-14 UTC). Its signed
-tag, GitHub Release, SBOM, PyPI provenance, and install smoke are measured
-9/9 OBSERVED in `docs/releases/4.22.5.md`. The earlier 4.22.2 package was
-published, but its in-repository release-chain receipt has not been
-reconciled. Prior release receipts remain preserved under `docs/releases/`.
+HyoDo 4.22.10 is the latest published release (2026-11-29 UTC). All nine
+release-chain steps were observed, including PyPI provenance and install
+readback; see the [4.22.10 receipt](docs/releases/4.22.10.md). The official
+4.22.9 readback failed on a description link and remains recorded in the
+[4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.22.5 is the current release target and latest published release.
-It carries safety scans that keep scanning past oversized files, the host
-gate-trust commands and the factory-example approval, provenance and evidence
-fixes, with the package chain recorded in `docs/releases/4.22.5.md`.
-This does not establish live host integration or documentation-site deployment.
+HyoDo 4.22.10 is the latest published release.
+HyoDo 4.22.10 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/4.22.10.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -48,6 +46,41 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.22.10 (released 2026-11-29 UTC)
+
+The Factory documentation link in PyPI metadata is pinned to the release
+tag. Both archives passed the description check before upload and the
+official readback passed after publication. Runtime behavior is unchanged.
+
+### 4.22.9 (published 2026-11-29 UTC; official readback failed)
+
+Bind the Eternity receipt to the current run's verified local history row
+without suppressing independently valid gate evidence when history I/O is
+unavailable. The Factory Developer Preview remains source-only.
+
+### 4.22.8 (released 2026-11-26 UTC)
+
+Preserve ANSI-free `--json` output, retain bounded `stdout`/`stderr` failure
+evidence on gate failures and timeouts, and bind descriptor-pinned `root_fd`
+MCP `runtime_commit` with fail-closed security boundaries.
+
+### 4.22.7 (released 2026-11-23 UTC)
+
+Bind lens coverage to the measuring instrument, measurement time and exact
+target commit.
+
+### 4.22.6 (released 2026-11-21 UTC)
+
+- From HyoDo #651: deterministic evaluation runs bind parsed inputs to their
+  recorded bytes and reject ambiguous input/runner JSON and boolean coercion.
+- File inspection excludes files whose bytes changed or became unreadable
+  between digest and chunking passes, with incomplete coverage visible.
+- Paired evaluation comparison adds exact McNemar results for review only,
+  with strict JSON input, canonical SHA-256 and tag validation.
+- No new authority, cloud service, or automatic host enforcement.
+- Release chain: 9/9 OBSERVED by the independent HyoDo publication
+  pipeline; see [4.22.6 release notes](docs/releases/4.22.6.md).
 
 ### 4.22.5 (released 2026-11-14 UTC)
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import runpy
 import sys
 import tarfile
 import zipfile
@@ -103,6 +104,16 @@ def test_every_rewritten_target_exists_in_the_checkout(source_readme: str, versi
 def test_no_relative_link_survives_publication(published: str) -> None:
     for target in _targets(published):
         assert target.startswith(ABSOLUTE), f"relative link survived: {target!r}"
+
+
+def _verify_release_description(description: str, version: str) -> None:
+    verifier = runpy.run_path(str(REPO_ROOT / "scripts/release/verify-pypi-release.py"))
+    verifier["verify_description_links"]({"info": {"description": description}}, version)
+
+
+def test_rendered_description_passes_post_publish_link_check(published: str, version: str) -> None:
+    """Exercise the production readback contract before an immutable upload."""
+    _verify_release_description(published, version)
 
 
 # --- Contract 2: the links and text that must be preserved ------------------
@@ -197,9 +208,11 @@ def test_built_artifacts_publish_the_rewritten_description(published: str) -> No
         )
 
     descriptions = {}
+    version = hatch_build.read_version(REPO_ROOT)
     for artifact in artifacts:
         payload, content_type = _description(artifact)
         assert content_type == "text/markdown", f"{artifact.name} lost its content type"
+        _verify_release_description(payload, version)
         for target in _targets(payload):
             assert target.startswith(ABSOLUTE), f"{artifact.name} ships a relative link: {target!r}"
         descriptions[artifact.name] = payload.strip()

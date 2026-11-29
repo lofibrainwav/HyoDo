@@ -194,18 +194,18 @@ const currencyAnchors = [
 		authority: 'ROADMAP.md',
 	},
 	{
-		what: 'current-state release-target sentence',
+		what: 'current-state published-release sentence',
 		source: currentStateSource,
-		pattern: /HyoDo \*\*([\d.]+)\*\* is the current release target/g,
-		expected: currentVersion,
-		authority: 'VERSION',
+		pattern: /HyoDo \*\*([\d.]+)\*\* is the latest published package/g,
+		expected: publishedVersion,
+		authority: 'ROADMAP.md',
 	},
 	{
-		what: 'current-state release-target bullet',
+		what: 'current-state verified-release bullet',
 		source: currentStateSource,
-		pattern: /Current release target:\s*\*\*([\d.]+)\*\*/g,
-		expected: currentVersion,
-		authority: 'VERSION',
+		pattern: /Latest verified release:\s*\*\*([\d.]+)\*\*/g,
+		expected: publishedVersion,
+		authority: 'ROADMAP.md',
 	},
 	{
 		what: 'current-state latest-published bullet',
@@ -223,7 +223,7 @@ if (!publishedVersion) {
 // A "current public package" sentence would call the source version published
 // before its release chain is measured, so it is rejected outright.
 if (/is the current public package|Latest public package:|Public version:/.test(currentStateSource + homepage)) {
-	currencyFailures.push('a page calls the source version public; say "current release target" or "latest published" instead');
+	currencyFailures.push('a page calls the source version public; say "source version" or "latest published package" instead');
 }
 for (const { what, source, pattern, expected, authority } of currencyAnchors) {
 	const found = [...source.matchAll(pattern)];
@@ -264,6 +264,7 @@ const publicSourceFiles = [
 		'roadmap.md',
 		'research.md',
 		'friction-contribution.md',
+		'factory.md',
 		'acl.md',
 	].map((name) => join(repoRoot, 'site', 'src', 'content', 'docs', 'docs', name)),
 ];
@@ -279,6 +280,7 @@ const publicBuiltFiles = [
 		'roadmap',
 		'research',
 		'friction-contribution',
+		'factory',
 		'acl',
 	].map((slug) => join('docs', slug, 'index.html')),
 ].map((rel) => join(repoRoot, 'site', 'dist', rel));
@@ -322,3 +324,22 @@ console.log(`Sidebar label contract: PASS (${sidebarEntries.length} entries agre
 console.log(`Current-version contract: PASS (${currencyAnchors.length} anchors; source ${currentVersion} from VERSION, published ${publishedVersion} from ROADMAP.md)`);
 console.log('Public-language contract: PASS (source + generated visible text)');
 console.log('Static 404 and homepage output contracts: PASS');
+
+
+// Public product boundary source ↔ live site source parity.
+// The standalone product boundary must not silently drift between its docs
+// owner and the public site's separately tracked Markdown page.
+const canonicalBoundary = readFileSync(join(root, '..', '..', 'docs', 'PRODUCT_BOUNDARY.md'), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .replace(/^# HyoDo product boundary\s*\n+/, '').trim();
+const siteBoundary = readFileSync(join(root, '..', 'src', 'content', 'docs', 'docs', 'product-boundary.md'), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .replace(/^---\n[\s\S]*?\n---\s*\n/, '').trim();
+if (canonicalBoundary !== siteBoundary) {
+    throw new Error('Public product boundary drift: docs/PRODUCT_BOUNDARY.md does not match site product-boundary.md');
+}
+const renderedBoundary = readFileSync(join(root, '..', 'dist', 'docs', 'product-boundary', 'index.html'), 'utf8');
+if (!renderedBoundary.includes('Public product and consumer closure')) {
+    throw new Error('Public product boundary missing in the generated visitor page');
+}
+console.log('Public product boundary parity and visitor-visible section: PASS');

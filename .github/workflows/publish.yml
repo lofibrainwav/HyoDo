@@ -148,6 +148,14 @@ jobs:
       - name: Twine check
         run: python -m twine check dist/*.whl dist/*.tar.gz
 
+      - name: Verify description tags in built distributions
+        env:
+          HYODO_DIST_DIR: dist
+          HYODO_REQUIRE_BUILT_ARTIFACTS: "1"
+        run: >-
+          python -m pytest tests/test_pypi_readme_links.py
+          -k test_built_artifacts_publish_the_rewritten_description -q --tb=short
+
       - name: Guard sdist public scope
         run: python scripts/release/verify_sdist_scope.py dist/*.tar.gz
 

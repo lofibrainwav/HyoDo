@@ -185,6 +185,7 @@ class UserGateResult:
     pillar: str
     status: str
     message: str
+    execution_observed: bool = False
 
 
 def load_gates_config(root: Path) -> GatesConfig | None:
@@ -288,6 +289,62 @@ def _parse_gate_spec(path: Path, name: str, spec: Any) -> UserGate:
 
 def _tail(text: str | None) -> str:
     return (text or "").strip()[-GATE_MESSAGE_TAIL_CHARS:]
+
+
+def _failure_message(stdout: str | None, stderr: str | None) -> str:
+    """Keep evidence from both streams within the existing message budget.
+
+    A notice on stderr must not erase the failing test printed to stdout.
+    Preserve the single-stream contract. When both streams have content,
+    reserve space for each tail and give unused space to the other stream.
+    """
+    out = (stdout or "").strip()
+    err = (stderr or "").strip()
+    if not out or not err:
+        return _tail(err or out)
+
+    prefix = "stdout: "
+    separator = " | stderr: "
+    budget = GATE_MESSAGE_TAIL_CHARS - len(prefix) - len(separator)
+    out_limit = budget // 2
+    err_limit = budget - out_limit
+    if len(out) < out_limit:
+        err_limit += out_limit - len(out)
+        out_limit = len(out)
+    elif len(err) < err_limit:
+        out_limit += err_limit - len(err)
+        err_limit = len(err)
+
+    def _excerpt(value: str, limit: int) -> str:
+        if len(value) <= limit:
+            return value
+        if limit <= 1:
+            return "…"[:limit]
+        return "…" + value[-(limit - 1) :]
+
+    return prefix + _excerpt(out, out_limit) + separator + _excerpt(err, err_limit)
+
+
+def _coerce_stream_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _timeout_message(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    """Keep bounded partial output on gate timeout instead of returning bare 'timeout'."""
+    detail = _failure_message(_coerce_stream_text(stdout), _coerce_stream_text(stderr))
+    if not detail:
+        return "timeout"
+    prefix = "timeout: "
+    budget = GATE_MESSAGE_TAIL_CHARS - len(prefix)
+    if len(detail) <= budget:
+        return prefix + detail
+    if budget <= 1:
+        return "timeout"
+    return prefix + "…" + detail[-(budget - 1) :]
 
 
 @dataclass(frozen=True)
@@ -934,21 +991,37 @@ def _run_one_gate(gate: UserGate, root: Path, *, verbose: bool) -> UserGateResul
         )
     except FileNotFoundError:
         return UserGateResult(gate.name, gate.pillar, "SKIP", f"{binary} not installed")
-    except subprocess.TimeoutExpired:
-        return UserGateResult(gate.name, gate.pillar, "FAIL", "timeout")
+    except subprocess.TimeoutExpired as exc:
+        return UserGateResult(
+            gate.name,
+            gate.pillar,
+            "FAIL",
+            _timeout_message(exc.stdout, exc.stderr),
+            execution_observed=True,
+        )
 
     if completed.returncode == 0:
         message = _tail(completed.stdout) if verbose else ""
-        return UserGateResult(gate.name, gate.pillar, "PASS", message or "ok")
+        return UserGateResult(
+            gate.name, gate.pillar, "PASS", message or "ok", execution_observed=True
+        )
 
-    message = _tail(completed.stderr) or _tail(completed.stdout)
+    message = _failure_message(completed.stdout, completed.stderr)
     if completed.returncode in gate.unobserved_exit_codes:
         detail = f"UNOBSERVED (exit code {completed.returncode})"
         return UserGateResult(
-            gate.name, gate.pillar, "SKIP", f"{detail}: {message}" if message else detail
+            gate.name,
+            gate.pillar,
+            "SKIP",
+            f"{detail}: {message}" if message else detail,
+            execution_observed=True,
         )
     return UserGateResult(
-        gate.name, gate.pillar, "FAIL", message or f"exit code {completed.returncode}"
+        gate.name,
+        gate.pillar,
+        "FAIL",
+        message or f"exit code {completed.returncode}",
+        execution_observed=True,
     )
 
 
