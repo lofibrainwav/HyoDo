@@ -29,6 +29,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hyodo.cli.dispatch import app as hyodo_cli_app
+from hyodo.pillars import append_history_receipt
 
 FACTORY_PATH = (
     Path(__file__).resolve().parents[1] / "examples" / "factory-loop" / "hyodo_factory.py"
@@ -100,31 +101,30 @@ def _write_skill_pkg(
     return pkg_dir
 
 
-def test_unified_factory_pipeline_connects_jev_gstack_mattpocock_and_hyodo(tmp_path: Path) -> None:
-    factory = _load_factory_module()
-    repo = tmp_path / "workspace"
-    sha = _init_clean_repo(repo)
-
-    hyodo_dir = repo / ".hyodo"
-    hyodo_dir.mkdir(parents=True, exist_ok=True)
-    history_entry = {
+def _write_factory_history(repo: Path, sha: str) -> dict[str, Any]:
+    """Use the real writer: v2 saves statuses and pillar attribution separately."""
+    evidence = {
         "measured_at": "2026-11-13T00:00:00Z",
         "provenance": {
             "target_commit": sha,
             "target_dirty": False,
             "validity": "OBSERVED",
             "relation": "BYOG_PROJECT",
-            "tool_version": "4.22.4",
+            "tool_version": "4.22.10",
         },
         "input_digest": {"before": "a" * 64, "after": "a" * 64},
         "gates": {
             "pytest": {"pillar": "truth", "status": "PASS"},
-            "safety": {"pillar": "goodness", "status": "PASS"},
+            "safety": {"pillar": "goodness", "status": "FAIL"},
             "ruff": {"pillar": "beauty", "status": "PASS"},
+            "unattributed": {"status": "PASS"},
         },
     }
-    (hyodo_dir / "history.jsonl").write_text(json.dumps(history_entry) + "\n", encoding="utf-8")
+    assert append_history_receipt(repo, evidence)
+    return evidence
 
+
+def _run_unified_factory_pipeline(factory: Any, repo: Path) -> dict[str, Any]:
     jev_skill_obs = {
         "job_id": "jev-skillid-001",
         "job_sha256": "f" * 64,
@@ -165,7 +165,7 @@ def test_unified_factory_pipeline_connects_jev_gstack_mattpocock_and_hyodo(tmp_p
         },
     }
 
-    bundle = factory.run_unified_factory_pipeline(
+    return factory.run_unified_factory_pipeline(
         repo,
         run_id="run-factory-001",
         promise_id="promise-slice-001",
@@ -177,6 +177,20 @@ def test_unified_factory_pipeline_connects_jev_gstack_mattpocock_and_hyodo(tmp_p
         source_paths=["spec.md"],
         output_paths=["app.py"],
     )
+
+
+def test_unified_factory_pipeline_connects_jev_gstack_mattpocock_and_hyodo(tmp_path: Path) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    evidence = _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    before = history.read_bytes()
+    recorded = json.loads(before)
+    assert recorded["gates"]["safety"] == "FAIL"
+    assert recorded["pillars"]["safety"] == "goodness"
+
+    bundle = _run_unified_factory_pipeline(factory, repo)
 
     assert bundle["schema"] == "hyodo.factory-bundle/v1"
     assert bundle["authority"] == "UNOBSERVED"
@@ -198,6 +212,182 @@ def test_unified_factory_pipeline_connects_jev_gstack_mattpocock_and_hyodo(tmp_p
         "hyo": "OBSERVED",
         "eternity": "OBSERVED",
     }
+    receipts = {r["lens"]: r for r in bundle["lens_evidence_receipts"]}
+    assert {lens: receipt["state"] for lens, receipt in receipts.items()} == {
+        "truth": "OBSERVED",
+        "goodness": "OBSERVED",
+        "beauty": "OBSERVED",
+        "benevolence": "UNOBSERVED",
+        "hyo": "UNOBSERVED",
+        "eternity": "UNOBSERVED",
+    }
+    # A recorded FAIL is observed evidence. It must keep that status's digest.
+    from hyodo.lens_evidence import emit_lens_evidence
+
+    expected = emit_lens_evidence(evidence, "goodness", sha)
+    assert receipts["goodness"]["evidence_refs"] == expected["evidence_refs"]
+    assert all(
+        "unattributed" not in receipt["coverage"]["proxies_declared"]
+        and receipt["authority"] == "UNOBSERVED"
+        for receipt in receipts.values()
+    )
+    assert history.read_bytes() == before, "the bridge never rewrites the history writer's bytes"
+
+
+@pytest.mark.parametrize(
+    "tail", [b"", b"\n \n", b"{", b"[]", b"null", b"42", b'"not an object"', b"\xff"]
+)
+def test_factory_history_empty_or_broken_latest_row_is_unobserved(
+    tmp_path: Path, tail: bytes
+) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    prefix = history.read_bytes() if tail.strip() else b""
+    history.write_bytes(prefix + tail)
+    before = history.read_bytes()
+
+    bundle = _run_unified_factory_pipeline(factory, repo)
+
+    receipts = bundle["lens_evidence_receipts"]
+    assert len(receipts) == 6
+    assert all(r["state"] == "UNOBSERVED" and r["evidence_refs"] == [] for r in receipts)
+    assert history.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "residual"),
+    [
+        ("target_commit", "a" * 40, "stale_provenance"),
+        ("target_dirty", True, "target_tree_not_clean"),
+        ("validity", "UNOBSERVED", "measurer_provenance_unobserved"),
+    ],
+)
+def test_factory_history_does_not_rebind_invalid_provenance(
+    tmp_path: Path, field: str, value: Any, residual: str
+) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    entry = json.loads(history.read_text(encoding="utf-8"))
+    entry["provenance"][field] = value
+    with history.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry) + "\n")
+
+    receipts = _run_unified_factory_pipeline(factory, repo)["lens_evidence_receipts"]
+
+    assert len(receipts) == 6
+    assert all(
+        r["state"] == "UNOBSERVED" and r["evidence_refs"] == [] and residual in r["residuals"]
+        for r in receipts
+    )
+
+
+def test_factory_history_legacy_row_gates_keep_explicit_attribution(tmp_path: Path) -> None:
+    """Compatibility only: older fixtures stored dashboard-style gate rows."""
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    legacy = _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    history.write_text(json.dumps(legacy) + "\n\n", encoding="utf-8")
+
+    receipts = _run_unified_factory_pipeline(factory, repo)["lens_evidence_receipts"]
+
+    assert {r["lens"] for r in receipts if r["state"] == "OBSERVED"} == {
+        "truth",
+        "goodness",
+        "beauty",
+    }
+
+
+def test_factory_history_missing_does_not_fabricate_receipts(tmp_path: Path) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    _init_clean_repo(repo)
+
+    receipts = _run_unified_factory_pipeline(factory, repo)["lens_evidence_receipts"]
+
+    assert len(receipts) == 6
+    assert all(r["state"] == "UNOBSERVED" and r["evidence_refs"] == [] for r in receipts)
+    assert not (repo / ".hyodo" / "history.jsonl").exists()
+
+
+def test_factory_history_bounded_tail_keeps_only_a_complete_latest_row(tmp_path: Path) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    valid = history.read_bytes()
+    oversized_entry = json.loads(valid)
+    oversized_entry["padding"] = "x" * (1024 * 1024 + 1)
+    oversized = json.dumps(oversized_entry).encode("utf-8") + b"\n"
+
+    # An old oversized record does not hide a complete latest measurement.
+    history.write_bytes(oversized + valid)
+    receipts = _run_unified_factory_pipeline(factory, repo)["lens_evidence_receipts"]
+    assert {r["lens"] for r in receipts if r["state"] == "OBSERVED"} == {
+        "truth",
+        "goodness",
+        "beauty",
+    }
+
+    # A newest record beyond the bound never revives the preceding valid row.
+    history.write_bytes(valid + oversized)
+    receipts = _run_unified_factory_pipeline(factory, repo)["lens_evidence_receipts"]
+    assert len(receipts) == 6
+    assert all(r["state"] == "UNOBSERVED" and r["evidence_refs"] == [] for r in receipts)
+
+
+@pytest.mark.parametrize(
+    ("fault", "error_type"),
+    [("unhashable_status", "TypeError"), ("deep_json", "RecursionError")],
+)
+def test_factory_history_collector_failure_keeps_the_whole_measurement_unobserved(
+    tmp_path: Path, fault: str, error_type: str
+) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    sha = _init_clean_repo(repo)
+    _write_factory_history(repo, sha)
+    history = repo / ".hyodo" / "history.jsonl"
+    if fault == "unhashable_status":
+        malformed = json.loads(history.read_text(encoding="utf-8"))
+        malformed["gates"]["safety"] = {"pillar": "goodness", "status": []}
+        latest = json.dumps(malformed)
+    else:
+        latest = "[" * 20_000 + "0" + "]" * 20_000
+    with history.open("a", encoding="utf-8") as stream:
+        stream.write(latest + "\n")
+    before = history.read_bytes()
+
+    bundle = _run_unified_factory_pipeline(factory, repo)
+
+    measured = bundle["six_lens_measurement"]
+    assert measured["exact_artifact_sha"] == sha, "the clean candidate is read independently"
+    assert len(measured["plates"]) == 6
+    assert all(
+        p["state"] == "UNOBSERVED"
+        and f"workspace_evidence_unreadable:{error_type}" in p["residuals"]
+        for p in measured["plates"]
+    )
+    assert set(measured["experimental_dimensions"].values()) == {"UNOBSERVED"}
+    receipts = bundle["lens_evidence_receipts"]
+    assert len(receipts) == 6
+    assert all(
+        r["state"] == "UNOBSERVED"
+        and r["evidence_refs"] == []
+        and f"workspace_evidence_unreadable:{error_type}" in r["residuals"]
+        for r in receipts
+    )
+    assert bundle["authority"] == "UNOBSERVED"
+    assert bundle["external_action_allowed"] is False
+    assert history.read_bytes() == before
 
 
 def test_gate_01_core_works_when_all_external_skills_removed(tmp_path: Path) -> None:
@@ -425,7 +615,12 @@ def test_gate_07_and_08_atomic_update_rollback_and_hash_reproducibility(tmp_path
     # Failed update to non-existent directory preserves v0.2.0
     with pytest.raises((FileNotFoundError, ValueError)):
         factory.update_module(repo, "evolvable", new_source_path=tmp_path / "does-not-exist")
-    assert factory.doctor(repo)["status"] == "HEALTHY"
+    # v0.2.0 was registered from an uncommitted tree: intact, but its upstream
+    # is not a recorded commit, so doctor says UNOBSERVED rather than HEALTHY.
+    after_failed_update = factory.doctor(repo)
+    assert after_failed_update["problems"] == []
+    assert after_failed_update["status"] == "UNOBSERVED"
+    assert after_failed_update["axes"]["evolvable"]["recorded_upstream"] == "DIRTY_AT_RECORD"
 
     # Explicit rollback restores v0.1.0 snapshot
     restored = factory.rollback_module(repo, "evolvable")
