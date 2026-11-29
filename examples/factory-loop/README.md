@@ -304,7 +304,7 @@ examples/factory-loop/
 |---|---|---|
 | `queue.md` | host | Frozen feature contracts: goal, non-goals, mock, gate names. |
 | `policy.toml` | host, evaluated by HyoDo | Night-shift fence: `max_steps`, `allowed_tools`, `blocked_path_globs`. |
-| `factory-loop.sh` | host | Reference shell runner. `[HOST]` lines are yours to replace; `[HYODO]` lines call the CLI. |
+| `factory-loop.sh` | host | Reference queue entry point; `factory_queue.py` owns the checkpoint and calls the host hooks and HyoDo CLI. |
 | `hyodo_factory.py` | host | Modular skill harness CLI (`add`, `list`, `enable`, `disable`, `update`, `rollback`, `remove`, `doctor`, `route`, `discover`, `hosts`, `run`, `recover-stale-lock`) and 6-lens workspace bridge. |
 
 ## Modular Skill Lifecycle CLI (`hyodo_factory.py`)
@@ -359,7 +359,9 @@ cp examples/factory-loop/queue.md examples/factory-loop/policy.toml .
 bash examples/factory-loop/factory-loop.sh --dry-run
 ```
 
-The dry run prints every step without creating a worktree or running a build.
+The dry run prints the stages without creating a worktree, writing checkpoints,
+or running hooks. The shell entry point uses Python 3.10+ (`python3`, or set
+`FACTORY_PYTHON` to the desired interpreter) and a POSIX file lock.
 
 Before the first unattended run, approve the gate command set once, with a
 person watching: run `hyodo check` interactively in the checkout and accept
@@ -368,14 +370,59 @@ command set nobody has approved and reports UNOBSERVED (exit 2). The runner
 never sets `HYODO_GATES_TRUST_ALL=1` for you; pre-approving every command
 blindly is exactly the kind of green this loop exists to refuse.
 
-A real run needs three host hooks:
+For a fresh worktree the approval must target its planned path, not the parent
+checkout. Inspect `hyodo gates trust show --root <worktree> --config-root
+<checkout>` and approve only the exact fingerprint after operator review.
+Every gate named by the queue entry must be configured and observed passing
+on the exact candidate; a sampled fallback or another passing gate does not
+satisfy the entry.
+
+A real run needs four host hooks and a pinned publication destination:
 
 ```bash
 FACTORY_BUILD_CMD='your-agent build --item csv-export' \
 FACTORY_REVIEW_CMD='your-agent review --adversarial --fresh-context' \
-FACTORY_PR_CMD='gh pr create --fill' \
+FACTORY_PR_TARGET='provider:immutable-repository-id' \
+FACTORY_PR_BASE_REF='refs/heads/main' \
+FACTORY_PR_HEAD_REF='refs/heads/factory/csv-export' \
+FACTORY_PR_READ_CMD='/path/to/read-draft' \
+FACTORY_PR_CMD='/path/to/find-or-create-draft' \
 bash examples/factory-loop/factory-loop.sh
 ```
+
+The builder must commit the intended change in the allocated worktree. A failed
+or interrupted build is preserved for the operator; the loop does not guess
+whether the partial change is complete. The reviewer must review the fixed
+commit in a separate context. The PR hook must verify the requested remote base
+and head, find the existing draft before creating one, and return success only
+after readback. A bare `gh pr create` is not a retry-safe hook.
+
+`FACTORY_PR_READ_CMD` is read-only. It must check the actual provider repository
+identity, both refs, and matching PRs in all states. Its only stdout is a JSON
+object with `target`, `base_ref`, `head_ref`, `base_sha`, `head_sha`, `state`,
+`draft_id`, `draft_base_sha`, and `draft_head_sha`. Return `NO_DRAFT` only after
+observing that no matching PR exists; set all three `draft_*` fields to `null`
+in that case. An absent head ref is `head_sha: null`. Return `OPEN_DRAFT` only
+for one open draft and supply its stable ID and observed SHAs. Ambiguous or
+unreadable results must fail, not masquerade as absence. The remote base must
+match the allocation's `FACTORY_PR_BASE_SHA`. The publication hook must recheck
+the same destination and SHAs immediately before external writes.
+
+When the PR hook fails or the process exits after validation, run the same
+command again. The queue item and worktree are reused only if the checkpoint
+matches the queue entry, policy, exact commit, gate configuration, ledger, and
+SARIF. The runner refuses remote destination or ref drift, and calls no write
+hook if the exact draft already exists. The PR hook gets the same `FACTORY_CANDIDATE_SHA` and
+`FACTORY_EVIDENCE_RUN_ID`, with a new `FACTORY_RUN_ID` for the retry. The loop
+never force-pushes, resets a branch, or adopts a worktree without a checkpoint.
+If the sealed commit or evidence changes, it stops; use a separately reviewed
+queue attempt for the new candidate. Checkpoints and per-invocation receipts
+live under `hyodo-factory-queue/` in the repository's common Git directory.
+The runner uses Core's event-recording replay check before sealing an existing
+ledger entry. If the ledger changes while the report is generated, it stops
+instead of pairing the report with the newer ledger.
+These local records are not signatures, approvals, or cross-host locks. Hooks
+must remain synchronous; the loop does not track detached work.
 
 What the exit codes mean for the night shift:
 
