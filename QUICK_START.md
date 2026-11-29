@@ -74,7 +74,13 @@ status are documented there; remote ChatGPT MCP remains contract-only.
 
 ## Emit lens evidence from an existing envelope
 
-Given an existing `hyodo.dashboard-evidence/v2` JSON envelope, emit the six
+You do not need an agent host, a gateway, or a separate service. From a
+clean Git checkout with reviewed project checks, run `hyodo dashboard`.
+After the dashboard is ready, save its local `/api/evidence` response to
+`dashboard-evidence.json` outside the checkout. Use `git rev-parse HEAD` from
+the measured checkout to get the full subject SHA.
+
+Given that `hyodo.dashboard-evidence/v2` JSON envelope, emit the six
 canonical `hyodo.lens-evidence/v1` receipts without running project gates or
 writing to the input project:
 
@@ -86,6 +92,10 @@ hyodo lens-evidence emit --file dashboard-evidence.json --subject-sha FULL_SUBJE
 digest. The command prints JSON to standard output and fails closed for missing,
 malformed, or unsupported evidence input. Receipts are evidence only: they do
 not represent a PASS, score, decision, or authorization.
+
+The first successful local history append can be observed under Eternity
+when at least one check actually ran. It records one run, not a proven
+streak. Lenses without relevant evidence remain `UNOBSERVED`, not zero.
 
 ## Command outcomes
 

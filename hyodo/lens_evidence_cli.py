@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
-from hyodo.cli.main import EVIDENCE_SCHEMA_VERSION
+from hyodo.dashboard_contract import EVIDENCE_SCHEMA_VERSION
 from hyodo.lens_evidence import emit_all_lens_evidence
 
 app = typer.Typer(

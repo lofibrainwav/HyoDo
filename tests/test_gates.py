@@ -220,7 +220,11 @@ def test_run_user_gates_pass(tmp_path: Path) -> None:
 
     results = run_user_gates(config, tmp_path)
 
-    assert results == [UserGateResult(name="ok", pillar="goodness", status="PASS", message="ok")]
+    assert results == [
+        UserGateResult(
+            name="ok", pillar="goodness", status="PASS", message="ok", execution_observed=True
+        )
+    ]
 
 
 def test_run_user_gates_fail(tmp_path: Path) -> None:
@@ -235,6 +239,7 @@ def test_run_user_gates_fail(tmp_path: Path) -> None:
     assert results[0].name == "bad"
     assert results[0].pillar == "goodness"
     assert results[0].status == "FAIL"
+    assert results[0].execution_observed is True
 
 
 def test_run_user_gates_failure_keeps_stdout_and_stderr(tmp_path: Path) -> None:

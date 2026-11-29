@@ -10,11 +10,17 @@ pillar as ``Not measured``.
 from __future__ import annotations
 
 import ast
+import errno
 import hashlib
 import json
-from collections.abc import Iterable
+import os
+import stat
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
+
+from hyodo.workspace_io import open_workspace_file, open_workspace_root
 
 HISTORY_RELATIVE_PATH = Path(".hyodo") / "history.jsonl"
 RECEIPT_SCHEMA_VERSION = "hyodo.history-receipt/v2"
@@ -273,8 +279,7 @@ def collect_hyo_evidence(root: Path) -> dict[str, Any]:
     }
 
 
-def append_history_receipt(root: Path, evidence: dict[str, Any]) -> bool:
-    """Append one measurement receipt to the local ledger; never raise."""
+def _history_receipt_line(evidence: dict[str, Any]) -> str:
     gates = evidence.get("gates", {})
     statuses: dict[str, str] = {}
     for name, gate in gates.items():
@@ -298,26 +303,127 @@ def append_history_receipt(root: Path, evidence: dict[str, Any]) -> bool:
         "pillars": {
             name: gate.get("pillar") for name, gate in gates.items() if isinstance(gate, dict)
         },
+        "execution_observed": {
+            name: gate["execution_observed"]
+            for name, gate in gates.items()
+            if isinstance(gate, dict) and type(gate.get("execution_observed")) is bool
+        },
     }
-    path = root / HISTORY_RELATIVE_PATH
+    return json.dumps(entry, sort_keys=True, allow_nan=False)
+
+
+def _history_line_digest(line: str) -> str:
+    return "sha256:" + hashlib.sha256(line.encode("utf-8")).hexdigest()
+
+
+def history_receipt_digest(evidence: dict[str, Any]) -> str:
+    """Digest of the UTF-8 history row, excluding its line ending."""
+    return _history_line_digest(_history_receipt_line(evidence))
+
+
+def history_root_matches(root: Path, root_fd: int | None) -> bool:
+    """Check that the requested path still names the pinned checkout."""
+    if root_fd is None:
+        return False
     try:
-        path.parent.mkdir(exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, sort_keys=True) + "\n")
-        return True
-    except OSError:
+        return os.path.samestat(root.stat(), os.fstat(root_fd))
+    except (OSError, ValueError):
         return False
 
 
-def collect_yeong_evidence(root: Path) -> dict[str, Any]:
-    """Measure durability from the append-only local measurement ledger."""
-    path = root / HISTORY_RELATIVE_PATH
-    empty: dict[str, Any] = {"sources": [], "metrics": {}}
-    if not path.exists():
-        return empty
+@contextmanager
+def pin_history_root(root: Path) -> Iterator[int | None]:
+    """Pin the concrete checkout, accepting stable aliases in the requested path."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        _, root_fd = open_workspace_root(root.resolve(strict=True))
+    except (OSError, ValueError, RuntimeError):
+        yield None
+        return
+    try:
+        yield root_fd if history_root_matches(root, root_fd) else None
+    finally:
+        os.close(root_fd)
+
+
+def _open_history_file(root: Path, root_fd: int, flags: int, *, create: bool = False) -> int:
+    fd = open_workspace_file(
+        root,
+        HISTORY_RELATIVE_PATH,
+        flags | getattr(os, "O_NONBLOCK", 0),
+        create_parents=create,
+        root_fd=root_fd,
+    )
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(errno.EINVAL, "history ledger must be a regular file with one link")
+        return fd
     except OSError:
+        os.close(fd)
+        raise
+
+
+def persist_history_receipt(
+    root: Path, evidence: dict[str, Any], *, root_fd: int | None = None
+) -> str | None:
+    """Append a row and return its verified digest, borrowing root_fd if supplied."""
+    try:
+        line = _history_receipt_line(evidence)
+        row = line.encode("utf-8") + b"\n"
+        pin = nullcontext(root_fd) if root_fd is not None else pin_history_root(root)
+        with pin as pinned_fd:
+            if pinned_fd is None or not history_root_matches(root, pinned_fd):
+                return None
+            fd = _open_history_file(
+                root, pinned_fd, os.O_RDWR | os.O_APPEND | os.O_CREAT, create=True
+            )
+            with os.fdopen(fd, "r+b", buffering=0) as handle:
+                handle.seek(0, os.SEEK_END)
+                separator = b""
+                if handle.tell():
+                    handle.seek(-1, os.SEEK_CUR)
+                    if handle.read(1) != b"\n":
+                        separator = b"\n"
+                payload = separator + row
+                if not history_root_matches(root, pinned_fd):
+                    return None
+                if handle.write(payload) != len(payload):
+                    return None
+                # O_APPEND leaves this descriptor just past its own write. A
+                # competing append can invalidate the earlier EOF sample, so
+                # verify the actual row boundary and bytes, not just payload.
+                row_start = handle.tell() - len(row)
+                prefix = b"\n" if row_start else b""
+                handle.seek(row_start - len(prefix))
+                if handle.read(len(prefix) + len(row)) != prefix + row:
+                    return None
+                with os.fdopen(_open_history_file(root, pinned_fd, os.O_RDONLY), "rb") as current:
+                    if not os.path.samestat(os.fstat(fd), os.fstat(current.fileno())):
+                        return None
+            return _history_line_digest(line) if history_root_matches(root, pinned_fd) else None
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        return None
+
+
+def append_history_receipt(root: Path, evidence: dict[str, Any]) -> bool:
+    """Append one local measurement row and report whether the append succeeded."""
+    return persist_history_receipt(root, evidence) is not None
+
+
+def collect_yeong_evidence(root: Path, *, root_fd: int | None = None) -> dict[str, Any]:
+    """Measure the local ledger, borrowing root_fd if supplied."""
+    empty: dict[str, Any] = {"sources": [], "metrics": {}}
+    try:
+        pin = nullcontext(root_fd) if root_fd is not None else pin_history_root(root)
+        with pin as pinned_fd:
+            if pinned_fd is None or not history_root_matches(root, pinned_fd):
+                return empty
+            fd = _open_history_file(root, pinned_fd, os.O_RDONLY)
+            with os.fdopen(fd, "r", encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+            if not history_root_matches(root, pinned_fd):
+                return empty
+    except (OSError, UnicodeError, RuntimeError):
         return empty
     entries: list[dict[str, Any]] = []
     corrupt_lines = 0

@@ -82,9 +82,13 @@ of that record and never the value: the per-lens receipt is
 carries the lens, subject, state, proxy coverage, provenance, evidence
 references, residuals, and observation time, and rejects any score, value,
 weight, aggregate, decision, or authority field. `hyodo/lens_evidence.py`
-emits it deterministically from a dashboard evidence envelope; this version
-reads gate evidence only, so a lens with no attributed gate is `UNOBSERVED`,
-and evidence measured at another commit or on a dirty tree is `UNOBSERVED`
+emits it deterministically from a dashboard evidence envelope. It reads
+attributed gate evidence and, for Eternity, the exact local history append
+for that run. The append must include a gate that actually executed (PASS or
+FAIL) and a matching digest of the appended row. One append is evidence of
+one local run, not a claim about a streak, durability, or long-term value.
+There is no host dependency, and lenses with no observed proxy stay
+`UNOBSERVED`. Evidence measured at another commit or on a dirty tree is `UNOBSERVED`
 for the subject rather than stale-but-observed. A matching target SHA by itself
 is not enough: the measuring code must also report `validity: OBSERVED`, and
 the recorded measurement timestamp must have a valid timezone. Missing or

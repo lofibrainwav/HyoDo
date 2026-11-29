@@ -1,8 +1,8 @@
 """Deterministic emitter for ``hyodo.lens-evidence/v1``.
 
 One receipt per canonical lens, built only from a ``hyodo.dashboard-evidence``
-envelope that already exists: the gates that ran, the lens each gate is
-attributed to, and the provenance of the measurement. Nothing is measured
+envelope that already exists: attributed gates, a local history append, and
+the provenance of the measurement. Nothing is measured
 here, no clock is read, and the same envelope always yields the same receipt.
 
 The receipt is evidence, never judgment. A gate that ran and failed is
@@ -14,12 +14,12 @@ The state is honest about what the envelope can and cannot support:
 - the envelope was measured at a different commit than the subject, on a
   dirty tree, or without a recorded commit  -> ``UNOBSERVED`` (stale or
   unbound provenance: the evidence does not describe this subject);
-- no gate is attributed to the lens          -> ``UNOBSERVED``;
-- some attributed gates observed             -> ``PARTIAL``;
-- every attributed gate observed             -> ``OBSERVED``.
+- no proxy is observed                       -> ``UNOBSERVED``;
+- some declared proxies observed             -> ``PARTIAL``;
+- every declared proxy observed              -> ``OBSERVED``.
 
-Only gate evidence is read in this version. ``OBSERVED`` therefore means the
-lens's attributed gates ran -- proxy coverage, not coverage of the virtue.
+``OBSERVED`` means proxy coverage, not coverage of the virtue. For Eternity
+the local append is one run, not proof of long-term continuity.
 """
 
 from __future__ import annotations
@@ -32,12 +32,16 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from hyodo.dashboard_contract import EVIDENCE_SCHEMA_VERSION, GateStatus
+from hyodo.pillars import history_receipt_digest
 from hyodo.virtues import CANONICAL_VIRTUE_KEYS
 
 LENS_EVIDENCE_SCHEMA_VERSION = "hyodo.lens-evidence/v1"
 
 # Gate outcomes that mean the gate actually ran and produced a result.
 OBSERVED_GATE_STATUSES = frozenset({"PASS", "FAIL"})
+_DASHBOARD_GATE_STATUSES = frozenset(status.value for status in GateStatus)
+_LOCAL_HISTORY_PROXY = "local:history-append"
 
 _SHA = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 
@@ -113,6 +117,58 @@ def _measurement_time(value: Any) -> tuple[str, list[str]]:
     return "UNOBSERVED", ["measurement_time_unobserved"]
 
 
+def _local_history_ref(
+    envelope: dict[Any, Any], proxy: str
+) -> tuple[dict[str, str] | None, str | None]:
+    schema_version = envelope.get("schema_version")
+    if type(schema_version) is not str or schema_version != EVIDENCE_SCHEMA_VERSION:
+        return None, "history_schema_unobserved"
+    history = _plain(envelope.get("history_receipt"))
+    persistence = history.get("persistence") if history is not None else None
+    if history is None or type(persistence) is not str or persistence != "OBSERVED":
+        return None, "history_append_unobserved"
+    expected = history.get("entry_digest")
+    if type(expected) is not str:
+        return None, "history_digest_unobserved"
+    gates = _plain(envelope.get("gates"))
+    if gates is None:
+        return None, "history_digest_unobserved"
+    safe_gates = {}
+    ran_gate = False
+    for name, raw_row in gates.items():
+        row = _plain(raw_row)
+        if type(name) is not str or not name or row is None:
+            return None, "history_digest_unobserved"
+        status = _gate_status(row)
+        pillar = row.get("pillar")
+        execution_observed = row.get("execution_observed")
+        if (
+            status not in _DASHBOARD_GATE_STATUSES
+            or "pillar" not in row
+            or (
+                pillar is not None
+                and (type(pillar) is not str or pillar not in CANONICAL_VIRTUE_KEYS)
+            )
+            or type(execution_observed) is not bool
+        ):
+            return None, "history_digest_unobserved"
+        ran_gate |= status in OBSERVED_GATE_STATUSES and execution_observed
+        safe_gates[name] = {
+            "status": status,
+            "pillar": pillar,
+            "execution_observed": execution_observed,
+        }
+    if not ran_gate:
+        return None, "history_no_executed_gate"
+    try:
+        digest = history_receipt_digest({**envelope, "gates": safe_gates})
+    except Exception:  # unreadable or non-JSON provenance cannot support a digest
+        return None, "history_digest_unobserved"
+    if expected != digest:
+        return None, "history_digest_unobserved"
+    return {"kind": "history_receipt", "ref": proxy, "digest": digest}, None
+
+
 def emit_lens_evidence(evidence: Mapping[str, Any], lens: str, subject_sha: str) -> dict[str, Any]:
     """Build one ``hyodo.lens-evidence/v1`` receipt for *lens* about *subject_sha*.
 
@@ -174,6 +230,20 @@ def emit_lens_evidence(evidence: Mapping[str, Any], lens: str, subject_sha: str)
             continue
         observed.append(name)
         refs.append({"kind": "gate", "ref": name, "digest": digest})
+
+    if lens == "eternity" and "history_receipt" in envelope:
+        proxy = _LOCAL_HISTORY_PROXY
+        suffix = 2
+        while proxy in rows:
+            proxy = f"{_LOCAL_HISTORY_PROXY}#{suffix}"
+            suffix += 1
+        declared.append(proxy)
+        history_ref, history_reason = _local_history_ref(envelope, proxy)
+        if history_ref is not None:
+            observed.append(proxy)
+            refs.append(history_ref)
+        elif history_reason is not None:
+            residuals.append(history_reason)
 
     measured_at, time_residuals = _measurement_time(envelope.get("measured_at"))
     unbound = _provenance_residuals(provenance, subject_sha) + time_residuals
