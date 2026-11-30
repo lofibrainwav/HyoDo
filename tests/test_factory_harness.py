@@ -361,7 +361,15 @@ def test_factory_history_collector_failure_keeps_the_whole_measurement_unobserve
         malformed["gates"]["safety"] = {"pillar": "goodness", "status": []}
         latest = json.dumps(malformed)
     else:
-        latest = "[" * 20_000 + "0" + "]" * 20_000
+        # From CPython 3.14 the C recursion guard follows the real stack, so
+        # the nesting depth json rejects depends on the platform: Linux CI
+        # 3.14.10 rejects 20_000 levels, while macOS arm64 3.14.7 and 3.15.0
+        # parse 100_000 and reject 200_000. 500_000 levels exceed both and
+        # keep the line (1_000_001 bytes) under the factory's 1 MiB row bound.
+        depth = 500_000
+        latest = "[" * depth + "0" + "]" * depth
+        with pytest.raises(RecursionError):
+            json.loads(latest)
     with history.open("a", encoding="utf-8") as stream:
         stream.write(latest + "\n")
     before = history.read_bytes()
