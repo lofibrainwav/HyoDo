@@ -86,7 +86,7 @@ dev = [
     "mcp>=1.27,<3",
     # Capped: generate_sbom.py depends on the `environment` CLI surface
     # (--output-reproducible, --pyproject, --mc-type); re-validate before a major bump.
-    "cyclonedx-bom>=7.0,<9",
+    "cyclonedx-bom>=7.0,<10",
 ]
 mcp = [
     "mcp>=1.27,<3",
@@ -95,7 +95,7 @@ mutation = [
     # Receipt semantics and status codes are version-sensitive; keep these exact
     # until the mutation parser and configs are revalidated against an upgrade.
     "mutmut==3.8.1",
-    "cosmic-ray==8.7.0",
+    "cosmic-ray==8.9.0",
 ]
 
 [dependency-groups]
