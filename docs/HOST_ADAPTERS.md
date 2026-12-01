@@ -70,7 +70,9 @@ Codex (`codex-cli 0.172.0`, observed):
 - Paths inside an `apply_patch` heredoc run through the shell are not
   extracted; HyoDo's Codex adapter reads only `tool_input.file_path`, so
   `blocked_path_globs` does not see them (known gap). The native
-  `apply_patch` tool payload is unobserved.
+  `apply_patch` tool payload is unobserved. Use Codex's own sandbox and
+  approval policy as the enforcing layer for these paths. See
+  [`HOST_CONTRACT.md`](./HOST_CONTRACT.md#codex-apply_patch-heredoc-paths).
 - Codex's own sandbox and approval policy remain the enforcing layer; a HyoDo
   `ALLOW` was not observed to widen the MCP approval policy (the sandbox was
   tested only without a HyoDo hook).
