@@ -153,6 +153,7 @@ from hyodo.gates import (
     gate_trust_env_preapproves,
     gate_trust_status,
     load_gates_config,
+    pytest_runner_signals,
     render_gates_toml,
     revoke_gate_trust,
     run_user_gates_with_trust,
@@ -1580,12 +1581,20 @@ def init(
         console.print("[yellow]Use --force to overwrite it.[/yellow]")
         raise typer.Exit(1)
 
-    detected = detect_project_gates(root)
+    detection_problems: list[str] = []
+    detected = detect_project_gates(root, problems=detection_problems)
+    # A file HyoDo could not read proposed nothing; say so instead of guessing.
+    for problem in detection_problems:
+        console.print(f"[yellow]{rich_escape(problem)}[/yellow]")
     # Say when tests exist that no proposed gate runs, instead of leaving them
     # silently unrun. The hint never adds a gate: only a declaration does.
     unrun_tests = unrun_python_tests(root, [spec["command"] for spec in detected.values()])
     unrun_note = (
-        rich_escape(unrun_tests_hint(unrun_tests, init_command=True)) if unrun_tests else ""
+        rich_escape(
+            unrun_tests_hint(unrun_tests, init_command=True, seen=pytest_runner_signals(root))
+        )
+        if unrun_tests
+        else ""
     )
 
     if detected:
