@@ -40,6 +40,15 @@ from hyodo.policy import POLICY_RELATIVE_PATH, POLICY_SCHEMA_ID
 CONNECT_SCHEMA_VERSION = "hyodo.connect/v1"
 CONNECT_RELATIVE_PATH = Path(".hyodo") / "connect.json"
 
+#: Printed after a human ``connect claude-code`` run (never in ``--json``, and
+#: not for targets that wire no Claude Code hook). The hook only emits a
+#: decision; the host still has to enforce it.
+HOOK_BOUNDARY_NOTICE: tuple[str, ...] = (
+    "Note: the hook is a signal, not a sandbox.",
+    "HyoDo emits decisions; your host must enforce them. Overlap",
+    "`permissions.deny` with .hyodo/policy.toml. See docs/HOST_CONTRACT.md.",
+)
+
 CLAUDE_SETTINGS_RELATIVE_PATH = Path(".claude") / "settings.json"
 PRECOMMIT_CONFIG_RELATIVE_PATH = Path(".pre-commit-config.yaml")
 GITHUB_WORKFLOW_RELATIVE_PATH = Path(".github") / "workflows" / "hyodo.yml"

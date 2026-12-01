@@ -789,3 +789,62 @@ def test_mapped_hook_event_tags_an_unobserved_step_index(tmp_path: Path) -> None
     assert mapped is not None
     assert mapped.raw["step_index"] == 0
     assert "step_index:unobserved" in mapped.raw["meta"]["tags"]
+
+
+# --------------------------------------------------------------------------
+# The hook is a signal, not a sandbox: say so where the hook is wired
+# --------------------------------------------------------------------------
+
+_BOUNDARY_PHRASE = "signal, not a sandbox"
+
+
+def test_dry_run_states_that_the_hook_is_not_a_sandbox_once(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["connect", "claude-code", "--root", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.output.count(_BOUNDARY_PHRASE) == 1
+    assert "permissions.deny" in result.output
+    assert "HOST_CONTRACT.md" in result.output
+
+
+def test_write_states_that_the_hook_is_not_a_sandbox_once(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app, ["connect", "claude-code", "--write", "--yes", "--root", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.count(_BOUNDARY_PHRASE) == 1
+
+
+def test_json_output_carries_no_boundary_notice_and_no_new_keys(tmp_path: Path) -> None:
+    dry = runner.invoke(app, ["connect", "claude-code", "--json", "--root", str(tmp_path / "a")])
+    write = runner.invoke(
+        app, ["connect", "claude-code", "--write", "--yes", "--json", "--root", str(tmp_path / "b")]
+    )
+    for result in (dry, write):
+        assert result.exit_code == 0, result.output
+        assert _BOUNDARY_PHRASE not in result.output
+        json.loads(result.output)
+
+
+def test_other_targets_do_not_print_the_claude_code_hook_notice(tmp_path: Path) -> None:
+    for target in ("pre-commit", "github-actions"):
+        dry = runner.invoke(app, ["connect", target, "--root", str(tmp_path / target)])
+        write = runner.invoke(
+            app, ["connect", target, "--write", "--yes", "--root", str(tmp_path / target)]
+        )
+        for result in (dry, write):
+            assert result.exit_code == 0, result.output
+            assert _BOUNDARY_PHRASE not in result.output, target
+
+
+def test_early_exit_paths_do_not_print_the_notice(tmp_path: Path) -> None:
+    status = runner.invoke(app, ["connect", "claude-code", "--status", "--root", str(tmp_path)])
+    cursor = runner.invoke(app, ["connect", "cursor", "--root", str(tmp_path)])
+    for result in (status, cursor):
+        assert _BOUNDARY_PHRASE not in result.output
+
+
+def test_connect_doc_opens_with_the_boundary_notice() -> None:
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "CONNECT.md").read_text(encoding="utf-8")
+    head = "\n".join(doc.splitlines()[:14])
+    assert _BOUNDARY_PHRASE in head
+    assert "HOST_CONTRACT.md" in head
