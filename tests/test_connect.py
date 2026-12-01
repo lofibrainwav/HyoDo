@@ -260,6 +260,138 @@ def test_shadow_write_adds_shadow_flag_to_generated_hook_commands(tmp_path: Path
     assert state["targets"]["claude-code"]["shadow"] is True
 
 
+# --------------------------------------------------------------------------
+# Fail-closed PreToolUse hook (onFailure: "block")
+# --------------------------------------------------------------------------
+
+
+def _connect_claude_code(root: Path, *extra: str) -> dict:
+    result = runner.invoke(
+        app, ["connect", "claude-code", *extra, "--write", "--yes", "--root", str(root)]
+    )
+    assert result.exit_code == 0, result.output
+    return json.loads((root / ".claude" / "settings.json").read_text())
+
+
+def _only_hook(settings: dict, event_name: str) -> dict:
+    entries = settings["hooks"][event_name]
+    assert len(entries) == 1
+    return entries[0]["hooks"][0]
+
+
+def test_enforce_pre_tool_use_hook_fails_closed(tmp_path: Path) -> None:
+    """A PreToolUse hook that cannot run must block the tool call, not let a
+    DENY'd action through (host default for onFailure is "continue")."""
+    settings = _connect_claude_code(tmp_path)
+    assert _only_hook(settings, "PreToolUse")["onFailure"] == "block"
+    # PostToolUse records after the fact; it is not a gate and stays as it was.
+    assert "onFailure" not in _only_hook(settings, "PostToolUse")
+
+
+def test_shadow_pre_tool_use_hook_does_not_fail_closed(tmp_path: Path) -> None:
+    settings = _connect_claude_code(tmp_path, "--shadow")
+    assert "onFailure" not in _only_hook(settings, "PreToolUse")
+    assert "onFailure" not in _only_hook(settings, "PostToolUse")
+
+
+def test_rerun_upgrades_legacy_owned_pre_tool_use_entry(tmp_path: Path) -> None:
+    user_pre = {"matcher": "Bash", "hooks": [{"type": "command", "command": "./my-guard.sh"}]}
+    user_post = {"matcher": "*", "hooks": [{"type": "command", "command": "./my-log.sh"}]}
+    legacy = {
+        "theme": "dark",
+        "hooks": {
+            "PreToolUse": [
+                user_pre,
+                {
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": "hyodo policy check --stdin --hook claude-code",
+                        }
+                    ],
+                },
+            ],
+            "PostToolUse": [
+                {
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": (
+                                "hyodo event record --stdin --hook claude-code"
+                                " --policy .hyodo/policy.toml"
+                            ),
+                        }
+                    ],
+                },
+                user_post,
+            ],
+        },
+    }
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps(legacy, indent=2) + "\n")
+
+    settings = _connect_claude_code(tmp_path)
+
+    assert settings["theme"] == "dark"
+    pre = settings["hooks"]["PreToolUse"]
+    assert pre[0] == user_pre
+    assert len(pre) == 2
+    assert pre[1]["hooks"][0]["onFailure"] == "block"
+    post = settings["hooks"]["PostToolUse"]
+    assert post[1] == user_post
+    assert len(post) == 2
+    assert "onFailure" not in post[0]["hooks"][0]
+
+    # Idempotent: a second run changes nothing.
+    second = runner.invoke(
+        app,
+        ["connect", "claude-code", "--write", "--yes", "--root", str(tmp_path), "--json"],
+    )
+    assert second.exit_code == 0, second.output
+    assert json.loads(second.output)["status"] == "up_to_date"
+    assert json.loads(settings_path.read_text()) == settings
+
+
+def test_enforce_to_shadow_removes_fail_closed_and_back(tmp_path: Path) -> None:
+    user_pre = {
+        "matcher": "Edit",
+        "hooks": [{"type": "command", "command": "./strict.sh", "onFailure": "block"}],
+    }
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"hooks": {"PreToolUse": [user_pre]}}) + "\n")
+
+    enforced = _connect_claude_code(tmp_path)
+    assert enforced["hooks"]["PreToolUse"][1]["hooks"][0]["onFailure"] == "block"
+
+    shadowed = _connect_claude_code(tmp_path, "--shadow")
+    pre = shadowed["hooks"]["PreToolUse"]
+    assert len(pre) == 2
+    # A user's own hook keeps its onFailure; only HyoDo's entry loses it.
+    assert pre[0] == user_pre
+    assert "onFailure" not in pre[1]["hooks"][0]
+    assert pre[1]["hooks"][0]["command"].endswith("--shadow")
+
+    re_enforced = _connect_claude_code(tmp_path)
+    assert re_enforced["hooks"]["PreToolUse"][0] == user_pre
+    assert re_enforced["hooks"]["PreToolUse"][1]["hooks"][0]["onFailure"] == "block"
+
+
+def test_status_reports_drift_when_fail_closed_is_removed(tmp_path: Path) -> None:
+    _connect_claude_code(tmp_path)
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings = json.loads(settings_path.read_text())
+    del settings["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"]
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+
+    status = runner.invoke(app, ["connect", "--status", "--root", str(tmp_path), "--json"])
+    assert status.exit_code == 2, status.output
+    assert json.loads(status.output)["drift"] is True
+
+
 def test_shadow_has_no_effect_on_pre_commit_content(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
