@@ -5787,8 +5787,10 @@ def policy_check(
     Exit codes: 0 ALLOW · 1 DENY · 2 UNOBSERVED · 3 ASK.
     ASK requires an operator decision. ``--shadow`` forces exit 0 regardless
     of the decision (the decision itself is still printed/returned, never
-    hidden). Does not write the ledger (use ``hyodo event record --policy``
-    for that).
+    hidden). ``--hook codex --native-response`` exits 0 once it writes the
+    Codex envelope, because Codex enforces a deny only on exit 0; the
+    decision is carried by the envelope. Does not write the ledger (use
+    ``hyodo event record --policy`` for that).
     """
 
     if native_response and hook not in {"cursor", "codex"}:
@@ -5955,6 +5957,11 @@ def policy_check(
                         decision,
                         event_name=native_event_name,
                     )
+                    # Codex reads a non-zero exit (other than exit 2 with a
+                    # stderr reason) as a hook failure and runs the tool. The
+                    # verdict lives in the envelope (DENY/ASK/UNOBSERVED ->
+                    # deny), so a written Codex envelope always exits 0.
+                    final_exit_code = 0
             else:
                 payload = decision.as_dict()
                 payload["exit_code"] = final_exit_code

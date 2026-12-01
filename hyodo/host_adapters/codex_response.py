@@ -19,8 +19,15 @@ def map_codex_permission_response(
     """Map a HyoDo decision to Codex's native hook response envelope.
 
     Codex does not support ``ask`` for ``PreToolUse``. HyoDo therefore maps
-    ``ASK`` and ``UNOBSERVED`` to a fail-closed deny instead of allowing the
-    tool call or pretending that a human prompt was observed.
+    ``ASK`` and ``UNOBSERVED`` to deny instead of allowing the tool call or
+    pretending that a human prompt was observed.
+
+    The envelope is only enforced when the hook process exits 0 (Codex treats
+    other exits, except 2 with a stderr reason, as a hook failure and runs the
+    tool), so ``hyodo policy check --hook codex --native-response`` exits 0
+    whenever it writes this envelope. On codex-cli 0.172.0 (observed) a deny
+    envelope with exit 0 blocked the tool; a hook that fails to run at all
+    still fails open on Codex, which is host behaviour HyoDo cannot change.
     """
     if event_name not in CODEX_PERMISSION_EVENTS:
         raise ValueError(f"unsupported_codex_permission_event:{event_name}")
