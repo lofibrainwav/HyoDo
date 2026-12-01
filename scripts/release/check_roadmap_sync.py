@@ -12,14 +12,23 @@ published package is still ``4.19.2``. Treating those as one value makes release
 preparation publish a false claim before any tag, GitHub Release, or PyPI
 receipt exists.
 
-This check therefore asks three questions:
+This check therefore asks four questions:
 
 1. does the roadmap state a parseable public baseline?
 2. does the roadmap's current release target match ``VERSION``?
 3. is there a release entry for that target?
+4. does every version the roadmap calls published have a release receipt
+   that observed publication?
 
 The public baseline may lag the release target, but it may not be newer than the
 target. Every missing or rewritten sentence fails closed.
+
+Question 4 exists because prose can say "published" before anything was. After
+4.23.0 was sealed its target sentence read "... and has been published", and
+preparing the next version swapped only the number, so the unpublished version
+inherited the claim. The evidence is the one ``verify_release_chain`` already
+writes: ``docs/releases/<version>.md`` must record ``Release published`` and
+``PyPI publish`` as ``OBSERVED`` with the identifier that was read back.
 """
 
 from __future__ import annotations
@@ -28,10 +37,22 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    from scripts.release.verify_release_chain import parse_receipt
+except ModuleNotFoundError:  # pragma: no cover - direct script execution path
+    from verify_release_chain import parse_receipt
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 
 BASELINE_RE = re.compile(r"(\d+\.\d+\.\d+)\s+is the latest published release")
 TARGET_RE = re.compile(r"(\d+\.\d+\.\d+)\s+is the current release target")
+SENTENCE_END_RE = re.compile(r"\.(?=\s|$)")
+NEGATED_PUBLISHED_RE = re.compile(r"\bnot\s+(?:yet\s+)?published\b")
+PUBLISHED_WORD_RE = re.compile(r"\bpublished\b")
+
+#: Receipt steps that must be OBSERVED before prose may call a version
+#: published: the GitHub Release left draft, and PyPI accepted the upload.
+PUBLICATION_STEPS: tuple[str, ...] = ("Release published", "PyPI publish")
 
 
 class RoadmapSyncError(Exception):
@@ -71,6 +92,66 @@ def baseline_version(text: str) -> str:
 def target_version(text: str) -> str:
     """The version ROADMAP.md says the source tree is preparing to release."""
     return _matched_version(text, TARGET_RE, "release target")
+
+
+def target_sentence(text: str) -> str:
+    """The whole current-release-target sentence, which may wrap across lines."""
+    match = TARGET_RE.search(text)
+    if not match:
+        raise RoadmapSyncError(
+            f"ROADMAP.md states no release target: expected a sentence matching "
+            f"{TARGET_RE.pattern!r}"
+        )
+    end = SENTENCE_END_RE.search(text, match.end())
+    return text[match.start() : end.end() if end else len(text)]
+
+
+def target_claims_published(text: str) -> bool:
+    """True when the target sentence says the target has been published.
+
+    "not published" and "not yet published" are statements that it has not.
+    """
+    sentence = NEGATED_PUBLISHED_RE.sub("", " ".join(target_sentence(text).split()))
+    return PUBLISHED_WORD_RE.search(sentence) is not None
+
+
+def versions_claimed_published(text: str) -> list[str]:
+    """Every version ROADMAP.md calls published, in order of appearance.
+
+    Each baseline sentence is a claim, not only the first one: a second copy
+    further down the page is read by people just the same.
+    """
+    claimed = [match.group(1) for match in BASELINE_RE.finditer(text)]
+    if target_claims_published(text):
+        target = target_version(text)
+        if target not in claimed:
+            claimed.append(target)
+    return claimed
+
+
+def publication_evidence_gap(root: Path, version: str) -> str | None:
+    """Why *version* may not be called published yet, or None when it may.
+
+    An OBSERVED line without the identifier that was read back is a tick, not
+    evidence, so it does not count.
+    """
+    relative = f"docs/releases/{version}.md"
+    note = root / relative
+    try:
+        document = note.read_text(encoding="utf-8")
+    except OSError:
+        return f"no release receipt at {relative}"
+    steps = parse_receipt(document)
+    missing = [
+        name
+        for name in PUBLICATION_STEPS
+        if not (
+            (step := steps.get(name)) and step.state == "OBSERVED" and (step.evidence or "").strip()
+        )
+    ]
+    if missing:
+        return f"{relative} does not record {' and '.join(missing)} as OBSERVED with evidence"
+    return None
 
 
 def _semver_tuple(version: str) -> tuple[int, int, int]:
@@ -124,6 +205,18 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
             file=sys.stderr,
         )
         ok = False
+
+    try:
+        claimed = versions_claimed_published(text)
+    except RoadmapSyncError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        claimed = []
+        ok = False
+    for version in claimed:
+        gap = publication_evidence_gap(root, version)
+        if gap:
+            print(f"ERROR: ROADMAP.md calls {version} published, but {gap}", file=sys.stderr)
+            ok = False
 
     if ok:
         print(

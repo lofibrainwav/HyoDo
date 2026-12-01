@@ -145,6 +145,14 @@ reconciliation change. The check fails closed if either required sentence is
 missing, if the release target differs from `VERSION`, if its release entry is
 missing, or if the public baseline is somehow newer than the target.
 
+It also fails closed when the roadmap calls a version published (any
+`is the latest published release` sentence, or a target sentence that says it
+was published) while `docs/releases/<version>.md` does not record
+`Release published` and `PyPI publish` as `OBSERVED` with evidence. Those lines
+are written by `scripts.release.verify_release_chain`, so a prepared target
+stays `not yet published` until that measurement exists. `plan_release` reports
+the same gap as `roadmap_publication_evidence`.
+
 ## Decision log
 
 | Date | Version | Decision |

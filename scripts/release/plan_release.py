@@ -20,7 +20,9 @@ try:
         RoadmapSyncError,
         baseline_version,
         has_release_entry,
+        publication_evidence_gap,
         target_version,
+        versions_claimed_published,
     )
     from scripts.release.prepare_release import CHANGELOG_HEADER_END, VERSION_RE
     from scripts.release.release_state import start_receipt
@@ -30,7 +32,9 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution path
         RoadmapSyncError,
         baseline_version,
         has_release_entry,
+        publication_evidence_gap,
         target_version,
+        versions_claimed_published,
     )
     from prepare_release import CHANGELOG_HEADER_END, VERSION_RE
     from release_state import start_receipt
@@ -152,6 +156,18 @@ def plan_release(
                 "roadmap_entry",
                 "PASS" if has_release_entry(roadmap_text, current_version or "") else "BLOCK",
                 current_version or "unknown",
+            )
+        )
+        gaps = [
+            f"{claimed} is called published, but {gap}"
+            for claimed in versions_claimed_published(roadmap_text)
+            if (gap := publication_evidence_gap(root, claimed))
+        ]
+        checks.append(
+            _check(
+                "roadmap_publication_evidence",
+                "BLOCK" if gaps else "PASS",
+                "; ".join(gaps) or "every published claim has an observed receipt",
             )
         )
     except RoadmapSyncError as exc:

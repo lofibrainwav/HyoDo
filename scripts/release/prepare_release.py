@@ -127,7 +127,17 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
     sentence = (
         f"HyoDo {new_version} is the current release target recorded by VERSION, not yet published."
     )
-    roadmap.write_text(text[: match.start()] + sentence + text[end.end() :], encoding="utf-8")
+    # A receipt link that followed the sealed sentence named the previous
+    # release's receipt; beside the new target it would read as the target's own.
+    # Point it at the release note this preparation creates, whose chain is
+    # UNOBSERVED until verify_release_chain measures it.
+    rest = text[end.end() :]
+    old_link = f"(docs/releases/{old_version}.md)"
+    link_sentence = re.match(r"\s+See the \[release receipt\]\([^)]*\)\.", rest)
+    if link_sentence and old_link in link_sentence.group():
+        linked = link_sentence.group().replace(old_link, f"(docs/releases/{new_version}.md)")
+        rest = linked + rest[link_sentence.end() :]
+    roadmap.write_text(text[: match.start()] + sentence + rest, encoding="utf-8")
 
 
 def prepare_release(root: Path, version: str, *, today: str | None = None) -> None:

@@ -127,3 +127,27 @@ def test_plan_passes_for_fully_prepared_candidate(tmp_path: Path) -> None:
     assert plan["result"] == "PASS"
     assert plan["candidate_state"] == "PREPARED"
     assert plan["expected_version_delta"] == {"from": "4.11.0", "to": "4.12.0"}
+
+
+def test_plan_blocks_a_target_worded_as_published_without_a_sealed_receipt(
+    tmp_path: Path,
+) -> None:
+    write_minimal_repo(tmp_path)
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+    roadmap = tmp_path / "ROADMAP.md"
+    roadmap.write_text(
+        roadmap.read_text()
+        .replace(
+            "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published.",
+            "HyoDo 4.12.0 is the current release target recorded by VERSION and has been published.",
+        )
+        .replace("## Next candidates", "### 4.12.0\n\n- Candidate.\n\n## Next candidates")
+    )
+    init_checkout(tmp_path, "release/4.12.0")
+
+    receipt = plan_release(tmp_path, "4.12.0", base_ref="origin/main")
+
+    assert receipt["result"] == "BLOCK"
+    blocked = [item for item in receipt["validations"] if item["state"] == "BLOCK"]
+    assert [item["name"] for item in blocked] == ["roadmap_publication_evidence"]
+    assert "4.12.0" in blocked[0]["detail"]

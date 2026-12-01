@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from scripts.release import check_roadmap_sync
 from scripts.release.prepare_release import ReleasePrepError, prepare_release
+from scripts.release.verify_release_chain import CHAIN_STEPS, ChainStep, render_receipt
 
 HEADER = """# Changelog
 
@@ -67,6 +69,16 @@ HyoDo {version} is the current release target.
 """
 
 
+def sealed_release_note(version: str) -> str:
+    """A release note whose chain receipt observed every step, as a sealed one does."""
+    steps = [
+        ChainStep(name=name, state="OBSERVED", evidence=f"run `{index + 1}`")
+        for index, name in enumerate(CHAIN_STEPS)
+    ]
+    receipt = render_receipt(steps, measured_at="2026-09-03T00:00:00Z")
+    return f"# HyoDo {version} Release Notes\n\n{receipt}"
+
+
 def write_minimal_repo(root: Path, version: str = "4.11.0") -> None:
     (root / "hyodo").mkdir()
     (root / "docs" / "releases").mkdir(parents=True)
@@ -91,6 +103,8 @@ __version__ = "{version}"
     )
     (root / "CHANGELOG.md").write_text(HEADER + HISTORY)
     (root / "ROADMAP.md").write_text(ROADMAP.format(version=version))
+    # ROADMAP calls this version published, so it carries a sealed receipt.
+    (root / "docs" / "releases" / f"{version}.md").write_text(sealed_release_note(version))
 
 
 def test_prepare_release_updates_all_version_sources(tmp_path: Path) -> None:
@@ -154,11 +168,39 @@ def test_prepare_release_never_calls_the_new_target_published(tmp_path: Path) ->
 
     roadmap = roadmap_path.read_text()
     assert "has\nbeen published" not in roadmap
+    # The receipt link that followed the sealed sentence now points at the new
+    # target's own (unmeasured) receipt, not at the previous release's.
     assert (
         "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published. "
-        "See the [release receipt](docs/releases/4.11.0.md)." in roadmap
+        "See the [release receipt](docs/releases/4.12.0.md)." in roadmap
     )
+    assert "docs/releases/4.11.0.md" not in roadmap
     assert "HyoDo 4.11.0 is the latest published release" in roadmap
+
+
+def test_prepared_roadmap_passes_the_publication_evidence_check(tmp_path: Path) -> None:
+    # End to end: preparing from a sealed roadmap must leave a roadmap that the
+    # verifier accepts once the candidate entry is added, because it no longer
+    # claims publication for a version whose receipt observed none.
+    write_minimal_repo(tmp_path)
+    roadmap_path = tmp_path / "ROADMAP.md"
+    roadmap_path.write_text(
+        roadmap_path.read_text().replace(
+            "HyoDo 4.11.0 is the current release target.",
+            "HyoDo 4.11.0 is the current release target recorded by VERSION and has\n"
+            "been published. See the [release receipt](docs/releases/4.11.0.md).",
+        )
+    )
+    assert check_roadmap_sync.main(argv=[], root=tmp_path) == 0
+
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+    roadmap_path.write_text(
+        roadmap_path.read_text().replace(
+            "## Next candidates", "### 4.12.0\n\n- Candidate.\n\n## Next candidates"
+        )
+    )
+
+    assert check_roadmap_sync.main(argv=[], root=tmp_path) == 0
 
 
 def test_prepare_release_inserts_changelog_section_after_header(tmp_path: Path) -> None:
