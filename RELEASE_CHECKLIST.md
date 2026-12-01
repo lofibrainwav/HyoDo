@@ -145,6 +145,25 @@ reconciliation change. The check fails closed if either required sentence is
 missing, if the release target differs from `VERSION`, if its release entry is
 missing, or if the public baseline is somehow newer than the target.
 
+It also fails closed when `ROADMAP.md` calls a version published while
+`docs/releases/<version>.md` does not record `Release published` and
+`PyPI publish` as `OBSERVED` with evidence. Those lines are written by
+`scripts.release.verify_release_chain`. `plan_release` reports the same gap as
+`roadmap_publication_evidence`. The check reads exactly two phrasings, case
+insensitively:
+
+- every `<version> is the latest published release` sentence; and
+- the `<version> is the current release target` sentence, up to its first
+  period in the same paragraph (`e.g.` and `i.e.` do not end it), when it
+  contains the word `published`. Only `not published`, `not yet published`,
+  `has not (yet) been published`, `never published` and `isn't published` are
+  read as negatives. A target sentence with no period in its paragraph fails.
+
+Other ways of saying "published" are not detected, and `README.md`,
+`CHANGELOG.md`, `docs/CURRENT_STATE.md` and the site pages are not checked.
+`prepare_release` writes the target as `not yet published` and re-wraps it to
+80 columns, the markdownlint line length CI applies to `ROADMAP.md`.
+
 ## Decision log
 
 | Date | Version | Decision |
