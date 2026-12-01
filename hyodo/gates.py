@@ -1032,29 +1032,169 @@ def _run_one_gate(gate: UserGate, root: Path, *, verbose: bool) -> UserGateResul
     )
 
 
-def _detect_pyproject_gates(root: Path) -> dict[str, dict[str, str]]:
-    path = root / "pyproject.toml"
-    if not path.exists():
-        return {}
-    try:
-        lowered = path.read_text(encoding="utf-8").lower()
-    except OSError:
-        return {}
+#: Python tools HyoDo proposes from `pyproject.toml`: gate name, pillar,
+#: command, and the `[tool.<name>]` table that configures it.
+_PYPROJECT_TOOLS: tuple[tuple[str, str, str], ...] = (
+    ("pytest", "truth", "pytest -q"),
+    ("mypy", "truth", "mypy"),
+    ("pyright", "truth", "pyright"),
+    ("ruff", "beauty", "ruff check"),
+)
+_REQUIREMENT_NAME_RE = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
-    detected: dict[str, dict[str, str]] = {}
-    if "pytest" in lowered:
-        detected["pytest"] = {
-            "pillar": "truth",
-            "command": "pytest -q",
-            "source": "pyproject.toml",
-        }
-    if "mypy" in lowered:
-        detected["mypy"] = {"pillar": "truth", "command": "mypy", "source": "pyproject.toml"}
-    if "pyright" in lowered:
-        detected["pyright"] = {"pillar": "truth", "command": "pyright", "source": "pyproject.toml"}
-    if "ruff" in lowered:
-        detected["ruff"] = {"pillar": "beauty", "command": "ruff check", "source": "pyproject.toml"}
-    return detected
+
+def _requirement_name(spec: object) -> str | None:
+    """The normalized (PEP 503) project name of a requirement string."""
+    if not isinstance(spec, str):
+        return None
+    match = _REQUIREMENT_NAME_RE.match(spec)
+    if match is None:
+        return None
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower()
+
+
+def _names_tool(name: str | None, tool: str) -> bool:
+    # A pytest plugin cannot run without pytest, so it declares pytest too.
+    # `mypy-extensions` is a runtime library, not mypy: the other tools match
+    # only their exact name.
+    if name is None:
+        return False
+    return name == tool or (tool == "pytest" and name.startswith("pytest-"))
+
+
+def _table(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _pyproject_dependency_lists(data: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """Every dependency list a pyproject.toml can carry, as (label, names)."""
+    found: list[tuple[str, list[str]]] = []
+
+    def _add(label: str, entries: object) -> None:
+        if isinstance(entries, list):
+            names = [_requirement_name(entry) for entry in entries]
+        elif isinstance(entries, dict):
+            names = [_requirement_name(key) for key in entries]
+        else:
+            return
+        found.append((label, [name for name in names if name]))
+
+    project = _table(data.get("project"))
+    _add("[project] dependencies", project.get("dependencies"))
+    for group, entries in _table(project.get("optional-dependencies")).items():
+        _add(f"[project.optional-dependencies] {group}", entries)
+    for group, entries in _table(data.get("dependency-groups")).items():
+        _add(f"[dependency-groups] {group}", entries)
+    tool = _table(data.get("tool"))
+    poetry = _table(tool.get("poetry"))
+    _add("[tool.poetry.dependencies]", poetry.get("dependencies"))
+    _add("[tool.poetry.dev-dependencies]", poetry.get("dev-dependencies"))
+    for group, spec in _table(poetry.get("group")).items():
+        _add(f"[tool.poetry.group.{group}.dependencies]", _table(spec).get("dependencies"))
+    for env, spec in _table(_table(tool.get("hatch")).get("envs")).items():
+        _add(f"[tool.hatch.envs.{env}]", _table(spec).get("dependencies"))
+        _add(f"[tool.hatch.envs.{env}]", _table(spec).get("extra-dependencies"))
+    for group, entries in _table(_table(tool.get("pdm")).get("dev-dependencies")).items():
+        _add(f"[tool.pdm.dev-dependencies] {group}", entries)
+    for manager in ("uv", "rye"):
+        _add(
+            f"[tool.{manager}] dev-dependencies",
+            _table(tool.get(manager)).get("dev-dependencies"),
+        )
+    return found
+
+
+def _not_utf8_problem(display: str, exc: UnicodeDecodeError) -> str:
+    return (
+        f"{display} is not UTF-8 text ({exc.reason} at byte {exc.start}); "
+        "HyoDo did not use it to propose gates."
+    )
+
+
+def _report(problems: list[str] | None, problem: str) -> None:
+    if problems is not None:
+        problems.append(problem)
+
+
+def _read_utf8(path: Path, display: str, problems: list[str] | None) -> str | None:
+    """Read *path* as strict UTF-8, the way the tools that own it do, or report why not."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+        _report(
+            problems,
+            f"{display} could not be read ({reason}); HyoDo did not use it to propose gates.",
+        )
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        _report(problems, _not_utf8_problem(display, exc))
+        return None
+
+
+def _read_pyproject(path: Path, display: str, problems: list[str] | None) -> dict[str, Any] | None:
+    """Parse *path* exactly as TOML tools (pytest included) read it, or report why not."""
+    text = _read_utf8(path, display, problems)
+    if text is None:
+        return None
+    if text.startswith("\ufeff"):
+        _report(
+            problems,
+            f"{display} starts with a UTF-8 byte-order mark, which TOML parsers "
+            "(pytest's included) reject; HyoDo did not use it to propose gates.",
+        )
+        return None
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        _report(
+            problems,
+            f"{display} is not valid TOML ({exc}); HyoDo did not use it to propose gates.",
+        )
+        return None
+
+
+def _pyproject_tool_reasons(path: Path, display: str, problems: list[str] | None) -> dict[str, str]:
+    """Map each `_PYPROJECT_TOOLS` name that *path* declares to why it counts.
+
+    A declaration is a `[tool.<name>]` table or the tool in a dependency list.
+    A comment, a description, a script line or any other string never counts:
+    the file is parsed, not searched.
+    """
+    if not path.is_file():
+        return {}
+    data = _read_pyproject(path, display, problems)
+    if data is None:
+        return {}
+    tool_tables = _table(data.get("tool"))
+    dependency_lists = _pyproject_dependency_lists(data)
+    reasons: dict[str, str] = {}
+    for tool, _pillar, _command in _PYPROJECT_TOOLS:
+        table = tool_tables.get(tool)
+        if isinstance(table, dict):
+            if tool == "pytest" and "ini_options" in table:
+                reasons[tool] = "[tool.pytest.ini_options]"
+            else:
+                reasons[tool] = f"[tool.{tool}]"
+            continue
+        for label, names in dependency_lists:
+            if any(_names_tool(name, tool) for name in names):
+                reasons[tool] = label
+                break
+    return reasons
+
+
+def _detect_pyproject_gates(
+    root: Path, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
+    reasons = _pyproject_tool_reasons(root / "pyproject.toml", "pyproject.toml", problems)
+    return {
+        tool: {"pillar": pillar, "command": command, "source": f"pyproject.toml ({reasons[tool]})"}
+        for tool, pillar, command in _PYPROJECT_TOOLS
+        if tool in reasons
+    }
 
 
 #: pytest's own configuration files and the section that makes each one a
@@ -1068,30 +1208,59 @@ _PYTEST_CONFIG_FILES: tuple[tuple[str, str | None], ...] = (
 )
 
 
-def _detect_pytest_config_gates(root: Path) -> dict[str, dict[str, str]]:
+def _pytest_config_source(
+    directory: Path, problems: list[str] | None = None, display_prefix: str = ""
+) -> str | None:
+    """The first pytest config file in *directory* that declares pytest, if any."""
     for name, section in _PYTEST_CONFIG_FILES:
-        path = root / name
+        path = directory / name
         if not path.is_file():
             continue
-        if section is not None:
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
-                continue
-            if not any(line.strip() == section for line in lines):
-                continue
-        return {"pytest": {"pillar": "truth", "command": "pytest -q", "source": name}}
-    return {}
+        display = f"{display_prefix}{name}"
+        # pytest reads these files as strict UTF-8 (iniconfig), so a file it
+        # could not read is not a declaration HyoDo can stand behind either.
+        text = _read_utf8(path, display, problems)
+        if text is None:
+            continue
+        if text.startswith("\ufeff"):
+            _report(
+                problems,
+                f"{display} starts with a UTF-8 byte-order mark, which pytest's ini parser "
+                "(iniconfig) rejects; HyoDo did not use it to propose gates.",
+            )
+            continue
+        if section is not None and not any(line.strip() == section for line in text.splitlines()):
+            continue
+        return name
+    return None
 
 
-_PYTHON_TEST_DIRS = ("tests", "test")
+def _detect_pytest_config_gates(
+    root: Path, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
+    source = _pytest_config_source(root, problems)
+    if source is None:
+        return {}
+    return {"pytest": {"pillar": "truth", "command": "pytest -q", "source": source}}
+
+
+#: Directory names that hold a project's tests as a whole.
+_PYTHON_TEST_DIRS = frozenset({"tests", "test", "testing"})
+#: Bounds for the unrun-tests scan. It only feeds a hint, so it stops early
+#: rather than walking a large checkout.
 _PYTHON_TEST_SCAN_LIMIT = 2_000
+_PYTHON_TEST_MAX_DEPTH = 4
+_PYTHON_TEST_MAX_DIRS = 2_000
+_PYTHON_TEST_MAX_LOCATIONS = 10
+_PYTHON_TEST_SKIP_DIR_NAMES = frozenset({"site-packages"})
+#: How the hint names test files that sit directly in the checkout root.
+ROOT_TEST_LOCATION = "."
 
 
 #: Commands that run a project's tests from the checkout root. A hint only, so
 #: this is deliberately generous: a false match merely hides the hint.
 _ROOT_TEST_RUNNER_RE = re.compile(
-    r"(?:^|[\s/])(?:py\.?test|tox|nox|unittest|make\s+(?:test|check)|hatch\s+test)(?:\s|$)"
+    r"(?:^|[\s/])(?:py\.?test|tox|nox|unittest|make\s+(?:tests?|check)|hatch\s+test)(?:\s|$)"
 )
 #: Nested-project gates `cd` into a subdirectory first; they run that
 #: subproject's tests, not the root `tests/` directory.
@@ -1105,64 +1274,280 @@ def gate_runs_root_tests(command: str) -> bool:
     return bool(_ROOT_TEST_RUNNER_RE.search(command))
 
 
+def _nested_gate_test_root(command: str) -> str | None:
+    """The subproject a nested `bash -c 'cd REL && ...'` gate runs tests in."""
+    if not command.startswith(_NESTED_GATE_PREFIX):
+        return None
+    rel, separator, rest = command[len(_NESTED_GATE_PREFIX) :].partition(" && ")
+    if not separator or not _ROOT_TEST_RUNNER_RE.search(rest.rstrip("'")):
+        return None
+    return rel
+
+
+def _is_python_test_file(name: str) -> bool:
+    if not name.endswith(".py"):
+        return False
+    stem = name[:-3]
+    return stem.startswith("test_") or stem.endswith("_test")
+
+
+def _test_dir_has_tests(directory: Path) -> bool:
+    try:
+        for seen, path in enumerate(directory.rglob("*.py")):
+            if seen >= _PYTHON_TEST_SCAN_LIMIT:
+                return False
+            if _is_python_test_file(path.name):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _scan_python_tests(root: Path) -> tuple[list[str], str | None]:
+    """`python_test_dirs` plus why the walk stopped early (None: it did not)."""
+    found: list[str] = []
+    scanned = 0
+    stopped: str | None = None
+    frontier: deque[tuple[Path, int]] = deque([(root, 0)])
+    while frontier:
+        if len(found) >= _PYTHON_TEST_MAX_LOCATIONS:
+            stopped = f"{_PYTHON_TEST_MAX_LOCATIONS} locations"
+            break
+        current, depth = frontier.popleft()
+        try:
+            entries = sorted(os.scandir(current), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        rel = current.relative_to(root).as_posix()
+        location = ROOT_TEST_LOCATION if rel == "." else rel
+        if any(e.is_file(follow_symlinks=False) and _is_python_test_file(e.name) for e in entries):
+            found.append(location)
+        if depth >= _PYTHON_TEST_MAX_DEPTH:
+            continue
+        for entry in entries:
+            name = entry.name
+            if (
+                not entry.is_dir(follow_symlinks=False)
+                or _is_nested_skip_dir(name)
+                or name in _PYTHON_TEST_SKIP_DIR_NAMES
+            ):
+                continue
+            if len(found) >= _PYTHON_TEST_MAX_LOCATIONS:
+                stopped = f"{_PYTHON_TEST_MAX_LOCATIONS} locations"
+                break
+            if scanned >= _PYTHON_TEST_MAX_DIRS:
+                stopped = f"{_PYTHON_TEST_MAX_DIRS} directories"
+                break
+            scanned += 1
+            child = Path(entry.path)
+            if name in _PYTHON_TEST_DIRS:
+                if _test_dir_has_tests(child):
+                    found.append(child.relative_to(root).as_posix())
+                continue
+            frontier.append((child, depth + 1))
+        if stopped:
+            break
+    return found[:_PYTHON_TEST_MAX_LOCATIONS], stopped
+
+
 def python_test_dirs(root: Path) -> list[str]:
-    """`tests/` and `test/` under *root* that hold a `test_*.py` or `*_test.py`.
+    """Where under *root* files named `test_*.py` or `*_test.py` live.
+
+    Returns POSIX paths relative to *root*; `.` is the root itself. A
+    `tests/`, `test/` or `testing/` directory is reported as a whole; any
+    other directory is reported when it holds such files directly. The walk
+    is bounded (depth, directories, locations) and skips hidden, vendored
+    and build directories and symlinks. A file is matched by its name only:
+    it may hold no test at all.
 
     Test files are a convention, not a declaration: they never become a gate
     on their own. `init` and the sampled `check` use this only to say that
     tests exist which no gate runs, instead of passing in silence.
     """
-    found: list[str] = []
-    for name in _PYTHON_TEST_DIRS:
-        directory = root / name
-        if not directory.is_dir() or directory.is_symlink():
-            continue
-        try:
-            for seen, path in enumerate(directory.rglob("*.py")):
-                if seen >= _PYTHON_TEST_SCAN_LIMIT:
-                    break
-                if path.name.startswith("test_") or path.stem.endswith("_test"):
-                    found.append(name)
-                    break
-        except OSError:
-            continue
-    return found
+    return _scan_python_tests(root)[0]
+
+
+def unrun_python_test_scan(root: Path, commands: list[str]) -> tuple[list[str], str | None]:
+    """Test locations under *root* that none of *commands* runs, and the scan limit hit.
+
+    A command that runs tests from the root covers every location; a nested
+    `bash -c 'cd REL && pytest -q'` gate covers locations at or under REL.
+    The second value names the bound that stopped the walk early (for
+    example "10 locations"), or is None when the walk finished.
+    """
+    if any(gate_runs_root_tests(command) for command in commands):
+        return [], None
+    covered = [rel for rel in map(_nested_gate_test_root, commands) if rel]
+    locations, stopped = _scan_python_tests(root)
+    unrun = [
+        location
+        for location in locations
+        if not any(location == rel or location.startswith(f"{rel}/") for rel in covered)
+    ]
+    return unrun, stopped if unrun else None
 
 
 def unrun_python_tests(root: Path, commands: list[str]) -> list[str]:
-    """Test directories under *root* when none of *commands* runs root tests."""
-    if any(gate_runs_root_tests(command) for command in commands):
-        return []
-    return python_test_dirs(root)
+    """Test locations under *root* that none of *commands* runs (see `unrun_python_test_scan`)."""
+    return unrun_python_test_scan(root, commands)[0]
 
 
-def unrun_tests_hint(directories: list[str], *, init_command: bool) -> str:
-    """One plain sentence naming *directories* and how to get them run."""
-    where = ", ".join(f"{name}/" for name in directories)
+def _requirements_files(directory: Path) -> list[Path]:
+    candidates = sorted(directory.glob("*requirements*.txt"))
+    requirements_dir = directory / "requirements"
+    if requirements_dir.is_dir() and not requirements_dir.is_symlink():
+        candidates += sorted(requirements_dir.glob("*.txt"))
+    return [path for path in candidates[:20] if path.is_file()]
+
+
+def _runner_signals_in(directory: Path, prefix: str) -> list[str]:
+    seen: list[str] = []
+    for path in _requirements_files(directory):
+        try:
+            lines = path.read_bytes().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            requirement = line.split("#", 1)[0].strip()
+            if requirement.startswith("-"):
+                continue
+            if _names_tool(_requirement_name(requirement), "pytest"):
+                seen.append(f"pytest in {prefix}{path.relative_to(directory).as_posix()}")
+                break
+    pipfile = directory / "Pipfile"
+    if pipfile.is_file():
+        try:
+            data = tomllib.loads(pipfile.read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            data = {}
+        for section in ("packages", "dev-packages"):
+            if any(
+                _names_tool(_requirement_name(key), "pytest") for key in _table(data.get(section))
+            ):
+                seen.append(f"pytest in {prefix}Pipfile")
+                break
+    tox = directory / "tox.ini"
+    if tox.is_file():
+        try:
+            tox_lines = tox.read_bytes().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            tox_lines = []
+        if any(line.strip().lstrip("\ufeff").startswith("[testenv") for line in tox_lines):
+            seen.append(f"{prefix}tox.ini [testenv]")
+    pyproject = directory / "pyproject.toml"
+    if pyproject.is_file():
+        data = _read_pyproject(pyproject, "pyproject.toml", None) or {}
+        if isinstance(_table(data.get("tool")).get("tox"), dict):
+            seen.append(f"{prefix}pyproject.toml [tool.tox]")
+    for name in ("noxfile.py", "conftest.py"):
+        if (directory / name).is_file():
+            seen.append(f"{prefix}{name}")
+    return seen
+
+
+def pytest_runner_signals(root: Path, locations: list[str] | None = None) -> list[str]:
+    """Signs of pytest that HyoDo does not treat as a declaration.
+
+    Looks at *root* and, for each test location in *locations*, at every
+    directory between the root and that location (a subproject holding the
+    tests). These feed the `init` hint only. They never become gates: a
+    requirements file or a tox/nox session says how a developer may run
+    tests, not which command this checkout has agreed to run.
+    """
+    directories: list[str] = [ROOT_TEST_LOCATION]
+    for location in locations or []:
+        if location == ROOT_TEST_LOCATION:
+            continue
+        parts = location.split("/")
+        for end in range(1, len(parts) + 1):
+            rel = "/".join(parts[:end])
+            if rel not in directories:
+                directories.append(rel)
+    seen: list[str] = []
+    for rel in directories:
+        directory = root if rel == ROOT_TEST_LOCATION else root / rel
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        prefix = "" if rel == ROOT_TEST_LOCATION else f"{rel}/"
+        seen.extend(
+            signal for signal in _runner_signals_in(directory, prefix) if signal not in seen
+        )
+    return seen
+
+
+def _join_words(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _test_location_label(location: str) -> str:
+    return "the project root" if location == ROOT_TEST_LOCATION else f"{location}/"
+
+
+def unrun_tests_hint(
+    directories: list[str],
+    *,
+    init_command: bool,
+    seen: list[str] | None = None,
+    stopped: str | None = None,
+) -> str:
+    """Plain sentences naming *directories*, what HyoDo checked, and how to run them.
+
+    *seen* lists pytest signs HyoDo noticed but does not turn into a gate (see
+    `pytest_runner_signals`); the hint names them so the user is not told that
+    nothing was there. *stopped* names the scan bound that was hit, so a
+    capped list is not read as complete.
+    """
+    where = ", ".join(_test_location_label(location) for location in directories)
+    more = f" HyoDo stopped looking after {stopped}; there may be more." if stopped else ""
+    found = f"Files named test_*.py or *_test.py found in {where}"
     if init_command:
+        saw = (
+            f"HyoDo also saw {_join_words(seen)}; it reads these as hints only and does not "
+            "propose a gate from them. "
+            if seen
+            else ""
+        )
         return (
-            f"Python tests found in {where} but no proposed gate runs them: HyoDo proposes "
-            "pytest only when the project declares it. To have them run, add a "
+            f"{found}, but no proposed gate runs them.{more} HyoDo proposes a pytest gate "
+            "only where pytest is declared: a [tool.pytest] table or a pytest dependency in "
+            "pyproject.toml, a pytest.ini, a [pytest] section in tox.ini, or a "
+            f"[tool:pytest] section in setup.cfg. {saw}To have them run, add a "
             "[tool.pytest.ini_options] table to pyproject.toml (or a pytest.ini), then "
             "re-run `hyodo init` (with --force if .hyodo/gates.toml exists), or add a "
             "[gates.tests] command to .hyodo/gates.toml yourself."
         )
     return (
-        f"Python tests found in {where} were not run: no gates are configured, and the "
-        "sampled gates only check syntax. Run `hyodo init` to see how to set up a test gate."
+        f"{found} were not run: no gates are configured, and the sampled gates only check "
+        f"syntax.{more} Run `hyodo init` to see how to set up a test gate."
     )
 
 
-def _detect_package_json_gates(root: Path) -> dict[str, dict[str, str]]:
+def _read_package_json(
+    path: Path, display: str, problems: list[str] | None
+) -> dict[str, Any] | None:
+    text = _read_utf8(path, display, problems)
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _detect_package_json_gates(
+    root: Path, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
     path = root / "package.json"
     if not path.exists():
         return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _read_package_json(path, "package.json", problems)
+    if data is None:
         return {}
 
-    scripts = data.get("scripts") if isinstance(data, dict) else None
+    scripts = data.get("scripts")
     if not isinstance(scripts, dict):
         return {}
 
@@ -1212,39 +1597,74 @@ def _detect_cargo_gates(root: Path) -> dict[str, dict[str, str]]:
     }
 
 
+def _entry_names(directory: Path) -> set[str]:
+    """Names as the directory actually lists them (case preserved).
+
+    `Path.exists()` answers yes for `makefile` when only `Makefile` exists
+    on a case-insensitive filesystem; the listing does not.
+    """
+    try:
+        return set(os.listdir(directory))
+    except OSError:
+        return set()
+
+
 def _find_makefile(root: Path) -> Path | None:
+    names = _entry_names(root)
     for name in ("Makefile", "makefile"):
         candidate = root / name
-        if candidate.exists():
+        if name in names and candidate.is_file():
             return candidate
     return None
+
+
+#: A Makefile rule line: target names, then `:` or `::`, but not a `:=` /
+#: `::=` variable assignment.
+_MAKEFILE_RULE_RE = re.compile(r"^([A-Za-z0-9_.\-/ ]+?)\s*::?(?![:=])")
+
+
+def _makefile_targets(makefile: Path) -> set[str]:
+    try:
+        # make does not decode its input; target names are plain ASCII, so a
+        # Latin-1 comment must not hide (or crash on) the targets around it.
+        text = makefile.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return set()
+    targets: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith("\t"):
+            continue  # a recipe line, not a rule
+        match = _MAKEFILE_RULE_RE.match(line.strip())
+        if match:
+            targets.update(match.group(1).split())
+    return targets
+
+
+def _makefile_gate_specs(makefile: Path) -> list[tuple[str, str, str]]:
+    """(gate name, pillar, make target) for the targets HyoDo absorbs."""
+    targets = _makefile_targets(makefile)
+    specs: list[tuple[str, str, str]] = []
+    if "test" in targets:
+        specs.append(("make-test", "truth", "test"))
+    elif "tests" in targets:
+        specs.append(("make-tests", "truth", "tests"))
+    if "lint" in targets:
+        specs.append(("make-lint", "beauty", "lint"))
+    return specs
 
 
 def _detect_makefile_gates(root: Path) -> dict[str, dict[str, str]]:
     makefile = _find_makefile(root)
     if makefile is None:
         return {}
-    try:
-        text = makefile.read_text(encoding="utf-8")
-    except OSError:
-        return {}
-
-    detected: dict[str, dict[str, str]] = {}
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("test:"):
-            detected["make-test"] = {
-                "pillar": "truth",
-                "command": "make test",
-                "source": f"{makefile.name} (test: target)",
-            }
-        elif stripped.startswith("lint:"):
-            detected["make-lint"] = {
-                "pillar": "beauty",
-                "command": "make lint",
-                "source": f"{makefile.name} (lint: target)",
-            }
-    return detected
+    return {
+        name: {
+            "pillar": pillar,
+            "command": f"make {target}",
+            "source": f"{makefile.name} ({target}: target)",
+        }
+        for name, pillar, target in _makefile_gate_specs(makefile)
+    }
 
 
 # Nested-project scan (BYOG for monorepos without root-level tooling): a
@@ -1282,6 +1702,20 @@ _NESTED_PROJECT_MARKERS = (
 )
 
 
+def _is_subproject(directory: Path) -> bool:
+    """Whether *directory* carries a project marker or a pytest config file that matters.
+
+    `tox.ini` and `setup.cfg` are common outside pytest (a docs folder's
+    `setup.cfg` with only `[metadata]`), so they count only when they declare
+    pytest -- or cannot be read, so that the problem is still reported. They
+    must not use up the subproject cap otherwise.
+    """
+    if any((directory / marker).exists() for marker in _NESTED_PROJECT_MARKERS):
+        return True
+    unreadable: list[str] = []
+    return _pytest_config_source(directory, unreadable) is not None or bool(unreadable)
+
+
 def _is_nested_skip_dir(name: str) -> bool:
     """Directories that never host, and are never themselves, a subproject.
 
@@ -1299,7 +1733,7 @@ def _find_subproject_dirs(
     max_projects: int = _NESTED_MAX_PROJECTS,
 ) -> list[Path]:
     """Find subdirectories under *root* (excluding *root* itself) that look
-    like an independent project -- i.e. carry one of `_NESTED_PROJECT_MARKERS`.
+    like an independent project -- see `_is_subproject`.
 
     Traversal is breadth-first so results are stable regardless of directory
     sizes deeper in the tree, capped at *max_depth* directory levels below
@@ -1324,7 +1758,7 @@ def _find_subproject_dirs(
             if not child.is_dir() or _is_nested_skip_dir(child.name):
                 continue
             scanned += 1
-            if any((child / marker).exists() for marker in _NESTED_PROJECT_MARKERS):
+            if _is_subproject(child):
                 found.append(child)
             frontier.append((child, depth + 1))
     return found[:max_projects]
@@ -1335,16 +1769,17 @@ def _nested_gate_prefix(rel: str) -> str:
     return rel.replace("/", "-")
 
 
-def _detect_nested_package_json_gates(project_dir: Path, rel: str) -> dict[str, dict[str, str]]:
+def _detect_nested_package_json_gates(
+    project_dir: Path, rel: str, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
     path = project_dir / "package.json"
     if not path.exists():
         return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _read_package_json(path, f"{rel}/package.json", problems)
+    if data is None:
         return {}
 
-    scripts = data.get("scripts") if isinstance(data, dict) else None
+    scripts = data.get("scripts")
     if not isinstance(scripts, dict):
         return {}
 
@@ -1385,74 +1820,56 @@ def _detect_nested_tsconfig_gates(project_dir: Path, rel: str) -> dict[str, dict
     }
 
 
-def _detect_nested_pyproject_gates(project_dir: Path, rel: str) -> dict[str, dict[str, str]]:
-    path = project_dir / "pyproject.toml"
-    if not path.exists():
-        return {}
-    try:
-        lowered = path.read_text(encoding="utf-8").lower()
-    except OSError:
-        return {}
-
-    prefix = _nested_gate_prefix(rel)
+def _detect_nested_pyproject_gates(
+    project_dir: Path, rel: str, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
     source = f"{rel}/pyproject.toml"
-    detected: dict[str, dict[str, str]] = {}
-    if "pytest" in lowered:
-        detected[f"{prefix}-pytest"] = {
+    reasons = _pyproject_tool_reasons(project_dir / "pyproject.toml", source, problems)
+    prefix = _nested_gate_prefix(rel)
+    return {
+        f"{prefix}-{tool}": {
+            "pillar": pillar,
+            "command": f"bash -c 'cd {rel} && {command}'",
+            "source": f"{source} ({reasons[tool]})",
+        }
+        for tool, pillar, command in _PYPROJECT_TOOLS
+        if tool in reasons
+    }
+
+
+def _detect_nested_pytest_config_gates(
+    project_dir: Path, rel: str, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
+    source = _pytest_config_source(project_dir, problems, display_prefix=f"{rel}/")
+    if source is None:
+        return {}
+    return {
+        f"{_nested_gate_prefix(rel)}-pytest": {
             "pillar": "truth",
             "command": f"bash -c 'cd {rel} && pytest -q'",
-            "source": source,
+            "source": f"{rel}/{source}",
         }
-    if "mypy" in lowered:
-        detected[f"{prefix}-mypy"] = {
-            "pillar": "truth",
-            "command": f"bash -c 'cd {rel} && mypy'",
-            "source": source,
-        }
-    if "pyright" in lowered:
-        detected[f"{prefix}-pyright"] = {
-            "pillar": "truth",
-            "command": f"bash -c 'cd {rel} && pyright'",
-            "source": source,
-        }
-    if "ruff" in lowered:
-        detected[f"{prefix}-ruff"] = {
-            "pillar": "beauty",
-            "command": f"bash -c 'cd {rel} && ruff check'",
-            "source": source,
-        }
-    return detected
+    }
 
 
 def _detect_nested_makefile_gates(project_dir: Path, rel: str) -> dict[str, dict[str, str]]:
     makefile = _find_makefile(project_dir)
     if makefile is None:
         return {}
-    try:
-        text = makefile.read_text(encoding="utf-8")
-    except OSError:
-        return {}
-
     prefix = _nested_gate_prefix(rel)
-    detected: dict[str, dict[str, str]] = {}
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("test:"):
-            detected[f"{prefix}-make-test"] = {
-                "pillar": "truth",
-                "command": f"bash -c 'cd {rel} && make test'",
-                "source": f"{rel}/{makefile.name} (test: target)",
-            }
-        elif stripped.startswith("lint:"):
-            detected[f"{prefix}-make-lint"] = {
-                "pillar": "beauty",
-                "command": f"bash -c 'cd {rel} && make lint'",
-                "source": f"{rel}/{makefile.name} (lint: target)",
-            }
-    return detected
+    return {
+        f"{prefix}-{name}": {
+            "pillar": pillar,
+            "command": f"bash -c 'cd {rel} && make {target}'",
+            "source": f"{rel}/{makefile.name} ({target}: target)",
+        }
+        for name, pillar, target in _makefile_gate_specs(makefile)
+    }
 
 
-def _detect_nested_project_gates(root: Path) -> dict[str, dict[str, str]]:
+def _detect_nested_project_gates(
+    root: Path, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
     """Absorb BYOG gates from subdirectories (a monorepo's apps/packages).
 
     Additive only -- root-level detection always runs first and keeps its
@@ -1464,8 +1881,11 @@ def _detect_nested_project_gates(root: Path) -> dict[str, dict[str, str]]:
     detected: dict[str, dict[str, str]] = {}
     for project_dir in _find_subproject_dirs(root):
         rel = project_dir.relative_to(root).as_posix()
-        detected.update(_detect_nested_pyproject_gates(project_dir, rel))
-        detected.update(_detect_nested_package_json_gates(project_dir, rel))
+        # Same precedence as the root: a pyproject.toml declaration of pytest
+        # names the gate's source when both exist.
+        detected.update(_detect_nested_pytest_config_gates(project_dir, rel, problems))
+        detected.update(_detect_nested_pyproject_gates(project_dir, rel, problems))
+        detected.update(_detect_nested_package_json_gates(project_dir, rel, problems))
         detected.update(_detect_nested_tsconfig_gates(project_dir, rel))
         detected.update(_detect_nested_makefile_gates(project_dir, rel))
     return detected
@@ -1491,12 +1911,17 @@ def detect_project_markers(root: Path) -> tuple[str, ...]:
 
     Answers only "what project files are here?" -- never "what will run?".
     `detect_project_gates` answers the second question, and a marker with no
-    recognised tool inside it must not be reported as a detected gate.
+    recognised tool inside it must not be reported as a detected gate. Names
+    come from the directory listing, so a case-insensitive filesystem does
+    not list one `Makefile` twice.
     """
-    return tuple(name for name in PROJECT_MARKER_FILES if (root / name).is_file())
+    names = _entry_names(root)
+    return tuple(name for name in PROJECT_MARKER_FILES if name in names and (root / name).is_file())
 
 
-def detect_project_gates(root: Path) -> dict[str, dict[str, str]]:
+def detect_project_gates(
+    root: Path, problems: list[str] | None = None
+) -> dict[str, dict[str, str]]:
     """Scan *root* for existing tool footprints and propose gates to absorb.
 
     Returns a mapping of ``gate_name -> {"pillar", "command", "source"}``.
@@ -1512,16 +1937,20 @@ def detect_project_gates(root: Path) -> dict[str, dict[str, str]]:
     ``node_modules``/hidden/vendor directories, depth-capped, project-count
     capped) so a monorepo with tooling only inside ``apps/<name>/`` still
     gets BYOG gates proposed instead of a silently empty ``gates.toml``.
+
+    A file HyoDo cannot read (not UTF-8, a byte-order mark, invalid TOML)
+    proposes nothing and never raises; when *problems* is given, one plain
+    sentence per such file is appended to it so the caller can say why.
     """
     detected: dict[str, dict[str, str]] = {}
-    detected.update(_detect_pytest_config_gates(root))
-    detected.update(_detect_pyproject_gates(root))
-    detected.update(_detect_package_json_gates(root))
+    detected.update(_detect_pytest_config_gates(root, problems))
+    detected.update(_detect_pyproject_gates(root, problems))
+    detected.update(_detect_package_json_gates(root, problems))
     detected.update(_detect_tsconfig_gates(root))
     detected.update(_detect_go_gates(root))
     detected.update(_detect_cargo_gates(root))
     detected.update(_detect_makefile_gates(root))
-    detected.update(_detect_nested_project_gates(root))
+    detected.update(_detect_nested_project_gates(root, problems))
     return detected
 
 

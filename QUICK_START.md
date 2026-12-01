@@ -36,13 +36,28 @@ it writes `.hyodo/gates.toml`; with zero detections it writes
 `.hyodo/gates.toml.example` instead, creates no live gates file, and `check`
 keeps the built-in sampled fallback. Review and commit a live gates file with
 your team policy. An existing config is left alone unless `--force` is given.
-`init` proposes pytest only when the project declares it: `pyproject.toml`
-names pytest (for example a `[tool.pytest.ini_options]` table), or a
-`pytest.ini`, `tox.ini [pytest]` or `setup.cfg [tool:pytest]` exists. Test
-files alone, `.pytest_cache/` and `__pycache__/` are not a declaration. When a
-`tests/` or `test/` directory has tests that no proposed gate runs, `init` says
-so; the sampled `check` (no gates configured) says those tests were not run
-(JSON `unrun_test_dirs`). Neither runs anything undeclared.
+`init` proposes pytest only where the project declares it: `pyproject.toml`
+has a `[tool.pytest]` table (for example `[tool.pytest.ini_options]`) or lists
+pytest in a dependency list (`[project]`, `[project.optional-dependencies]`,
+`[dependency-groups]`, Poetry, Hatch, PDM, or `dev-dependencies` under
+`[tool.uv]` / `[tool.rye]`), or a `pytest.ini`, `tox.ini [pytest]` or
+`setup.cfg [tool:pytest]` exists, at the root or in a subproject.
+`pyproject.toml` is parsed, so a tool named only in a comment or a description
+is not a declaration. Test files alone, `.pytest_cache/`, `__pycache__/`,
+`requirements*.txt`, `Pipfile`, `tox.ini [testenv]`, `[tool.tox]`,
+`noxfile.py` and `conftest.py` are not a declaration either; when tests go
+unrun, `init` names the ones it saw (at the root and in the subproject holding
+the tests) as hints. A file `init` cannot read (unreadable, not UTF-8, a
+byte-order mark, invalid TOML) proposes nothing and is named in the output;
+this covers `pyproject.toml`, `pytest.ini`, `tox.ini`, `setup.cfg` and
+`package.json`. When files named `test_*.py` or `*_test.py` (in `tests/`,
+`test/`, `testing/`, a package's `tests/`, or at the root) have no proposed
+gate that runs them, `init` says so; the sampled `check` (no gates configured)
+says they were not run. Its JSON `unrun_test_dirs` lists paths relative to the
+checkout: `.` for the root, nested paths such as `services/api/tests`, and
+package directories. The scan is bounded; when it stops early the output says
+there may be more and JSON adds `unrun_test_dirs_truncated: true`. Files are
+matched by name only. Neither runs anything undeclared.
 No detected tools means no invented passing gate; `check` exits **2** when no
 executable gates run, **1** when a gate fails, and **0** only when at least one
 gate ran and all passed. See the

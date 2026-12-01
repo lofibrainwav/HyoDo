@@ -76,7 +76,7 @@ def test_sampled_check_says_unrun_tests_were_not_run(tmp_path: Path) -> None:
     human = CliRunner().invoke(app, ["check", str(tmp_path)])
     flat = " ".join(human.output.split())
     assert human.exit_code == 0, human.output
-    assert "Python tests found in tests/ were not run" in flat
+    assert "Files named test_*.py or *_test.py found in tests/ were not run" in flat
     assert "Run `hyodo init` to see how to set up a test gate" in flat
 
     result = CliRunner().invoke(app, ["check", str(tmp_path), "--json"])
@@ -104,5 +104,5 @@ def test_sampled_check_names_unrun_tests_even_when_pytest_is_declared(tmp_path: 
     flat = " ".join(result.output.split())
 
     assert result.exit_code == 0, result.output
-    assert "Python tests found in tests/ were not run" in flat
+    assert "Files named test_*.py or *_test.py found in tests/ were not run" in flat
     assert "Run `hyodo init` to see how to set up a test gate" in flat
