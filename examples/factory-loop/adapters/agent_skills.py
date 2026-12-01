@@ -554,11 +554,11 @@ def _raise_walk_error(error: OSError) -> None:
 
 def _skill_folder_fingerprint(
     skill_file: Path,
-) -> tuple[str, tuple[tuple[str, str, int], ...]] | None:
-    """Fingerprint a skill: its own body plus every other entry in its folder.
+) -> tuple[str, int, int, tuple[tuple[str, str, int], ...]] | None:
+    """Fingerprint a skill: its own body and mode, its folder mode, and every other entry.
 
     Every directory, file name, file digest and permission mode is part of the
-    fingerprint. Returns None when the folder cannot be verified as plain files and
+    fingerprint, including the skill file's own mode and the skill folder's mode. Returns None when the folder cannot be verified as plain files and
     directories (a symlink, a special file, or anything unreadable), so the caller
     treats the copy as different. Only the skill file itself is left out, matched by
     its on-disk name ignoring case (`SKILL.md` and `skill.md` are one spelling, and
@@ -570,6 +570,8 @@ def _skill_folder_fingerprint(
         if skill_file.is_symlink():
             return None
         body = _file_sha256(skill_file)
+        skill_mode = stat.S_IMODE(skill_file.stat().st_mode)
+        dir_mode = stat.S_IMODE(skill_dir.stat().st_mode)
         for current, dirnames, filenames in os.walk(
             skill_dir, followlinks=False, onerror=_raise_walk_error
         ):
@@ -599,7 +601,7 @@ def _skill_folder_fingerprint(
                 )
     except OSError:
         return None
-    return body, tuple(sorted(entries))
+    return body, skill_mode, dir_mode, tuple(sorted(entries))
 
 
 def _same_skill_copy(first: Path, second: Path) -> bool:

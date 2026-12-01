@@ -1276,6 +1276,11 @@ def _skill_copy_module(root: Path, *, mutate: str | None) -> Path:
         (second / "assets").mkdir()
     if mutate == "mode":
         (second / "scripts" / "run.sh").chmod(0o755)
+    # Pin the baseline modes so the mutations below differ on any umask.
+    (first / "SKILL.md").chmod(0o644)
+    (second / "skill.md").chmod(0o600 if mutate == "skill-file-mode" else 0o644)
+    first.chmod(0o755)
+    second.chmod(0o750 if mutate == "skill-dir-mode" else 0o755)
     if mutate == "symlink-to-skill":
         (first / "alias.md").symlink_to(first / "SKILL.md")
     if mutate == "hardlink-to-skill":
@@ -1313,6 +1318,8 @@ def test_identical_skill_copies_are_one_skill_and_stay_listed_as_sources(tmp_pat
         "unreadable-dir",
         "empty-dir",
         "mode",
+        "skill-file-mode",
+        "skill-dir-mode",
         "symlink-to-skill",
         "hardlink-to-skill",
     ],
