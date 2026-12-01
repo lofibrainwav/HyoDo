@@ -31,10 +31,65 @@ host's stdout contract:
 - Codex: `--native-response` emits `hookSpecificOutput` with
   `permissionDecision`/`updatedInput` or `PermissionRequest.decision`.
 
+Under `--hook codex --native-response --json`, `policy check` exits 0
+whenever it writes a valid envelope, and the decision lives in the JSON
+(`ALLOW` -> `allow`; `DENY`, `ASK`, `UNOBSERVED` -> `deny`). Under
+`--hook cursor --native-response --json`, the plain exits (0 `ALLOW`, 1
+`DENY`, 2 `UNOBSERVED`, 3 `ASK`) are kept.
+
 This proves response serialization only. It does not prove that an installed
 host invoked the command or honored the response. Native response adapter
 fixtures are `BUILT`; live enforcement remains `UNOBSERVED` until a real host
 receipt is captured.
+
+## Host enforcement limits
+
+A HyoDo decision only counts when the host honors it, and every host has a
+path on which it does not. Each line below names how it was established:
+*observed* (a local run of that host version), *read* (from the host's own
+bundled code, not run), or *unobserved*. Local runs do not change
+`live_canary` below; no receipt from them is committed to this repository.
+
+Codex (`codex-cli 0.172.0`, observed):
+
+- A hook that fails, times out, is missing, or prints non-JSON output lets
+  the tool run.
+- A hook that exits non-zero is treated as failed, and its JSON is ignored.
+  HyoDo's Codex native response therefore exits 0 and carries the decision in
+  the JSON.
+- A hook that has not been trusted is skipped silently; `codex exec --json`
+  shows no warning, and the tool runs.
+- Trust is granted per hook entry, for the exact command string, in the
+  user-level Codex config only. Codex refused trust from the command line and
+  from a repository `.codex/config.toml`.
+- Paths inside an `apply_patch` heredoc run through the shell are not
+  extracted; HyoDo's Codex adapter reads only `tool_input.file_path`, so
+  `blocked_path_globs` does not see them (known gap). The native
+  `apply_patch` tool payload is unobserved.
+- Codex's own sandbox and approval policy remain the enforcing layer; a HyoDo
+  `ALLOW` was not observed to widen them.
+
+Claude Code (2.1.332, observed):
+
+- The host default for a hook that fails to run is `"onFailure": "continue"`:
+  the tool runs. `hyodo connect claude-code --write` in enforce mode sets
+  `"onFailure": "block"` on the HyoDo `PreToolUse` entry; re-run it on
+  existing installs. Earlier host versions are unverified.
+- A shell command is not path-matched: a policy whose `blocked_path_globs`
+  blocked `Read` of `secret.txt` still let `cat secret.txt` run through
+  `Bash`. See [`HOST_CONTRACT.md`](./HOST_CONTRACT.md).
+
+Cursor (3.28.7, read only; the host has not been observed running a HyoDo
+hook):
+
+- A non-zero exit other than 2, a timeout, or empty output is treated as a
+  hook failure, and the action proceeds unless the hook sets
+  `"failClosed": true`. HyoDo's Cursor native response exits 1 for `DENY` and
+  3 for `ASK`, so set `"failClosed": true` on every permission hook.
+- Exit 2 blocks the action.
+- Cursor also loads hooks from `~/.claude/settings.json` (and from a trusted
+  project's `.claude/settings*.json`), so Claude Code hooks can run inside
+  Cursor too.
 
 ## Live-canary rule
 
@@ -76,3 +131,5 @@ written from outside the host — approval is a human action by design.
 
 An installer must therefore report `CONFIGURED` and `TRUST_PENDING` rather than
 "connected", and must say that editing the command invalidates the approval.
+`hyodo connect codex` has no installer: it writes nothing, reports
+`UNOBSERVED`, and exits 2.

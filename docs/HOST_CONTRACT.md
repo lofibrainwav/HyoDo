@@ -33,15 +33,21 @@ DENY" (`hyodo/policy.py` module docstring; same contract in
 `hyodo/events.py`).
 
 An inventory note that Claude Code has ignored hook deny on some Task /
-Bash / Edit / MCP paths is **upstream**. This repository does not
-reproduce that host bug. Treat it as a host-owned risk: overlap
-`permissions.deny` with `policy.toml`, and do not treat the PreToolUse
-hook as a sandbox.
+Bash / Edit / MCP paths is **upstream**. A local run on Claude Code
+2.1.332 did not reproduce it for `Read`, `Write`, `Edit`, `Bash`, or MCP
+tools; Task / subagent paths were not tested. Treat it as a host-owned
+risk: overlap `permissions.deny` with `policy.toml`, and do not treat the
+PreToolUse hook as a sandbox. On 2.1.332, a `permissions.deny` rule
+`Write(path)` did not stop the `Write` tool; `Edit(path)` did.
 
 On the shipped path, a measured `DENY` / `ASK` / `UNOBSERVED` is remapped
 to hook exit 2 (`hyodo/cli/main.py` `policy check` with
 `--hook claude-code`). Exit 2 is still only as strong as the host's
-willingness to honor it.
+willingness to honor it. A hook that fails to run (missing `hyodo`,
+timeout, interpreter failure) returns no decision at all; the host default
+`"onFailure": "continue"` then lets the tool run. Enforce-mode `connect`
+writes `"onFailure": "block"` on the HyoDo `PreToolUse` entry; see
+[`CONNECT.md`](./CONNECT.md#the-claude-code-hook-contract).
 
 ## `allowed_tools` is exact `tool.name`
 
@@ -120,6 +126,12 @@ a path — including `Bash`, `Glob`/`Grep` with only `pattern`, and
 `NotebookEdit` with `cell_id`. `WebSearch` is not in that set: it is a
 built-in web tool, so missing URL shape is `ASK` (no `[web]`) or
 `UNOBSERVED` (with `[web]`), never `ALLOW`.
+
+A shell command is therefore never path-matched. Observed on Claude Code
+2.1.332: with `blocked_path_globs = ["secret.txt", ...]`, a `Read` of
+`secret.txt` was blocked, but `Bash` running `cat secret.txt` was allowed
+and ran. Block secret reads in the shell with host rules (Claude
+`permissions.deny`, a sandbox), not with `blocked_path_globs`.
 
 Opt-in `require_declared_paths = true` turns that silence into
 `UNOBSERVED` (`rule_id` `data_boundary_undeclared`) instead of `ALLOW`.

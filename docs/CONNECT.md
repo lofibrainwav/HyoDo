@@ -23,7 +23,7 @@ hyodo connect [<target>] [--write] [--yes] [--shadow] [--status] [--root PATH] [
 
 | Target | File | What it does |
 | --- | --- | --- |
-| `claude-code` | `.claude/settings.json`, `.hyodo/policy.toml` | Adds a `PreToolUse` hook (`hyodo policy check --stdin --hook claude-code`) and a `PostToolUse` hook (`hyodo event record --stdin --hook claude-code`); also bootstraps a permissive starter `.hyodo/policy.toml` when none exists yet, so the hooks have something to evaluate from the first tool call |
+| `claude-code` | `.claude/settings.json`, `.hyodo/policy.toml` | Adds a `PreToolUse` hook (`hyodo policy check --stdin --hook claude-code`; in enforce mode the entry carries `"onFailure": "block"`) and a `PostToolUse` hook (`hyodo event record --stdin --hook claude-code`); also bootstraps a permissive starter `.hyodo/policy.toml` when none exists yet, so the hooks have something to evaluate from the first tool call |
 | `pre-commit` | `.pre-commit-config.yaml` | Adds the `hyodo-check` repo entry from this project's own `.pre-commit-hooks.yaml` |
 | `github-actions` | `.github/workflows/hyodo.yml` | A workflow calling the `.github/actions/hyodo` composite action |
 | `cursor` | — | Platform hook contract AVAILABLE; HyoDo adapter BUILT for native tool hooks. `connect` does not fabricate `.cursor/hooks.json`; live canary remains **UNOBSERVED** until an installed Cursor run emits a receipt. |
@@ -41,6 +41,21 @@ Serialization is verified by fixtures; live host enforcement remains
 `UNOBSERVED` until a real callback receipt is captured. The Codex canary
 observed *recording*, not enforcement: it ran `event record`, and no host was
 observed honoring a returned decision.
+
+The native-response exit code differs by host:
+
+- `--hook codex --native-response --json` exits 0 whenever it writes a valid
+  Codex envelope. The decision is in the JSON: `ALLOW` becomes `allow`;
+  `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex ignores the JSON of a
+  hook that exits non-zero, so a non-zero exit would let the tool run.
+- `--hook cursor --native-response --json` keeps the plain policy exit codes
+  (0 `ALLOW`, 1 `DENY`, 2 `UNOBSERVED`, 3 `ASK`). Read from Cursor's bundled
+  code, not observed on a running host: Cursor treats a non-zero exit other
+  than 2 as a hook failure, so set `"failClosed": true` on the hook.
+- Without `--native-response`, the plain CLI exits 0/1/2/3 are unchanged.
+
+What each host does when a hook fails, times out, or is not trusted is in
+[`HOST_ADAPTERS.md`](./HOST_ADAPTERS.md#host-enforcement-limits).
 
 A host may also refuse to run a hook until a person approves it. Codex does,
 and it keeps that approval in `config.toml` keyed by a hash of the hook, so
@@ -95,21 +110,33 @@ hyodo connect claude-code --write
 
 ## The Claude Code hook contract
 
-Claude Code's `PreToolUse` hook only understands two outcomes: exit 0
-(proceed) or exit 2 (block, with the reason on stderr). It has no native
-"pause and ask a human" signal. Because of that, **`ASK` and `UNOBSERVED` are
-enforced as a hard block** the moment this hook is installed — a real
-behavior change, not merely a report shown later. `PostToolUse` cannot block
-at all (the tool already ran); `hyodo event record --hook claude-code` is
-fire-and-forget there and always exits 0 once the ledger append succeeds.
+HyoDo's Claude Code `PreToolUse` hook uses two outcomes only: exit 0
+(proceed) or exit 2 (block, with the reason on stderr). Claude Code 2.1.332
+lists `allow`, `deny`, `ask`, and `defer` as `PreToolUse` permission
+decisions, but HyoDo does not emit them, and an `ask` round trip through
+HyoDo has not been tested on a live host; treat host-side ASK as unverified.
+Because of that, **`ASK` and `UNOBSERVED` are enforced as a hard block** the
+moment this hook is installed — a real behavior change, not merely a report
+shown later. `PostToolUse` cannot block at all (the tool already ran);
+`hyodo event record --hook claude-code` is fire-and-forget there and always
+exits 0 once the ledger append succeeds.
 
 | HyoDo decision | Hook exit code |
 | --- | --- |
 | `ALLOW` | 0 |
 | `DENY` | 2 |
-| `ASK` | 2 (a harness that cannot express a third outcome enforces ASK as blocked) |
+| `ASK` | 2 (the hook does not use a third outcome, so ASK is enforced as blocked) |
 | `UNOBSERVED` | 2 |
 | malformed/unparseable hook payload | 2 |
+| hook did not run (missing `hyodo`, timeout, interpreter failure) | no HyoDo exit; the host decides (below) |
+
+A hook that fails to run returns no HyoDo decision. Claude Code's default for
+a failed hook is `"onFailure": "continue"`: the tool runs. In enforce mode,
+`hyodo connect claude-code --write` sets `"onFailure": "block"` on the HyoDo
+`PreToolUse` entry, so a failed hook blocks the tool instead; shadow mode
+leaves it non-blocking. Installs written by an earlier HyoDo version do not
+have it: re-run `hyodo connect claude-code --write`. Both behaviours were
+observed on Claude Code 2.1.332; earlier versions are unverified.
 
 The mapped event also carries `actor_id`, set to the hook payload's own
 `session_id` — the same value already used as `run_id`. `actor_id` is an
@@ -137,10 +164,12 @@ see, and what the host still has to enforce are in
 
 ## Exit codes
 
-`connect` (dry run, no target, or `<target>` preview): always 0 — a preview
-cannot fail. `connect <target> --write`: 0 on success (including "already up
-to date"), 1 if a per-target confirmation was declined without `--yes`, 2 on
-an unknown/unsupported target or a write error. `connect --status`: 0 in
+`connect` with no target, or a `<target>` preview for `claude-code`,
+`pre-commit`, or `github-actions`: 0. `connect cursor` and `connect codex`
+write nothing and exit 2 (`status: unobserved`), with or without `--write`.
+`connect <target> --write`: 0 on success (including "already up to date"), 1
+if a per-target confirmation was declined without `--yes`, 2 on an
+unknown/unsupported target or a write error. `connect --status`: 0 in
 sync, 2 when a written file has drifted from its recorded digest
 (`UNOBSERVED`).
 
