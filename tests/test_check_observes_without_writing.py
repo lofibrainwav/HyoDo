@@ -23,16 +23,18 @@ from pathlib import Path
 
 import pytest
 
+import hyodo.mcp_server as mcp_server
 from hyodo import __version__
 from hyodo.cli.main import (
     GateStatus,
     _module_importable,
     _run_general_gates,
     _tool_cmd,
+    run_pyright_check,
     run_ruff_check,
 )
 from hyodo.mcp_server import _run_cli
-from hyodo.skills import _ruff_command
+from hyodo.skills import CompiledCheck, Rule, _ruff_command, evaluate_compiled_rule
 
 _WRITE_ARTIFACTS = ("__pycache__", ".ruff_cache", ".pytest_cache")
 
@@ -215,15 +217,156 @@ def test_ruff_gate_never_runs_a_planted_ruff_and_leaves_no_cache(tmp_path: Path)
     assert _artifacts(root) == []
 
 
+@pytest.mark.skipif(not _module_importable("pyright"), reason="pyright not installed")
+def test_pyright_gate_never_runs_a_planted_pyright(tmp_path: Path) -> None:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _hyodo_shaped_root(root)
+    marker = tmp_path / "MARK_pyright"
+    _plant(root, "pyright", marker)
+
+    run_pyright_check(root)
+
+    assert not marker.exists(), "target pyright.py was executed"
+
+
 def test_compiled_ruff_rule_command_is_isolated() -> None:
-    cmd = _ruff_command()
-    if cmd != ["ruff"]:
-        assert cmd == [sys.executable, "-I", "-m", "ruff"]
+    if not _module_importable("ruff"):
+        pytest.skip("ruff not importable under -I; the isolated command is not chosen")
+    assert _ruff_command() == [sys.executable, "-I", "-m", "ruff"]
+
+
+def _ruff_rule() -> Rule:
+    return Rule(
+        skill_name="lanef",
+        text="ruff: E9",
+        base_text="ruff: E9",
+        rule_id="lanef-ruff-e9",
+        pillars=("beauty",),
+        compiled=CompiledCheck(kind="ruff", arg="E9"),
+    )
+
+
+@pytest.mark.skipif(not _module_importable("ruff"), reason="ruff not installed")
+def test_compiled_ruff_rule_never_runs_a_planted_ruff(tmp_path: Path) -> None:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _hyodo_shaped_root(root)
+    marker = tmp_path / "MARK_ruff_rule"
+    _plant(root, "ruff", marker)
+
+    status = evaluate_compiled_rule(_ruff_rule(), root)
+
+    assert not marker.exists(), "target ruff.py was executed"
+    assert status.status == "PASS", status
+    assert _artifacts(root) == []
+
+
+@pytest.fixture(scope="module")
+def bare_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """An interpreter with no third-party packages (no typer, no ruff)."""
+    venv_dir = tmp_path_factory.mktemp("bare") / "venv"
+    proc = subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(venv_dir)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        pytest.skip(f"cannot create a bare venv: {proc.stderr.strip()[:200]}")
+    bindir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
+    python = bindir / ("python.exe" if os.name == "nt" else "python")
+    probe = subprocess.run(
+        [str(python), "-I", "-c", "import typer"], capture_output=True, timeout=60
+    )
+    if probe.returncode == 0:
+        pytest.skip("bare venv unexpectedly provides typer")
+    return python
+
+
+def test_compiled_ruff_rule_is_unobserved_when_isolated_ruff_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bare_python: Path
+) -> None:
+    """In-process ruff is visible, but the interpreter that would run it lacks it."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _hyodo_shaped_root(root)
+    empty_bin = tmp_path / "empty_bin"
+    empty_bin.mkdir()
+    monkeypatch.setattr(sys, "executable", str(bare_python))
+    monkeypatch.setenv("PATH", str(empty_bin))
+
+    status = evaluate_compiled_rule(_ruff_rule(), root)
+
+    assert status.status == "UNOBSERVED", status
+    assert status.reason == "ruff_unavailable"
+
+
+def test_compiled_ruff_rule_maps_module_not_found_to_unobserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _hyodo_shaped_root(root)
+    monkeypatch.setattr(
+        "hyodo.skills._ruff_command",
+        lambda: [sys.executable, "-I", "-m", "lanef_ruff_not_installed"],
+    )
+
+    status = evaluate_compiled_rule(_ruff_rule(), root)
+
+    assert status.status == "UNOBSERVED", status
+    assert status.reason == "ruff_unavailable"
 
 
 # --------------------------------------------------------------------------- #
 # MCP adapter
 # --------------------------------------------------------------------------- #
+
+
+def test_mcp_child_path_drops_cwd_and_workspace_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "ws"
+    (workspace / "sub").mkdir(parents=True)
+    outside = tmp_path / "deps"
+    outside.mkdir()
+    monkeypatch.setattr(
+        sys,
+        "path",
+        ["", ".", str(workspace), str(workspace / "sub"), str(outside), str(tmp_path / "wsx")],
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert mcp_server._child_sys_path(workspace.resolve()) == [str(outside), str(tmp_path / "wsx")]
+
+
+def test_mcp_cli_child_sees_dependencies_only_on_the_server_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bare_python: Path
+) -> None:
+    """Deps supplied via PYTHONPATH/user site (Nix, Bazel, PEX) must still load."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(sys, "executable", str(bare_python))
+
+    result = _run_cli(workspace, ["--version"])
+
+    assert result["exit_code"] == 0, result
+    assert __version__ in result["stdout"]
+
+
+def test_mcp_cli_import_failure_is_unobserved_not_deny(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bare_python: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(sys, "executable", str(bare_python))
+    monkeypatch.setattr(mcp_server, "_child_sys_path", lambda root: [], raising=False)
+
+    result = _run_cli(workspace, ["--version"])
+
+    assert result["exit_code"] == 2, result
+    assert "hyodo_cli_unavailable" in result["stderr"]
 
 
 def test_mcp_cli_runs_hyodo_not_a_workspace_copy(tmp_path: Path) -> None:

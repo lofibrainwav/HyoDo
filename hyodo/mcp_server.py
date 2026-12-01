@@ -47,6 +47,29 @@ def _resolve_workspace_path(root: Path, value: str) -> Path:
     return resolved
 
 
+_CLI_UNAVAILABLE_EXIT = 2
+
+
+def _child_sys_path(root: Path) -> list[str]:
+    """The server's own import path, minus anything the workspace controls.
+
+    Dropped: the empty entry and other relative entries (the child runs with
+    the workspace as working directory, so they would resolve inside it), and
+    the workspace itself or anything under it.
+    """
+    kept: list[str] = []
+    for entry in sys.path:
+        if not entry or not os.path.isabs(entry):
+            continue
+        try:
+            Path(entry).resolve().relative_to(root)
+        except ValueError:
+            kept.append(entry)
+        except OSError:
+            continue
+    return kept
+
+
 def _run_cli(
     root: Path,
     args: list[str],
@@ -57,17 +80,28 @@ def _run_cli(
 
     The child runs in the workspace, so ``python -m hyodo.cli.main`` would put
     the workspace first on ``sys.path`` and run a workspace's own
-    ``hyodo/cli/main.py`` instead of this server's HyoDo. ``-I`` keeps the
-    workspace (and ``PYTHONPATH``) off ``sys.path``; the bootstrap then puts
-    this server's package root first and runs the CLI module as ``__main__``.
+    ``hyodo/cli/main.py`` instead of this server's HyoDo. The child therefore
+    starts with ``-I`` (no working directory, ``PYTHONPATH`` or user site on
+    ``sys.path``), and the bootstrap rebuilds the path from this server's
+    package root plus the server's own ``sys.path`` (see
+    :func:`_child_sys_path`), so dependencies supplied through ``PYTHONPATH``
+    or a user site still load. If the CLI cannot be imported, the result is
+    exit 2 (unobserved), never a verdict exit.
     """
     source_root = str(Path(__file__).resolve().parent.parent)
+    child_path = [source_root, *_child_sys_path(root.resolve())]
     bootstrap = (
-        "import runpy, sys; "
-        f"sys.path.insert(0, {source_root!r}); "
-        "runpy.run_module('hyodo.cli.main', run_name='__main__', alter_sys=True)"
+        "import runpy, sys\n"
+        f"sys.path[0:0] = {child_path!r}\n"
+        "try:\n"
+        "    runpy.run_module('hyodo.cli.main', run_name='__main__', alter_sys=True)\n"
+        "except ImportError as exc:\n"
+        "    sys.stderr.write(f'hyodo_cli_unavailable: {exc!r}\\n')\n"
+        f"    sys.exit({_CLI_UNAVAILABLE_EXIT})\n"
     )
     command = [sys.executable, "-I", "-c", bootstrap, *args]
+    # The child ignores PYTHONPATH (-I). It is still exported so that the
+    # gate processes the CLI starts (grandchildren) can import this HyoDo.
     child_env = os.environ.copy()
     python_path = child_env.get("PYTHONPATH")
     child_env["PYTHONPATH"] = os.pathsep.join(part for part in (source_root, python_path) if part)

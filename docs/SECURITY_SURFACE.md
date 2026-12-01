@@ -186,25 +186,36 @@ reported `source` includes the detected version, for example
 `trufflehog:scan (3.63.2)`. `--scan all` (both tools merged) behaves as
 documented in `hyodo safe --help`.
 
-## Built-in check helpers do not write to or import from the target
+## Built-in syntax, lint and type helpers: no target writes or imports
 
-A check observes its target; it does not change it.
+The built-in sampled syntax gate and the `ruff` and `pyright` helpers do not
+write to the target and do not import Python modules from it. This is narrower
+than "a check never runs target code": see HyoDo checkout mode below.
 
 - The sampled Python syntax gate (the `check` fallback without gates,
   `check --general`, MCP `hyodo_check`) compiles sampled files in memory with
   `python -I`. It writes no `__pycache__/` into the project, passes on a
   read-only project, and a project file named like a standard-library module
   (for example `py_compile.py` or `argparse.py`) is not imported. Its error
-  text is the same as `python -m py_compile`.
+  text is the same as `python -m py_compile`. `-I` also ignores `PYTHON*`
+  environment variables such as `PYTHONHOME` and `PYTHONWARNINGS`.
 - The HyoDo-checkout `ruff` and `pyright` gates, and compiled `ruff` skill
   rules, run with `python -I` (the target is not on `sys.path`); `ruff` runs
   with `--no-cache`, so no `.ruff_cache/` is left behind.
-- The HyoDo-checkout `pytest` gate keeps `python -m pytest`: running a
-  project's tests executes that project's code by design, and test imports
-  rely on the working directory being first on `sys.path`. It may leave
-  `__pycache__/` and `.pytest_cache/` like any pytest run.
 - BYOG gates run the commands the project declares and approves; what those
   commands write is theirs, and tree-integrity reporting is unchanged.
+
+HyoDo checkout mode applies when the target, or a parent found by walking up
+from it, contains both `pyproject.toml` and `hyodo/`. In that mode the
+following is existing behavior, documented here rather than changed:
+
+- The `pytest` gate keeps `python -m pytest`. Running the tests executes the
+  target's code (test modules, `conftest.py`) by design, test imports rely on
+  the working directory being first on `sys.path`, and it may leave
+  `__pycache__/` and `.pytest_cache/` like any pytest run.
+- The SBOM gate runs the target's own `scripts/generate_sbom.py`.
+- The target's own `ruff` and `pyright` configuration (for example in
+  `pyproject.toml`) is honored, so the target can influence those verdicts.
 
 ## Agent event ledger is opt-in evidence, not a runtime interceptor
 
@@ -241,6 +252,10 @@ hyodo` dependency set does not include the MCP SDK.
 - The child CLI runs with the workspace as its working directory but with
   `python -I` and the server's own package root first on `sys.path`, so a
   workspace that ships its own `hyodo/` package cannot answer in HyoDo's place.
+  The rest of the server's own absolute `sys.path` entries outside the
+  workspace are passed on, so dependencies supplied through `PYTHONPATH` or a
+  user site still load. A child that cannot import the CLI returns exit `2`
+  (unobserved), not a verdict exit.
 - `safe`, `check`, `event record`, and `policy check` retain their CLI exit
   contracts; a policy that cannot be observed remains exit `2`.
 - No public `0.0.0.0` listener is supported. A Vercel gate executor remains

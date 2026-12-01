@@ -1882,7 +1882,11 @@ def _resolve_tsc_binary(start: Path, root: Path) -> str | None:
 # compiles in memory, so it never writes ``__pycache__`` into the target and
 # passes on a read-only project. It runs with ``-I`` so the target directory
 # is not on ``sys.path``: a target file named ``py_compile.py`` or
-# ``argparse.py`` must never run in place of the gate.
+# ``argparse.py`` must never run in place of the gate. ``-I`` also ignores
+# every ``PYTHON*`` environment variable (``PYTHONHOME``, ``PYTHONWARNINGS``,
+# ``PYTHONPATH``, ...); the gate only needs the standard library. If the
+# interpreter itself cannot start, the gate reports that as a FAIL with the
+# interpreter's own message.
 _SYNTAX_CHECK_SCRIPT = """\
 import sys, py_compile, importlib.machinery
 for f in sys.argv[1:]:
