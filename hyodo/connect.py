@@ -76,6 +76,10 @@ _PRECOMMIT_MARKER_END = "  # hyodo:connect:end"
 #: add.
 HOOK_PRE_COMMAND_PREFIX = "hyodo policy check --stdin --hook claude-code"
 HOOK_POST_COMMAND_PREFIX = "hyodo event record --stdin --hook claude-code"
+#: Claude Code per-hook ``onFailure`` value that turns a hook that could not
+#: run, timed out, or exited with a code other than 0 or 2 into a block
+#: (treated as exit code 2). Written on the enforce-mode PreToolUse entry only.
+HOOK_ON_FAILURE_BLOCK = "block"
 
 UNOBSERVED_MESSAGE = (
     "hook/config contract not verified against a live install — UNOBSERVED, nothing written"
@@ -131,9 +135,16 @@ def _is_owned_hook_entry(entry: Any, owned_prefix: str) -> bool:
     )
 
 
-def _merge_hook_list(existing: Any, owned_prefix: str, command: str) -> list[Any]:
+def _merge_hook_list(
+    existing: Any, owned_prefix: str, command: str, *, fail_closed: bool = False
+) -> list[Any]:
     entries = list(existing) if isinstance(existing, list) else []
-    owned_entry = {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
+    hook: dict[str, Any] = {"type": "command", "command": command}
+    if fail_closed:
+        hook["onFailure"] = HOOK_ON_FAILURE_BLOCK
+    # The owned entry is rebuilt whole, so re-running connect upgrades a legacy
+    # entry that lacks onFailure and a switch to shadow mode drops it.
+    owned_entry = {"matcher": "*", "hooks": [hook]}
     for index, entry in enumerate(entries):
         if _is_owned_hook_entry(entry, owned_prefix):
             entries[index] = owned_entry
@@ -148,6 +159,10 @@ def build_claude_code_settings(existing: dict[str, Any] | None, *, shadow: bool)
     Only ``hooks.PreToolUse``/``hooks.PostToolUse`` entries whose command
     HyoDo owns (recognized by prefix) are touched; every other key and every
     other hook entry in the file is passed through unchanged.
+
+    In enforce mode the HyoDo PreToolUse hook carries ``"onFailure": "block"``
+    so a hook that fails to run blocks the tool call instead of letting it
+    proceed; shadow mode and PostToolUse keep the host default.
     """
     settings: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
     existing_hooks = settings.get("hooks")
@@ -159,8 +174,13 @@ def build_claude_code_settings(existing: dict[str, Any] | None, *, shadow: bool)
     post_command = _claude_code_hook_command(
         HOOK_POST_COMMAND_PREFIX, shadow=shadow, extra="--policy .hyodo/policy.toml"
     )
+    # Enforce mode only: if the PreToolUse hook cannot run (hyodo missing from
+    # PATH, interpreter start failure, timeout), Claude Code's default
+    # onFailure "continue" lets the tool call proceed, so a policy DENY would
+    # fail open. "block" makes the host treat that failure as exit code 2.
+    # Shadow mode must never block, so it keeps the host default.
     hooks["PreToolUse"] = _merge_hook_list(
-        hooks.get("PreToolUse"), HOOK_PRE_COMMAND_PREFIX, pre_command
+        hooks.get("PreToolUse"), HOOK_PRE_COMMAND_PREFIX, pre_command, fail_closed=not shadow
     )
     hooks["PostToolUse"] = _merge_hook_list(
         hooks.get("PostToolUse"), HOOK_POST_COMMAND_PREFIX, post_command
