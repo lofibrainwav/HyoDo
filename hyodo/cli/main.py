@@ -445,16 +445,33 @@ def resolve_check_target(path: str | None) -> Path:
     return target
 
 
-def _tool_cmd(module: str, *args: str) -> list[str]:
-    """Run tooling via the same interpreter that hosts hyodo (venv-safe)."""
-    return [sys.executable, "-m", module, *args]
+def _tool_cmd(module: str, *args: str, isolated: bool = True) -> list[str]:
+    """Run tooling via the same interpreter that hosts hyodo (venv-safe).
+
+    Gates run with the target as working directory, and ``python -m`` puts
+    that directory first on ``sys.path``; a target file named ``ruff.py``
+    would then run instead of the tool. ``-I`` keeps the target (and
+    ``PYTHONPATH``) off ``sys.path`` so only the installed tool runs.
+
+    pytest is the exception (``isolated=False``): it runs the project's own
+    tests, which already execute target code once approved, and test imports
+    depend on ``python -m pytest`` putting the working directory first.
+    """
+    flags = ["-I"] if isolated else []
+    return [sys.executable, *flags, "-m", module, *args]
 
 
-def _module_importable(module: str) -> bool:
-    """Return True if `python -m <module>` is available in this interpreter."""
+def _module_importable(module: str, *, isolated: bool = True) -> bool:
+    """Return True if `python -m <module>` is available in this interpreter.
+
+    The probe uses the same isolation as :func:`_tool_cmd`, so a target file
+    named after a missing tool cannot make it look installed.
+    """
+    flags = ["-I"] if isolated else []
     probe = subprocess.run(
         [
             sys.executable,
+            *flags,
             "-c",
             f"import importlib.util; raise SystemExit(0 if importlib.util.find_spec({module!r}) else 1)",
         ],
@@ -527,13 +544,14 @@ def run_ruff_check(root: Path | None, fix: bool = False, verbose: bool = False) 
     if not _module_importable("ruff"):
         return _missing_tool_result("ruff", root)
 
-    lint_cmd = _tool_cmd("ruff", "check", "hyodo")
+    # ``--no-cache``: observing lint must not leave ``.ruff_cache/`` behind.
+    lint_cmd = _tool_cmd("ruff", "check", "--no-cache", "hyodo")
     if fix:
         lint_cmd.append("--fix")
     fmt_cmd = (
-        _tool_cmd("ruff", "format", "hyodo")
+        _tool_cmd("ruff", "format", "--no-cache", "hyodo")
         if fix
-        else _tool_cmd("ruff", "format", "--check", "hyodo")
+        else _tool_cmd("ruff", "format", "--no-cache", "--check", "hyodo")
     )
     try:
         lint = subprocess.run(lint_cmd, capture_output=True, text=True, timeout=60, cwd=str(root))
@@ -568,10 +586,10 @@ def run_pytest_check(root: Path | None, verbose: bool = False) -> GateResult:
         return GateResult(GateStatus.UNSUPPORTED, "not a HyoDo checkout; tests not executed")
     if not (root / "tests").exists():
         return GateResult(GateStatus.SKIP, "No tests/ directory in HyoDo checkout")
-    if not _module_importable("pytest"):
+    if not _module_importable("pytest", isolated=False):
         return _missing_tool_result("pytest", root)
 
-    cmd = _tool_cmd("pytest", str(root / "tests"), "-q", "--tb=short", "-ra")
+    cmd = _tool_cmd("pytest", str(root / "tests"), "-q", "--tb=short", "-ra", isolated=False)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=str(root))
         output = _combine_gate_streams(result.stdout, result.stderr)
@@ -1859,6 +1877,29 @@ def _resolve_tsc_binary(start: Path, root: Path) -> str | None:
     return shutil.which("tsc")
 
 
+# The sampled Python syntax gate. It reports exactly what ``python -m
+# py_compile`` reports (same first-error stop, same message text) but only
+# compiles in memory, so it never writes ``__pycache__`` into the target and
+# passes on a read-only project. It runs with ``-I`` so the target directory
+# is not on ``sys.path``: a target file named ``py_compile.py`` or
+# ``argparse.py`` must never run in place of the gate. ``-I`` also ignores
+# every ``PYTHON*`` environment variable (``PYTHONHOME``, ``PYTHONWARNINGS``,
+# ``PYTHONPATH``, ...); the gate only needs the standard library. If the
+# interpreter itself cannot start, the gate reports that as a FAIL with the
+# interpreter's own message.
+_SYNTAX_CHECK_SCRIPT = """\
+import sys, py_compile, importlib.machinery
+for f in sys.argv[1:]:
+    try:
+        loader = importlib.machinery.SourceFileLoader("<py_compile>", f)
+        loader.source_to_code(loader.get_data(f), f)
+    except OSError as e:
+        sys.stderr.write(str(e)); sys.exit(1)
+    except Exception as e:
+        sys.stderr.write(py_compile.PyCompileError(e.__class__, e, f).msg); sys.exit(1)
+"""
+
+
 def _run_general_gates(
     root: Path, verbose: bool = False, exclusions: ScanExceptionsConfig | None = None
 ) -> list[GeneralGateResult]:
@@ -1875,7 +1916,7 @@ def _run_general_gates(
             _run_general_cmd(
                 "Python",
                 "py_compile",
-                [sys.executable, "-m", "py_compile", *map(str, py_files)],
+                [sys.executable, "-I", "-c", _SYNTAX_CHECK_SCRIPT, *map(str, py_files)],
                 root,
                 verbose,
                 f"{len(py_files)} files compiled",

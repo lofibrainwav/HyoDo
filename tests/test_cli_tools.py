@@ -34,7 +34,7 @@ def _preapprove_cli_execution_tests(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_tool_cmd_uses_current_interpreter():
-    cmd = _tool_cmd("pytest", "tests", "-q")
+    cmd = _tool_cmd("pytest", "tests", "-q", isolated=False)
     assert cmd[0] == sys.executable
     assert cmd[1:3] == ["-m", "pytest"]
     assert cmd[3:] == ["tests", "-q"]
@@ -221,9 +221,9 @@ def test_run_pyright_check_uses_host_interpreter_for_import_resolution(tmp_path)
 
     assert result.status is GateStatus.PASS
     cmd = run.call_args.args[0]
-    assert cmd[:3] == [sys.executable, "-m", "pyright"]
-    assert cmd[3:5] == ["--pythonpath", sys.executable]
-    assert cmd[5:] == ["hyodo"]
+    assert cmd[:4] == [sys.executable, "-I", "-m", "pyright"]
+    assert cmd[4:6] == ["--pythonpath", sys.executable]
+    assert cmd[6:] == ["hyodo"]
 
 
 def test_missing_tool_soft_skip_without_root():
@@ -262,8 +262,9 @@ def test_ruff_runs_lint_and_format_check(tmp_path):
     assert "format" in result.message.lower() or "lint" in result.message.lower()
     assert run.call_count == 2
     cmds = [c.args[0] for c in run.call_args_list]
-    assert any(cmd[1:4] == ["-m", "ruff", "check"] for cmd in cmds)
-    assert any(cmd[1:4] == ["-m", "ruff", "format"] and "--check" in cmd for cmd in cmds)
+    assert any(cmd[1:5] == ["-I", "-m", "ruff", "check"] for cmd in cmds)
+    assert any(cmd[1:5] == ["-I", "-m", "ruff", "format"] and "--check" in cmd for cmd in cmds)
+    assert all("--no-cache" in cmd for cmd in cmds)
 
 
 def test_ruff_format_failure_fails_gate(tmp_path):

@@ -15,7 +15,7 @@ Proposal (opt-in only): ``.hyodo/skills/proposed.md``
 
 from __future__ import annotations
 
-import importlib.util
+import functools
 import json
 import re
 import subprocess
@@ -645,10 +645,36 @@ def _ruff_command() -> list[str]:
     A virtualenv or uv tool install carries ruff as a module but does not put
     its bin directory on PATH, so a bare ``ruff`` lookup reports the tool as
     unavailable even though it is installed. Fall back to PATH otherwise.
+
+    ``-I`` keeps the rule root (the working directory) off ``sys.path``, so a
+    file named ``ruff.py`` there cannot run in place of the tool. The probe
+    runs the same way, so the module form is chosen only when the isolated
+    interpreter can actually import ruff.
     """
-    if importlib.util.find_spec("ruff") is not None:
-        return [sys.executable, "-m", "ruff"]
+    if _ruff_module_available(sys.executable):
+        return [sys.executable, "-I", "-m", "ruff"]
     return ["ruff"]
+
+
+@functools.cache
+def _ruff_module_available(python: str) -> bool:
+    """Whether *python* run with ``-I`` can import ruff (probed once per interpreter)."""
+    try:
+        probe = subprocess.run(
+            [
+                python,
+                "-I",
+                "-c",
+                "import importlib.util, sys; "
+                "sys.exit(0 if importlib.util.find_spec('ruff') else 1)",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return probe.returncode == 0
 
 
 def evaluate_compiled_rule(rule: Rule, root: Path) -> RuleStatus:
@@ -702,7 +728,7 @@ def evaluate_compiled_rule(rule: Rule, root: Path) -> RuleStatus:
     if compiled.kind == "ruff":
         try:
             result = subprocess.run(
-                [*_ruff_command(), "check", "--select", compiled.arg, "hyodo/"],
+                [*_ruff_command(), "check", "--no-cache", "--select", compiled.arg, "hyodo/"],
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -710,6 +736,9 @@ def evaluate_compiled_rule(rule: Rule, root: Path) -> RuleStatus:
                 check=False,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            return RuleStatus(rule=rule, status="UNOBSERVED", reason="ruff_unavailable")
+        if result.returncode != 0 and "No module named" in (result.stderr or ""):
+            # The interpreter could not import ruff: nothing was linted.
             return RuleStatus(rule=rule, status="UNOBSERVED", reason="ruff_unavailable")
         return RuleStatus(
             rule=rule,

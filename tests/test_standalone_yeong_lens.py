@@ -209,7 +209,7 @@ def test_builtin_launch_denial_is_not_execution_evidence(
     root, _ = _project(tmp_path)
     (root / ".hyodo/gates.toml").unlink()
     sha = _commit(root)
-    monkeypatch.setattr("hyodo.cli.main._module_importable", lambda name: name == "pyright")
+    monkeypatch.setattr("hyodo.cli.main._module_importable", lambda name, **_: name == "pyright")
     real_run = subprocess.run
 
     def deny_typecheck(args, *other, **kwargs):
@@ -242,7 +242,7 @@ def test_missing_pillar_is_not_an_explicit_unattributed_gate(
         "print('fixture SBOM check')\n", encoding="utf-8"
     )
     sha = _commit(root)
-    monkeypatch.setattr("hyodo.cli.main._module_importable", lambda name: False)
+    monkeypatch.setattr("hyodo.cli.main._module_importable", lambda name, **_: False)
     evidence = json.loads(json.dumps(collect_dashboard_evidence(root)))
     assert evidence["gates"]["sbom"]["status"] == "PASS"
     assert evidence["gates"]["sbom"]["pillar"] is None
