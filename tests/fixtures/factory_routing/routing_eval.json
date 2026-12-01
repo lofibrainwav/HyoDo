@@ -1,0 +1,273 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Fixed evaluation set for Factory `route` skill selection (issue #686). Labels were recorded before any router change and must not be edited to fit router output.",
+  "catalog": {
+    "path": "catalog/superpowers",
+    "module_id": "superpowers",
+    "source": "obra/superpowers skill names and descriptions, copied verbatim from a local plugin copy (name + description frontmatter only; bodies omitted). Exact upstream commit is UNOBSERVED.",
+    "license": "MIT, Copyright (c) 2025 Jesse Vincent; see catalog/superpowers/LICENSE"
+  },
+  "labeling_rule": "A skill is `expected` when the condition in its own description (usually its 'Use when ...' clause) clearly applies to the task as written. A skill is `acceptable` when a reasonable reader could argue it applies; selecting it is not counted as irrelevant, and missing it is not counted against recall. Every other selected skill is irrelevant. `using-superpowers` is a session-start meta skill and is never expected for a task.",
+  "metrics": "precision counts a selected skill as correct when it is expected or acceptable; recall counts only expected skills.",
+  "split_rule": "Decided before any router change: tasks whose numeric id is divisible by 3 are `holdout` and were not inspected while designing the relevance check; all others are `design`.",
+  "tasks": [
+    {
+      "id": "t01",
+      "split": "design",
+      "kind": "issue-686",
+      "task": "write a failing test first, then implement the fix and verify before claiming done",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    },
+    {
+      "id": "t02",
+      "split": "design",
+      "kind": "narrow",
+      "task": "the login endpoint returns 500 intermittently; find the root cause before changing anything",
+      "expected": ["systematic-debugging"],
+      "acceptable": []
+    },
+    {
+      "id": "t03",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "I got review comments on my pull request and some of them look wrong; decide which to apply",
+      "expected": ["receiving-code-review"],
+      "acceptable": []
+    },
+    {
+      "id": "t04",
+      "split": "design",
+      "kind": "narrow",
+      "task": "ask for a code review of this branch before merging",
+      "expected": ["requesting-code-review"],
+      "acceptable": []
+    },
+    {
+      "id": "t05",
+      "split": "design",
+      "kind": "narrow",
+      "task": "create a new skill that teaches agents how to write changelog entries",
+      "expected": ["writing-skills"],
+      "acceptable": []
+    },
+    {
+      "id": "t06",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "write an implementation plan from this spec before touching code",
+      "expected": ["writing-plans"],
+      "acceptable": []
+    },
+    {
+      "id": "t07",
+      "split": "design",
+      "kind": "narrow",
+      "task": "execute the written implementation plan in docs/plan.md task by task with review checkpoints",
+      "expected": ["executing-plans"],
+      "acceptable": ["subagent-driven-development", "using-git-worktrees"]
+    },
+    {
+      "id": "t08",
+      "split": "design",
+      "kind": "narrow",
+      "task": "run these three independent investigations in parallel with separate agents",
+      "expected": ["dispatching-parallel-agents"],
+      "acceptable": []
+    },
+    {
+      "id": "t09",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "all tests pass; help me decide whether to merge, open a PR, or clean up the branch",
+      "expected": ["finishing-a-development-branch"],
+      "acceptable": []
+    },
+    {
+      "id": "t10",
+      "split": "design",
+      "kind": "narrow",
+      "task": "set up an isolated git worktree for this feature work",
+      "expected": ["using-git-worktrees"],
+      "acceptable": []
+    },
+    {
+      "id": "t11",
+      "split": "design",
+      "kind": "narrow",
+      "task": "brainstorm requirements and design options for a new export feature before implementing it",
+      "expected": ["brainstorming"],
+      "acceptable": []
+    },
+    {
+      "id": "t12",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "add a CSV export feature using test-driven development",
+      "expected": ["test-driven-development"],
+      "acceptable": ["brainstorming"]
+    },
+    {
+      "id": "t13",
+      "split": "design",
+      "kind": "narrow",
+      "task": "the test suite fails after the dependency upgrade; debug it",
+      "expected": ["systematic-debugging"],
+      "acceptable": []
+    },
+    {
+      "id": "t14",
+      "split": "design",
+      "kind": "narrow",
+      "task": "before I say this bugfix is done, run the verification commands and confirm the output",
+      "expected": ["verification-before-completion"],
+      "acceptable": []
+    },
+    {
+      "id": "t15",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "implement the feature from the approved plan using subagents for each independent task in this session",
+      "expected": ["subagent-driven-development"],
+      "acceptable": ["executing-plans", "dispatching-parallel-agents", "test-driven-development"]
+    },
+    {
+      "id": "t16",
+      "split": "design",
+      "kind": "narrow",
+      "task": "edit the existing debugging skill so its description triggers more reliably, and test it before deploying",
+      "expected": ["writing-skills"],
+      "acceptable": []
+    },
+    {
+      "id": "t17",
+      "split": "design",
+      "kind": "multi",
+      "task": "fix the off-by-one bug in pagination: reproduce it, add a regression test, then fix",
+      "expected": ["systematic-debugging", "test-driven-development"],
+      "acceptable": ["verification-before-completion"]
+    },
+    {
+      "id": "t18",
+      "split": "holdout",
+      "kind": "narrow",
+      "task": "review feedback says to rename the module; check whether the suggestion is technically right before implementing it",
+      "expected": ["receiving-code-review"],
+      "acceptable": []
+    },
+    {
+      "id": "t19",
+      "split": "design",
+      "kind": "negative",
+      "task": "translate the README into Spanish",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "t20",
+      "split": "design",
+      "kind": "negative",
+      "task": "design a color palette and typography scale for the marketing site",
+      "expected": [],
+      "acceptable": ["brainstorming"]
+    },
+    {
+      "id": "t21",
+      "split": "holdout",
+      "kind": "negative",
+      "task": "summarize last quarter's sales numbers into a short email",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "t22",
+      "split": "design",
+      "kind": "negative",
+      "task": "explain what this regular expression matches",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "t23",
+      "split": "design",
+      "kind": "negative",
+      "task": "rename the variable userId to accountId across the codebase",
+      "expected": [],
+      "acceptable": ["verification-before-completion"]
+    },
+    {
+      "id": "t24",
+      "split": "holdout",
+      "kind": "multi",
+      "task": "write a migration plan for moving the database from MySQL to Postgres, then implement it in a separate worktree",
+      "expected": ["writing-plans", "using-git-worktrees"],
+      "acceptable": ["executing-plans"]
+    },
+    {
+      "id": "t25",
+      "split": "design",
+      "kind": "multi",
+      "task": "the CI build fails only on Windows; investigate and fix, then confirm CI is green before saying it is fixed",
+      "expected": ["systematic-debugging", "verification-before-completion"],
+      "acceptable": ["test-driven-development"]
+    },
+    {
+      "id": "t26",
+      "split": "design",
+      "kind": "broad",
+      "task": "implement a rate limiter feature end to end: plan it, build it test-first, get it reviewed, and finish the branch",
+      "expected": [
+        "writing-plans",
+        "test-driven-development",
+        "requesting-code-review",
+        "finishing-a-development-branch"
+      ],
+      "acceptable": [
+        "brainstorming",
+        "verification-before-completion",
+        "using-git-worktrees",
+        "executing-plans",
+        "subagent-driven-development"
+      ]
+    },
+    {
+      "id": "t27",
+      "split": "holdout",
+      "kind": "negative",
+      "task": "update the Docker base image version in the Dockerfile",
+      "expected": [],
+      "acceptable": ["verification-before-completion"]
+    },
+    {
+      "id": "t28",
+      "split": "design",
+      "kind": "negative",
+      "task": "write unit tests for the existing parser module",
+      "expected": [],
+      "acceptable": ["test-driven-development", "verification-before-completion"]
+    },
+    {
+      "id": "t29",
+      "split": "design",
+      "kind": "non-english",
+      "task": "실패하는 테스트를 먼저 작성하고 버그를 고쳤",
+      "note": "Korean: write a failing test first and fix the bug. The catalog metadata is English, so no token overlap exists.",
+      "expected": ["test-driven-development"],
+      "acceptable": ["systematic-debugging", "verification-before-completion"]
+    },
+    {
+      "id": "t30",
+      "split": "holdout",
+      "kind": "broad",
+      "task": "build a new notifications feature: brainstorm the design, write the plan, then implement it test-first",
+      "expected": ["brainstorming", "writing-plans", "test-driven-development"],
+      "acceptable": [
+        "executing-plans",
+        "subagent-driven-development",
+        "using-git-worktrees",
+        "verification-before-completion",
+        "requesting-code-review"
+      ]
+    }
+  ]
+}
