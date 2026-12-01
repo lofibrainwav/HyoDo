@@ -463,8 +463,12 @@ def test_gate_02_new_standard_skills_attach_with_zero_core_code_changes(tmp_path
     # Korean natural-language routing + Progressive Disclosure (0 bodies loaded during
     # routing). The router's Korean glossary compares "analyze", "root", and "cause"
     # with the skill metadata, so the task goes through the measured relevance check
-    # exactly like its English equivalent (#686). These fixture skills carry no
-    # descriptive words, so neither phrasing selects them by relevance.
+    # exactly like its English equivalent (#686). Neither phrasing selects
+    # pstack/correct: the adapter reads its description as the `category:` line (the
+    # body text "root-cause mistakes" is not metadata), so it scores 1.0 from its
+    # declared category alone, below the threshold. Before the
+    # glossary this Korean task reached the whole-category fallback and built the
+    # design pipeline; a natural Korean design task no longer does (README).
     korean = factory.route_skills_for_task(
         repo,
         "\uc774 \uc571 \uc804\uccb4\ub97c \ubd84\uc11d\ud574\uc11c \uadfc\ubcf8 \uc6d0\uc778\uc744 \uc7a1\uace0 UI\uae4c\uc9c0 \uac1c\uc120\ud574.",

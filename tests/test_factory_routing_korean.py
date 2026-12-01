@@ -8,7 +8,9 @@ measured relevance check (floors, evidence rules, cap) as an English task.
 
 The Korean and mixed task sets in `tests/fixtures/factory_routing/` were written and
 labeled by an independent verifier before any router change; their labels are the
-yardstick. Korean text in this file is written as escapes so it stays English.
+yardstick. The glossary was extended and pruned while looking at them, so metrics on
+them are in-sample. The everyday-Korean negatives come from an independent reviewer.
+Korean text in this file is written as escapes so it stays English.
 """
 
 from __future__ import annotations
@@ -32,6 +34,18 @@ MIXED_SET = FIXTURE_DIR / "routing_eval_mixed_verifier.json"
 KO_FIX_THE_TEST = "\ud14c\uc2a4\ud2b8\ub97c \uace0\uccd0 \uc8fc\uc138\uc694"
 # "program": contains the syllables of "log" in the middle of the word
 KO_PROGRAM = "\ud504\ub85c\uadf8\ub7a8"
+# Korean words used below, written as escapes so this file stays English.
+KO_WORDS = {
+    "MERGE_SOON": "\uba38\uc9c0\uc54a\uc544",
+    "DONGJAK_GU": "\ub3d9\uc791\uad6c",
+    "SPEC_RESUME": "\uc2a4\ud399",
+    "QUARANTINE": "\uaca9\ub9ac",
+    "LEAD_DRIVE": "\uc8fc\ub3c4",
+    "SYSTEMATIC": "\uccb4\uacc4\uc801",
+    "TIDY_UP": "\uc815\ub9ac",
+    "MODIFY": "\uc218\uc815",
+    "REVIEW_CONTRACT": "\uc774 \uacc4\uc57d\uc11c \uc870\ud56d\uc744 \uac80\ud1a0\ud574 \uc8fc\uc138\uc694",
+}
 
 
 def _load(name: str, path: Path) -> Any:
@@ -128,7 +142,9 @@ def _metrics(routing_eval: Any, path: Path) -> dict[str, Any]:
 
 def test_korean_tasks_select_specific_skills(routing_eval: Any) -> None:
     """At a13d4e6 every Korean task selected nothing (recall 0.000). The glossary
-    reached P 0.619 / R 0.818; the floors below guard that, they are not a target."""
+    reached P 0.650 / R 0.818 here. These numbers are in-sample: the glossary was
+    extended and pruned while looking at this set. The floors guard against
+    regression; they are not a target and say nothing about unseen Korean tasks."""
     metrics = _metrics(routing_eval, KOREAN_SET)
     assert metrics["micro_recall"] >= 0.80
     assert metrics["micro_precision"] >= 0.60
@@ -140,10 +156,10 @@ def test_korean_tasks_select_specific_skills(routing_eval: Any) -> None:
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "Target not met: Korean-set micro precision is 0.619, not >= 0.70. The "
-        "irrelevant picks are the lexical-overlap misses the English sets show too "
-        "(e.g. 'agent' -> dispatching-parallel-agents, as in English task t05); the "
-        "glossary is not tuned per task to hide them."
+        "Target not met: Korean-set micro precision is 0.650 (in-sample), not >= "
+        "0.70. The irrelevant picks are the lexical-overlap misses the English sets "
+        "show too (e.g. 'agent' -> dispatching-parallel-agents, as in English task "
+        "t05); no glossary entry was added to hide them."
     ),
 )
 def test_korean_tasks_meet_precision_target(routing_eval: Any) -> None:
@@ -151,7 +167,8 @@ def test_korean_tasks_meet_precision_target(routing_eval: Any) -> None:
 
 
 def test_mixed_tasks_select_specific_skills(routing_eval: Any) -> None:
-    """At a13d4e6 six of ten mixed tasks selected nothing (recall 0.455)."""
+    """At a13d4e6 six of ten mixed tasks selected nothing (recall 0.455). Now
+    P 0.818 / R 0.727, in-sample."""
     metrics = _metrics(routing_eval, MIXED_SET)
     assert metrics["micro_recall"] >= 0.70
     assert metrics["micro_precision"] >= 0.70
@@ -188,6 +205,9 @@ def test_notice_explains_an_unobserved_korean_task(
     assert "--profile" in err
     # The old notice claimed this about every such task, often falsely.
     assert "has no words comparable" not in err
+    # Korean words are not filler: the reason is that they cannot be compared.
+    assert "no content words" not in err
+    assert "of 6 words" in err
 
 
 def test_notice_is_printed_when_a_measured_route_selects_nothing(
@@ -242,3 +262,104 @@ def test_readme_lists_the_valid_categories(router: Any) -> None:
     readme = (FACTORY_DIR / "README.md").read_text(encoding="utf-8")
     for category in SKILL_CATEGORIES:
         assert f"`{category}`" in readme, category
+
+
+# --- review of a4d4c2b: everyday Korean, wrong meanings, gates -------------------------
+
+EVERYDAY_SET = FIXTURE_DIR / "routing_eval_korean_everyday_negatives.json"
+
+
+def test_everyday_korean_selects_nothing_its_english_equivalent_would_not(
+    routing_eval: Any,
+) -> None:
+    """Sixteen non-developer prompts from an independent reviewer. At a4d4c2b ten of
+    them selected skills (0 at a13d4e6). A task may select only what its English
+    translation, recorded in the fixture, also selects."""
+    spec = json.loads(EVERYDAY_SET.read_text(encoding="utf-8"))
+    korean = routing_eval.route_all(spec, FIXTURE_DIR)
+    english_spec = {**spec, "tasks": [{**t, "task": t["english"]} for t in spec["tasks"]]}
+    english = routing_eval.route_all(english_spec, FIXTURE_DIR)
+    extra = {tid: sorted(set(chosen) - set(english[tid])) for tid, chosen in korean.items()}
+    assert {tid: picks for tid, picks in extra.items() if picks} == {}
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "MERGE_SOON",  # "soon": starts with the syllables of "merge"
+        "DONGJAK_GU",  # a Seoul district: starts with "behavior"
+        "SPEC_RESUME",  # "specs" as on a resume
+        "QUARANTINE",  # "quarantine", not process isolation
+        "LEAD_DRIVE",  # "lead/drive": only served a skill name (test-driven)
+        "SYSTEMATIC",  # "systematic": only served a skill name
+        "TIDY_UP",  # "tidy up/organize": the everyday meaning dominates
+    ],
+)
+def test_glossary_has_no_misleading_or_skill_name_only_terms(router: Any, word: str) -> None:
+    assert router._glossary_matches(KO_WORDS[word]) == []
+
+
+def test_modify_is_not_translated_as_fix(router: Any) -> None:
+    assert router._glossary_matches(KO_WORDS["MODIFY"]) == [(KO_WORDS["MODIFY"], "modify")]
+
+
+def test_glossary_gate_has_its_own_constant(router: Any) -> None:
+    assert router.RELEVANCE_GLOSSARY_MIN_TERMS == 2
+
+
+def test_korean_task_with_only_general_terms_is_not_measured(factory: Any, workspace: Path) -> None:
+    """Plan a weekend trip and carry it out: "plan" and "execute" are glossary terms,
+    but not developer terms, so the task is not measured (and selects nothing)."""
+    plan = factory.route_skills_for_task(workspace, _task(EVERYDAY_SET, "n01"))
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+    assert plan["selected_skills"] == []
+
+
+def test_unmeasured_category_hits_come_from_the_task_text_only(
+    factory: Any, tmp_path: Path
+) -> None:
+    """Review this contract clause: the glossary turns the Korean word for review into
+    "review", which names the quality category. On the unmeasured path that English
+    word must not name a category the Korean text itself does not."""
+    mod = tmp_path / "mod"
+    _write_skill(mod, "checker", "name: checker\ncategory: quality\ndescription: Q.")
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    factory.add_module(repo, mod, module_id="mod")
+    plan = factory.route_skills_for_task(repo, KO_WORDS["REVIEW_CONTRACT"])
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+    assert plan["selected_skills"] == []
+
+
+def test_notice_for_filler_says_there_are_no_content_words(
+    factory: Any, workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert factory.main(["--root", str(workspace), "route", "do it"]) == 0
+    err = capsys.readouterr().err
+    assert "relevance was not measured" in err
+    assert "no content words" in err
+    assert "of 2 words" not in err
+    # An English task is not told that the metadata is English.
+    assert "usually English" not in err
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [("category:", "is empty"), ("category: [quality]", "is a list (quality)")],
+)
+def test_category_warning_renders_empty_and_list_values_cleanly(
+    factory: Any,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+    shown: str,
+) -> None:
+    mod = tmp_path / "mod"
+    _write_skill(mod, "alpha", f"name: alpha\n{line}\ndescription: A.")
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    assert factory.main(["--root", str(repo), "add", str(mod), "--id", "mod"]) == 0
+    err = capsys.readouterr().err
+    assert f"mod/alpha: frontmatter category {shown}" in err
+    assert "'[]'" not in err
+    assert "\"['" not in err

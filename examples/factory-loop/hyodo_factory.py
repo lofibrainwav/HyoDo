@@ -397,22 +397,31 @@ def run_unified_factory_pipeline(
     }
 
 
+def _describe_category_value(value: Any) -> str:
+    """How an invalid `category:` value reads in a warning: never a Python repr."""
+    if isinstance(value, list):
+        if not value:
+            return "is empty"
+        return f"is a list ({', '.join(str(v) for v in value)})"
+    text = str(value).strip()
+    return "is empty" if not text else f"'{text}' is not a known category"
+
+
 def _warn_invalid_categories(record: ModuleRecord) -> None:
     """Say on stderr which skills declare a `category:` Factory does not know."""
     for skill_id, value in invalid_category_declarations(record):
         print(
-            f"{skill_id}: frontmatter category {value!r} is not a known category, so it "
+            f"{skill_id}: frontmatter category {_describe_category_value(value)}, so it "
             "was ignored and a guessed category (never relevance evidence) was used. "
-            f"Valid values: {', '.join(SKILL_CATEGORIES)}.",
+            f"Give exactly one of: {', '.join(SKILL_CATEGORIES)}.",
             file=sys.stderr,
         )
 
 
 _ROUTE_HINT = (
-    "Skill metadata is usually English. To route anyway, name a skill id such as "
-    "module/skill, or declare `category:` in a skill's frontmatter: a declared "
-    "category counts as evidence when the task or the --profile's active_categories "
-    "names it."
+    "To route anyway, name a skill id such as module/skill, or declare `category:` in "
+    "a skill's frontmatter: a declared category counts as evidence when the task or "
+    "the --profile's active_categories names it."
 )
 
 
@@ -420,6 +429,9 @@ def _route_notice(plan: dict[str, Any]) -> str | None:
     """A plain stderr notice when `route` selected nothing or could not measure relevance."""
     relevance = plan.get("relevance", {})
     chosen = plan.get("selected_skills", [])
+    prompt = str(plan.get("prompt", ""))
+    # Only a task that is not English is told that the metadata usually is.
+    language = "" if prompt.isascii() else "Skill metadata is usually English. "
     if relevance.get("state") == "UNOBSERVED":
         outcome = (
             "only explicitly pinned skills and skills whose author-declared category "
@@ -427,17 +439,27 @@ def _route_notice(plan: dict[str, Any]) -> str | None:
             if chosen
             else "no skill was selected"
         )
-        return (
-            f"route: relevance was not measured: only {relevance.get('comparable_words', 0)} "
-            f"of {relevance.get('total_words', 0)} words in the task can be compared with "
-            "the skill metadata (English words, and Korean words that start with a term "
-            f"from Factory's Korean glossary), so {outcome}. {_ROUTE_HINT}"
-        )
+        reason = relevance.get("unobserved_reason")
+        if reason == "no_content_words":
+            why = "the task has no content words (only filler such as 'do it')"
+        elif reason == "no_developer_terms":
+            why = (
+                "the Korean glossary recognized only general words in the task (such as "
+                "plan or confirm), none that marks it as a software task"
+            )
+        else:
+            why = (
+                f"only {relevance.get('comparable_words', 0)} of "
+                f"{relevance.get('total_words', 0)} words in the task can be compared "
+                "with the skill metadata (English words, and Korean words that start "
+                "with a term from Factory's Korean glossary)"
+            )
+        return f"route: relevance was not measured: {why}, so {outcome}. {language}{_ROUTE_HINT}"
     if not chosen:
         return (
             "route: no skill was selected: no skill's name, description, or declared "
             "capabilities passed the relevance check for this task (relevance.skipped "
-            f"lists the near misses). {_ROUTE_HINT}"
+            f"lists the near misses). {language}{_ROUTE_HINT}"
         )
     return None
 

@@ -107,31 +107,49 @@ exact pin and module names are not relevance evidence either, so naming
 `using-superpowers`.
 
 Korean tasks: skill metadata is usually English, so the router carries a small
-glossary of general Korean developer terms (`_KO_GLOSSARY` in
-`factory/router.py`, for example test, bug, error, fix, cause, review, request,
-plan, branch, merge, verify, parallel, agent, skill). A Korean word that starts
-with a glossary term is compared through that term's English word; particles
-and verb endings after it are ignored. The task then goes through the same
-relevance check, thresholds, and cap as an English task, and the plan lists the
-terms it used under `relevance.glossary_terms`. The glossary is fixed and is
-not a translator: words it does not list are not compared, and it is not tuned
-to any task or skill.
+glossary of Korean developer terms (`_KO_GLOSSARY` in `factory/router.py`, for
+example test, bug, error, fix, cause, review, request, plan, branch, merge,
+verify, parallel, agent, skill). A Korean word that starts with a glossary term is
+compared through that term's English word; particles and verb endings after it
+are ignored. The task then goes through the same relevance check, thresholds,
+and cap as an English task, and the plan lists the terms it used under
+`relevance.glossary_terms`. The glossary is fixed and is not a translator: words
+it does not list are not compared. It started as general developer vocabulary
+and was then extended and pruned while looking at the Korean and mixed task sets
+under `tests/fixtures/factory_routing/`, so the numbers measured on those sets
+are in-sample, not evidence about Korean tasks in general.
 
 A word is comparable with the metadata when it is English (ASCII) or a Korean
-word that starts with a glossary term. When fewer than half of the task's words
-are comparable and the glossary recognized fewer than two terms (for example,
-the task is in another language, or only filler such as "do it"),
-`relevance.state` is `UNOBSERVED`. Then `route` selects only pinned skills and
-skills whose author-declared category is named by the task through Factory's
-intent keywords (which include Korean) or by the `--profile`'s
-`active_categories`. It never presents a skill it could not score as selected,
-and reports the relevance thresholds as `null` because none were applied.
+word that starts with a glossary term. A task whose words are at least half
+English is measured as before. A mostly Korean task is measured only when the
+glossary recognizes a developer term (such as test, bug, review, branch, merge,
+agent, skill; an English word written into the sentence also counts) and either
+half of its words are comparable or the glossary recognized at least two terms.
+General words such as plan, confirm, write, or analyze also describe trips,
+contracts, and diets, so they alone do not make a task measurable. Otherwise
+(including a task in another language, or only filler such as "do it"),
+`relevance.state` is `UNOBSERVED` and `relevance.unobserved_reason` says why
+(`no_content_words`, `no_developer_terms`, `too_few_comparable_words`). Then
+`route` selects only pinned skills and skills whose author-declared category is
+named by the task's own words through Factory's intent keywords (which include
+Korean) or by the `--profile`'s `active_categories`; the glossary's English
+words never name a category there. It never presents a skill it could not score
+as selected, and reports the relevance thresholds as `null` because none were
+applied.
+
+One consequence: a Korean task that the glossary makes measurable no longer
+reaches that whole-category fallback. A natural Korean design request on a
+catalog whose skills carry few descriptive words (only a declared category)
+selects what its English equivalent selects, which can be nothing, where it
+used to pull in every skill of the named categories and assemble the design
+pipeline. Name the skills you want by id (`module/skill`) to select them.
 
 `route` prints a notice on stderr whenever relevance was not measured or no
-skill was selected, with the reason (how many words were comparable, or that
-no skill passed the relevance check) and what you can do: name a skill id, or
-declare `category:` in the skill's frontmatter and name that category in the
-task or through `--profile`.
+skill was selected, with the reason (no content words, only general Korean
+words, how many words were comparable, or that no skill passed the relevance
+check) and what you can do: name a skill id, or declare `category:` in the
+skill's frontmatter and name that category in the task or through `--profile`.
+A task that is not English is also told that skill metadata is usually English.
 
 Workspaces registered before `category_declared` was recorded in `lock.json`
 show those skills under `relevance.category_declaration_unknown`, and `doctor`

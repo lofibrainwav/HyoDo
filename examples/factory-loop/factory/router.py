@@ -206,16 +206,24 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 # Korean developer vocabulary -> English (issue #686). Skill metadata is usually
 # English, so a Korean task shared no word with it and `route` selected nothing.
-# This glossary is the only place Korean is translated: a small, fixed list of
-# general developer terms, not tuned to any task or skill. It is not a translation
-# service; a word it does not list stays invisible to the relevance check, and the
+# This glossary is the only place Korean is translated. It is not a translation
+# service: a word it does not list stays invisible to the relevance check, and the
 # plan reports which terms it used (`relevance.glossary_terms`).
+#
+# How it was built (be honest about it): a first list of general developer terms,
+# then extended and pruned while looking at the Korean and mixed development sets
+# in tests/fixtures/factory_routing/ (verifier sets) and at an independent
+# reviewer's everyday-Korean negatives. Numbers measured on those sets are
+# in-sample. Entries that served only a skill's name rather than the task's
+# meaning were removed, as were words whose everyday meaning dominates or that
+# start unrelated words (a district name, "soon", resume "specs", quarantine).
 #
 # Matching (`_glossary_matches`): a key must start a Korean word, or follow another
 # key directly (compounds such as code + review). Whatever follows the last key --
 # particles and verb endings -- is ignored, so "test" + object particle still reads
 # as "test". A key never matches inside an unrelated word ("program" contains the
-# syllables of "log"). Keys are at least two syllables; a verb whose stem changes
+# syllables of "log"), and `_KO_NOT_TERMS` lists words that start with a key but
+# mean something else. Keys are at least two syllables; a verb whose stem changes
 # when conjugated lists each stem form (fix: three forms). Keys are written as
 # escapes because this public file stays English.
 _KO_GLOSSARY: dict[str, str] = {
@@ -229,12 +237,11 @@ _KO_GLOSSARY: dict[str, str] = {
     "\uace0\uce58": "fix",
     "\uace0\uccd0": "fix",
     "\uace0\ucce4": "fix",
-    "\uc218\uc815": "fix",
+    "\uc218\uc815": "modify",
     "\uc6d0\uc778": "cause",
     "\uadfc\ubcf8": "root",
     "\ub514\ubc84\uadf8": "debug",
     "\ub514\ubc84\uae45": "debug",
-    "\ub3d9\uc791": "behavior",
     "\ub9ac\ubdf0": "review",
     "\uac80\ud1a0": "review",
     "\ucf54\ub4dc": "code",
@@ -252,7 +259,6 @@ _KO_GLOSSARY: dict[str, str] = {
     "\uae30\ub2a5": "feature",
     "\uc694\uad6c\uc0ac\ud56d": "requirements",
     "\uba85\uc138": "spec",
-    "\uc2a4\ud399": "spec",
     "\uc124\uacc4": "design",
     "\ub514\uc790\uc778": "design",
     "\uc544\uc774\ub514\uc5b4": "idea",
@@ -280,7 +286,6 @@ _KO_GLOSSARY: dict[str, str] = {
     "\uc791\uc5c5": "task",
     "\uc791\uc5c5\uc790": "worker",
     "\uc6cc\ud06c\ud2b8\ub9ac": "worktree",
-    "\uaca9\ub9ac": "isolation",
     "\ubb38\uc11c": "document",
     "\uc791\uc131": "write",
     "\ub9ac\ud329\ud130\ub9c1": "refactor",
@@ -296,8 +301,6 @@ _KO_GLOSSARY: dict[str, str] = {
     "\ub85c\uadf8": "log",
     "\ub85c\uadf8\uc778": "login",
     "\uac1c\ubc1c": "development",
-    "\uc8fc\ub3c4": "driven",
-    "\uccb4\uacc4\uc801": "systematic",
     "\ubd84\uc11d": "analyze",
     "\uc870\uc0ac": "investigate",
     "\ucc3e\uc544": "find",
@@ -305,7 +308,6 @@ _KO_GLOSSARY: dict[str, str] = {
     "\ub9cc\ub4e4": "create",
     "\uc0dd\uc131": "create",
     "\uc0ad\uc81c": "delete",
-    "\uc815\ub9ac": "cleanup",
     "\ud310\ub2e8": "decide",
     "\uacb0\uc815": "decide",
     "\ud1b5\ud569": "integrate",
@@ -313,6 +315,56 @@ _KO_GLOSSARY: dict[str, str] = {
     "\uc0ac\uc6a9\uc790": "user",
 }
 _KO_GLOSSARY_KEYS = tuple(sorted(_KO_GLOSSARY, key=lambda k: (-len(k), k)))
+# Words that start with a glossary key but are not that term: "soon" starts with
+# the syllables of "merge".
+_KO_NOT_TERMS: tuple[str, ...] = ("\uba38\uc9c0\uc54a",)
+# English words of glossary terms that are developer-specific. A mostly Korean task
+# is measured only when the glossary recognizes at least one of them: "plan",
+# "execute", "confirm", "write", "request", "analyze", "cause", "complete" also
+# describe a trip, a contract, or a diet, so on their own they do not show that the
+# task is about software.
+_KO_DEVELOPER_TERMS = frozenset(
+    {
+        "test",
+        "bug",
+        "error",
+        "exception",
+        "debug",
+        "review",
+        "code",
+        "comment",
+        "feedback",
+        "implement",
+        "feature",
+        "requirements",
+        "spec",
+        "branch",
+        "merge",
+        "commit",
+        "deploy",
+        "verify",
+        "agent",
+        "subagent",
+        "dispatch",
+        "orchestration",
+        "skill",
+        "worker",
+        "worktree",
+        "refactor",
+        "dependency",
+        "function",
+        "module",
+        "repository",
+        "build",
+        "log",
+        "login",
+        "development",
+        "brainstorm",
+        "security",
+        "performance",
+        "session",
+    }
+)
 _HANGUL_WORD_RE = re.compile("[\uac00-\ud7a3]+")
 
 
@@ -322,6 +374,8 @@ def _glossary_matches(text: str) -> list[tuple[str, str]]:
     for word in _HANGUL_WORD_RE.findall(text):
         pos = 0
         while pos < len(word):
+            if any(word.startswith(n, pos) for n in _KO_NOT_TERMS):
+                break
             key = next((k for k in _KO_GLOSSARY_KEYS if word.startswith(k, pos)), None)
             if key is None:
                 break
@@ -350,6 +404,9 @@ RELEVANCE_THRESHOLD = 1.5
 # Minimum pieces of evidence (distinct shared terms; a declared category named by the
 # task counts as one). One ordinary shared word is too weak on its own ...
 RELEVANCE_MIN_TERMS = 2
+# Distinct Korean glossary terms that make a mostly Korean task measurable even when
+# fewer than half of its words are comparable (see `_relevance_unobserved_reason`).
+RELEVANCE_GLOSSARY_MIN_TERMS = 2
 # ... unless it is distinctive: it occurs in at most this many skills of the catalog
 # and sits in the skill's own name or its "Use when ..." trigger clause.
 RELEVANCE_DISTINCT_DF = 2
@@ -615,20 +672,47 @@ def _comparable_word_counts(prompt: str) -> tuple[int, int]:
     return comparable, len(words)
 
 
-def _relevance_observable(prompt: str) -> bool:
-    """Lexical relevance needs comparable words (see `_comparable_word_counts`).
+def _relevance_unobserved_reason(prompt: str) -> str | None:
+    """Why lexical relevance cannot be measured for *prompt*, or None when it can.
 
-    A prompt is measured when at least half of its words are comparable, or when the
-    Korean glossary recognizes at least ``RELEVANCE_MIN_TERMS`` distinct terms: Korean
-    sentences carry many particles and function words that no glossary should list,
-    so the share of comparable words understates what can be compared. Anything
-    else, such as a mostly non-English prompt in another script, is UNOBSERVED.
+    - ``no_content_words``: nothing but filler ("do it"), in any language.
+    - A prompt whose words are at least half ASCII is measured (unchanged for English).
+    - A mostly non-ASCII prompt is measured only when the Korean glossary recognizes a
+      developer term (`_KO_DEVELOPER_TERMS`) and either half of its words are
+      comparable (see `_comparable_word_counts`) or the glossary recognizes at least
+      ``RELEVANCE_GLOSSARY_MIN_TERMS`` distinct terms. Korean sentences carry many
+      particles and function words no glossary should list, so the share of
+      comparable words understates what can be compared; the developer-term rule
+      keeps everyday Korean ("plan a trip", "review this contract") unmeasured.
+      Otherwise the reason is ``no_developer_terms`` (the glossary matched only
+      general words) or ``too_few_comparable_words``.
     """
-    comparable, total = _comparable_word_counts(prompt)
-    if not total or not _relevance_terms(f"{prompt} {_glossary_english(prompt)}"):
-        return False
+    words = prompt.split()
+    if not words:
+        return "no_content_words"
+    if not _relevance_terms(f"{prompt} {_glossary_english(prompt)}"):
+        # Non-English words with no glossary term are not filler; they just cannot
+        # be compared.
+        return "no_content_words" if prompt.isascii() else "too_few_comparable_words"
+    if sum(1 for w in words if w.isascii()) * 2 >= len(words):
+        return None
     glossary_terms = {english for _, english in _glossary_matches(prompt)}
-    return comparable * 2 >= total or len(glossary_terms) >= RELEVANCE_MIN_TERMS
+    if not glossary_terms:
+        return "too_few_comparable_words"
+    # English words written into a Korean sentence ("skill", "PR", "changelog") are
+    # themselves the technical vocabulary, so they count like a developer term.
+    ascii_content = _relevance_terms(" ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9_.-]*", prompt)))
+    if not glossary_terms & _KO_DEVELOPER_TERMS and not ascii_content:
+        return "no_developer_terms"
+    comparable, total = _comparable_word_counts(prompt)
+    if comparable * 2 >= total or len(glossary_terms) >= RELEVANCE_GLOSSARY_MIN_TERMS:
+        return None
+    return "too_few_comparable_words"
+
+
+def _relevance_observable(prompt: str) -> bool:
+    """True when lexical relevance can be measured (see `_relevance_unobserved_reason`)."""
+    return _relevance_unobserved_reason(prompt) is None
 
 
 def _unit_relevance_fields(unit: SkillUnitSpec) -> tuple[set[str], set[str]]:
@@ -1155,7 +1239,8 @@ def route_skills_for_task(
     for module_id in sorted(modules):
         relevance_text = re.sub(_mention_pattern(module_id), " ", relevance_text)
 
-    relevance_observed = _relevance_observable(relevance_text)
+    unobserved_reason = _relevance_unobserved_reason(relevance_text)
+    relevance_observed = unobserved_reason is None
     comparable_words, total_words = _comparable_word_counts(relevance_text)
     # Korean terms the glossary knows are compared through their English words; the
     # Korean text stays, so Korean intent keywords still name declared categories.
@@ -1292,7 +1377,10 @@ def route_skills_for_task(
         # as selected. Routed are explicit pins, plus skills whose *author-declared*
         # category the task names through an intent keyword (the keyword table
         # covers Korean). Adapter-guessed categories select nothing here.
-        category_hits = _prompt_category_hits(relevance_input) | profile_cats
+        # Categories come from the task's own words: an English glossary word (e.g.
+        # "review" for the Korean word) must not name a category here, or everyday
+        # Korean ("review this contract") would pull in a declared quality skill.
+        category_hits = _prompt_category_hits(relevance_text) | profile_cats
         for u in pool_units:
             if _relevance_pinned(u):
                 candidates.append(u)
@@ -1375,10 +1463,11 @@ def route_skills_for_task(
                 "Each selected skill either passed the metadata relevance check or "
                 "was pinned explicitly."
                 if relevance_observed
-                else "Relevance was not measured: too few of the task's words can be "
-                "compared with the skill metadata (English words, and Korean words that "
-                "start with a term from the router's Korean glossary; filler words do "
-                "not count). Only explicitly pinned skills and skills whose "
+                else "Relevance was not measured (see unobserved_reason): the task has no "
+                "content words, or too few of its words can be compared with the skill "
+                "metadata (English words, and Korean words that start with a term from "
+                "the router's Korean glossary, of which at least one must be a developer "
+                "term). Only explicitly pinned skills and skills whose "
                 "author-declared category the task, or the --profile's "
                 "active_categories, names were selected."
             ),
@@ -1397,6 +1486,7 @@ def route_skills_for_task(
             "glossary_terms": glossary_terms,
             "comparable_words": comparable_words,
             "total_words": total_words,
+            "unobserved_reason": unobserved_reason,
             # The thresholds apply only when relevance was measured.
             "threshold": RELEVANCE_THRESHOLD if relevance_observed else None,
             "min_terms": RELEVANCE_MIN_TERMS if relevance_observed else None,
