@@ -53,10 +53,22 @@ def _run_cli(
     *,
     stdin: str | None = None,
 ) -> dict[str, Any]:
-    """Run the HyoDo CLI SSOT and serialize its observable result."""
-    command = [sys.executable, "-m", "hyodo.cli.main", *args]
-    child_env = os.environ.copy()
+    """Run the HyoDo CLI SSOT and serialize its observable result.
+
+    The child runs in the workspace, so ``python -m hyodo.cli.main`` would put
+    the workspace first on ``sys.path`` and run a workspace's own
+    ``hyodo/cli/main.py`` instead of this server's HyoDo. ``-I`` keeps the
+    workspace (and ``PYTHONPATH``) off ``sys.path``; the bootstrap then puts
+    this server's package root first and runs the CLI module as ``__main__``.
+    """
     source_root = str(Path(__file__).resolve().parent.parent)
+    bootstrap = (
+        "import runpy, sys; "
+        f"sys.path.insert(0, {source_root!r}); "
+        "runpy.run_module('hyodo.cli.main', run_name='__main__', alter_sys=True)"
+    )
+    command = [sys.executable, "-I", "-c", bootstrap, *args]
+    child_env = os.environ.copy()
     python_path = child_env.get("PYTHONPATH")
     child_env["PYTHONPATH"] = os.pathsep.join(part for part in (source_root, python_path) if part)
     try:

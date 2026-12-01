@@ -645,9 +645,12 @@ def _ruff_command() -> list[str]:
     A virtualenv or uv tool install carries ruff as a module but does not put
     its bin directory on PATH, so a bare ``ruff`` lookup reports the tool as
     unavailable even though it is installed. Fall back to PATH otherwise.
+
+    ``-I`` keeps the rule root (the working directory) off ``sys.path``, so a
+    file named ``ruff.py`` there cannot run in place of the tool.
     """
     if importlib.util.find_spec("ruff") is not None:
-        return [sys.executable, "-m", "ruff"]
+        return [sys.executable, "-I", "-m", "ruff"]
     return ["ruff"]
 
 
@@ -702,7 +705,7 @@ def evaluate_compiled_rule(rule: Rule, root: Path) -> RuleStatus:
     if compiled.kind == "ruff":
         try:
             result = subprocess.run(
-                [*_ruff_command(), "check", "--select", compiled.arg, "hyodo/"],
+                [*_ruff_command(), "check", "--no-cache", "--select", compiled.arg, "hyodo/"],
                 capture_output=True,
                 text=True,
                 timeout=60,
