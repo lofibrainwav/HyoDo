@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from hyodo.cli.main import _porcelain_changes, _unquote_git_path, app
+from hyodo.cli.main import _display_path, _porcelain_changes, _unquote_git_path, app
 from hyodo.gates import (
     BYTECODE_ENV_VAR,
     GATES_CONFIG_RELATIVE_PATH,
@@ -116,21 +116,22 @@ def test_gate_env_suppresses_bytecode_by_default(monkeypatch: pytest.MonkeyPatch
     monkeypatch.delenv(BYTECODE_ENV_VAR, raising=False)
     env = _build_env(())
     assert env is not None
-    assert env[BYTECODE_ENV_VAR] == "1"
+    assert BYTECODE_ENV_VAR == "PYTHONDONTWRITEBYTECODE"
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
 
 
 def test_gate_env_keeps_a_value_the_user_already_set(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(BYTECODE_ENV_VAR, "")
     env = _build_env(())
     assert env is not None
-    assert env[BYTECODE_ENV_VAR] == ""
+    assert env["PYTHONDONTWRITEBYTECODE"] == ""
 
 
 def test_gate_env_prefix_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(BYTECODE_ENV_VAR, raising=False)
     env = _build_env((f"{BYTECODE_ENV_VAR}=", "FOO=bar"))
     assert env is not None
-    assert env[BYTECODE_ENV_VAR] == ""
+    assert env["PYTHONDONTWRITEBYTECODE"] == ""
     assert env["FOO"] == "bar"
 
 
@@ -254,3 +255,99 @@ def test_porcelain_changes_survive_the_stripped_first_line() -> None:
         ("M", "app.py"),
         ("??", "unit tests/x y.txt"),
     ]
+
+
+def test_unquote_git_path_never_yields_unencodable_text() -> None:
+    """A non-UTF-8 name decodes to visible escapes, not lone surrogates."""
+    decoded = _unquote_git_path('"\\377x"')
+    assert decoded == "\\xffx"
+    decoded.encode("utf-8")  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("after", "expected"),
+    [
+        ("R  old.py -> new.py", [("R", "new.py")]),
+        ('R  "a b.py" -> "c d.py"', [("R", "c d.py")]),
+    ],
+)
+def test_porcelain_rename_reports_the_new_path(after: str, expected: list) -> None:
+    assert _porcelain_changes("", after) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        ("plain/path.py", "plain/path.py"),
+        ("evil\nHYODO PASS", "evil\\nHYODO PASS"),
+        ("esc\x1b[2Jx", "esc\\x1b[2Jx"),
+        ("sep\u2028x", "sep\\u2028x"),
+        ("\ud14c\uc2a4\ud2b8/x.py", "\ud14c\uc2a4\ud2b8/x.py"),
+    ],
+)
+def test_display_path_escapes_everything_unprintable(raw: str, shown: str) -> None:
+    assert _display_path(raw) == shown
+    assert _display_path(raw).isprintable()
+
+
+def test_a_filename_cannot_forge_the_verdict_line(clean_repo: Path, trusted: None) -> None:
+    """A gate-created name holding a newline and a fake verdict stays one line."""
+    script = "open('evil' + chr(10) + 'HYODO PASS - all gates observed, all good', 'w')"
+    _write_gates(clean_repo, _python_gate("spoof", script))
+
+    result = runner.invoke(app, ["check", str(clean_repo)])
+    lines = result.output.splitlines()
+
+    assert result.exit_code == 2
+    assert lines[-1].startswith("HYODO UNOBSERVED"), lines[-3:]
+    assert [line for line in lines if line.startswith("HYODO ")] == [lines[-1]]
+    assert "evil\\nHYODO PASS" in lines[-1]
+
+    # The gate re-creates the file, so remove it to make the next run move again.
+    (clean_repo / "evil\nHYODO PASS - all gates observed, all good").unlink()
+    exit_code, payload = _check_json(clean_repo)
+    assert exit_code == 2
+    # JSON keeps the decoded name; json.dumps escapes the newline.
+    assert payload["target_changes"] == ["evil\nHYODO PASS - all gates observed, all good"]
+
+
+def test_undecodable_changed_path_still_yields_an_exit_2_verdict(
+    tmp_path: Path, trusted: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-UTF-8 names (possible on Linux) must not crash the verdict output."""
+    (tmp_path / ".hyodo").mkdir()
+    (tmp_path / ".hyodo" / "gates.toml").write_text(
+        'schema = "hyodo.gates/v1"\n[gates.ok]\npillar = "truth"\ncommand = "true"\n',
+        encoding="utf-8",
+    )
+    pre = {"commit": "a" * 40, "porcelain": "", "diff_sha256": "0", "untracked_sha256": "1"}
+    post = {**pre, "porcelain": '?? "\\377x"', "untracked_sha256": "2"}
+    prints = iter([pre, post])
+    monkeypatch.setattr("hyodo.cli.main.target_content_fingerprint", lambda root: next(prints))
+
+    result = runner.invoke(app, ["check", str(tmp_path)])
+
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 2
+    last = result.output.splitlines()[-1]
+    assert last.startswith("HYODO UNOBSERVED")
+    assert "\\xffx" in last
+    last.encode("utf-8")  # strict: no lone surrogates reached the output
+
+
+def test_documented_opt_out_prefix_parses_to_an_empty_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`PYTHONDONTWRITEBYTECODE= pytest -q` (GATES_SYNTAX.md) writes bytecode again."""
+    from hyodo.gates import _parse_gate_spec
+
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    gate = _parse_gate_spec(
+        Path("gates.toml"),
+        "tests",
+        {"pillar": "truth", "command": "PYTHONDONTWRITEBYTECODE= pytest -q"},
+    )
+    env = _build_env(gate.env)
+    assert gate.command == ("pytest", "-q")
+    assert env is not None
+    assert env["PYTHONDONTWRITEBYTECODE"] == ""

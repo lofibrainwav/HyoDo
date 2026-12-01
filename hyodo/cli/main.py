@@ -2025,6 +2025,21 @@ def _resolve_audience_or_exit(
 _TARGET_CHANGES_SHOWN = 5
 
 
+def _display_path(path: str) -> str:
+    """*path* made safe for one human-readable line.
+
+    Changed paths come from files a gate created, so their names are
+    untrusted: a newline could print a forged `HYODO PASS` verdict line and an
+    ESC sequence could drive the terminal. Every unprintable character becomes
+    a visible Python-style escape; printable text (Hangul included) is kept.
+    """
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in path
+    )
+
+
+_PORCELAIN_RENAME_RE = re.compile(r'^(?:"(?:[^"\\]|\\.)*"|.*?) -> ("(?:[^"\\]|\\.)*"|.*)$')
 _GIT_QUOTE_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13}
 
 
@@ -2052,7 +2067,9 @@ def _unquote_git_path(path: str) -> str:
         else:
             out += bytes([_GIT_QUOTE_ESCAPES[nxt]]) if nxt in _GIT_QUOTE_ESCAPES else nxt.encode()
             index += 2
-    return out.decode("utf-8", errors="surrogateescape")
+    # Non-UTF-8 bytes become visible `\\xNN` text: a lone surrogate could not
+    # be written to a strict UTF-8 stdout or JSON consumer.
+    return out.decode("utf-8", errors="backslashreplace")
 
 
 def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
@@ -2072,10 +2089,17 @@ def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
             # `_run_git` strips the output, which can eat the leading space of
             # the first line's two-column status (" M a.py" -> "M a.py").
             if len(line) > 3 and line[2] == " ":
-                entries.add((line[:2].strip(), _unquote_git_path(line[3:])))
+                status, path = line[:2].strip(), line[3:]
             elif " " in line:
                 status, path = line.split(" ", 1)
-                entries.add((status, _unquote_git_path(path)))
+            else:
+                continue
+            if status[:1] in {"R", "C"}:
+                # A rename/copy is `<old> -> <new>`; the new path is what exists.
+                match = _PORCELAIN_RENAME_RE.match(path)
+                if match:
+                    path = match.group(1)
+            entries.add((status, _unquote_git_path(path)))
         return entries
 
     old, new = _entries(before), _entries(after)
@@ -2158,7 +2182,7 @@ def _verdict_output(
         decision = "UNOBSERVED"
         detail = "target tree changed during the run (commit, dirty state, or input content differ)"
         if changed_paths:
-            shown = ", ".join(changed_paths[:_TARGET_CHANGES_SHOWN])
+            shown = ", ".join(_display_path(path) for path in changed_paths[:_TARGET_CHANGES_SHOWN])
             more = len(changed_paths) - _TARGET_CHANGES_SHOWN
             detail += f": {shown}" + (f" (+{more} more)" if more > 0 else "")
             if any(status == "??" for status, _path in changed_lines):

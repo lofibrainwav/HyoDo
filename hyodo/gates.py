@@ -1149,7 +1149,7 @@ def unrun_tests_hint(directories: list[str], *, init_command: bool) -> str:
         )
     return (
         f"Python tests found in {where} were not run: no gates are configured, and the "
-        "sampled gates only check syntax. Run `hyodo init` to set up a test gate."
+        "sampled gates only check syntax. Run `hyodo init` to see how to set up a test gate."
     )
 
 

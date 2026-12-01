@@ -109,15 +109,20 @@ value must be a TOML table with these fields:
 Gates always run with `shell=False` (no pipes, no shell globbing except a
 constrained in-root wildcard expansion HyoDo performs itself before exec).
 
-Gates run with `PYTHONDONTWRITEBYTECODE=1` unless your environment already sets
-`PYTHONDONTWRITEBYTECODE` (any value, including empty, is kept) or the gate's
-own `KEY=VALUE` prefix sets it. Without it, a Python gate writes
-`__pycache__/*.pyc` into a checkout that has no `.gitignore`, and `hyodo check`
-reports that first run as "target tree changed during the run". The tree
+Every approved gate runs with `PYTHONDONTWRITEBYTECODE=1` unless your
+environment already sets `PYTHONDONTWRITEBYTECODE` (any value, including empty,
+is kept) or the gate's own `KEY=VALUE` prefix sets it. Without it, a Python gate
+writes `__pycache__/*.pyc` into a checkout that has no `.gitignore`, and
+`hyodo check` reports that first run as "target tree changed during the run".
+Effects: child processes a gate starts inherit the variable (Python sets
+`sys.dont_write_bytecode`), and project modules are compiled from source on
+every run instead of being cached. To opt out, set `PYTHONDONTWRITEBYTECODE`
+yourself (an empty value means "write bytecode") or prefix the gate command,
+for example `command = "PYTHONDONTWRITEBYTECODE= pytest -q"`. The tree
 comparison itself is unchanged: any file a gate does write, a `.pyc` included,
 still makes the run `UNOBSERVED` (exit 2), and the verdict names the changed
-paths (JSON `target_changes`). The variable is not part of the gate-set
-fingerprint, so it needs no re-approval.
+paths when `git status` shows them (JSON `target_changes`). The variable is not
+part of the gate-set fingerprint, so it needs no re-approval.
 See `onboarding-nodejs.md` section 3 for the shell=False trap and the
 PASS/FAIL/SKIP contract.
 
