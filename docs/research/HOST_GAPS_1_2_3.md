@@ -8,35 +8,7 @@ Branch: docs/host-gaps-1-2-3
 **Goal:** Promote Cursor `live_canary` from UNOBSERVED to OBSERVED.
 
 ### Procedure
-1. On Cursor ≥3.28.7, add to `~/.cursor/hooks.json`:
-   ```json
-   {
-     "hooks": {
-       "preToolUse": [
-         {
-           "matcher": "*",
-           "hooks": [
-             {
-               "type": "command",
-               "command": "hyodo policy check --stdin --hook cursor --native-response --json",
-               "failClosed": true
-             }
-           ]
-         }
-       ]
-     }
-   }
-   ```
-2. Trigger one tool call (e.g. Read a file).
-3. Collect the ledger event and record these five facts:
-   - installed host version
-   - host event name (`preToolUse`)
-   - HyoDo commit / package version
-   - package install mode
-   - resulting canonical event
-4. Save as `docs/research/CURSOR_LIVE_CANARY_YYYY-MM-DD.md`.
-
-**Done when:** Receipt is committed and `docs/HOST_ADAPTERS.md` Cursor row is updated to OBSERVED.
+The [2026-12-01 receipt](./CURSOR_LIVE_CANARY_2026-12-01.md) records the completed desktop file-read canary, the project-local hook configuration, and the canonical ledger event.
 
 ## 2. Claude `connect --status` Old Hook Detection
 
