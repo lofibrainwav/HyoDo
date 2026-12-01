@@ -66,7 +66,7 @@ def test_init_survives_a_non_utf8_pyproject(tmp_path: Path) -> None:
     assert "pyproject.toml is not UTF-8 text" in flat
     assert "HyoDo did not use it to propose gates" in flat
     assert not (tmp_path / ".hyodo" / "gates.toml").exists()
-    assert "Python tests found in tests/" in flat
+    assert "Files named test_*.py or *_test.py found in tests/" in flat
 
 
 def test_init_survives_a_non_utf8_makefile_and_still_reads_its_targets(tmp_path: Path) -> None:
@@ -97,7 +97,7 @@ def test_nested_non_utf8_files_are_reported_not_raised(tmp_path: Path) -> None:
 
 
 def test_bom_pyproject_is_reported_instead_of_guessed(tmp_path: Path) -> None:
-    _write(tmp_path, {"pyproject.toml": '﻿[project]\nname = "a"\n[tool.pytest.ini_options]\n'})
+    _write(tmp_path, {"pyproject.toml": '\ufeff[project]\nname = "a"\n[tool.pytest.ini_options]\n'})
     problems: list[str] = []
 
     detected = detect_project_gates(tmp_path, problems=problems)
@@ -264,7 +264,10 @@ def test_init_hint_names_what_it_saw_but_does_not_propose(
 
     assert result.exit_code == 0, result.output
     assert not (tmp_path / ".hyodo" / "gates.toml").exists()
-    assert "Python tests found in tests/, but no proposed gate runs them." in flat
+    assert (
+        "Files named test_*.py or *_test.py found in tests/, but no proposed gate runs them."
+        in flat
+    )
     assert "HyoDo proposes a pytest gate only where pytest is declared" in flat
     assert f"HyoDo also saw {seen}; it reads these as hints only" in flat
     assert "does not propose a gate from them" in flat
@@ -347,7 +350,9 @@ def test_sampled_check_names_package_tests_when_pytest_is_declared(tmp_path: Pat
     payload = json.loads(runner.invoke(app, ["check", str(tmp_path), "--json"]).output)
 
     assert human.exit_code == 0, human.output
-    assert "Python tests found in a/tests/ were not run" in _flat(human.output)
+    assert "Files named test_*.py or *_test.py found in a/tests/ were not run" in _flat(
+        human.output
+    )
     assert payload["unrun_test_dirs"] == ["a/tests"]
     assert payload["complete"] is False
 
@@ -357,7 +362,10 @@ def test_init_names_root_level_test_files(tmp_path: Path) -> None:
 
     flat = _flat(runner.invoke(app, ["init", str(tmp_path)]).output)
 
-    assert "Python tests found in the project root, but no proposed gate runs them." in flat
+    assert (
+        "Files named test_*.py or *_test.py found in the project root, but no proposed gate runs them."
+        in flat
+    )
 
 
 # -- 6. Makefile `tests:` -------------------------------------------------------
@@ -410,3 +418,141 @@ def test_project_markers_list_the_real_directory_entry_once(tmp_path: Path) -> N
     _write(tmp_path, {"Makefile": "all:\n\ttrue\n", "pyproject.toml": "[project]\n"})
 
     assert detect_project_markers(tmp_path) == ("pyproject.toml", "Makefile")
+
+
+# -- review follow-ups ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("tool", ["uv", "rye"])
+def test_legacy_dev_dependencies_still_declare_tools(tmp_path: Path, tool: str) -> None:
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": f'[project]\nname = "x"\n[tool.{tool}]\n'
+            'dev-dependencies = ["pytest>=8", "ruff", "mypy"]\n'
+        },
+    )
+
+    detected = detect_project_gates(tmp_path)
+
+    assert set(detected) == {"pytest", "mypy", "ruff"}
+    assert detected["pytest"]["source"] == f"pyproject.toml ([tool.{tool}] dev-dependencies)"
+
+
+def test_config_files_without_a_pytest_section_do_not_use_up_the_subproject_cap(
+    tmp_path: Path,
+) -> None:
+    files: dict[str, str | bytes] = {
+        f"docs{i}/setup.cfg": "[metadata]\nname = d\n" for i in range(10)
+    }
+    files["zz/pyproject.toml"] = "[tool.ruff]\nline-length = 100\n"
+    _write(tmp_path, files)
+
+    assert set(detect_project_gates(tmp_path)) == {"zz-ruff"}
+
+
+def test_non_utf8_package_json_is_reported_not_raised(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "package.json": b'{"name": "Jos\xe9", "scripts": {"test": "jest"}}',
+            "web/package.json": b'{"name": "Jos\xe9", "scripts": {"test": "jest"}}',
+        },
+    )
+    problems: list[str] = []
+
+    assert detect_project_gates(tmp_path, problems=problems) == {}
+    assert any(p.startswith("package.json is not UTF-8 text") for p in problems)
+    assert any(p.startswith("web/package.json is not UTF-8 text") for p in problems)
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.exception is None
+
+
+def test_unreadable_pyproject_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
+    original = Path.read_bytes
+
+    def deny(self: Path) -> bytes:
+        if self.name == "pyproject.toml":
+            raise PermissionError(13, "Permission denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", deny)
+    problems: list[str] = []
+
+    assert detect_project_gates(tmp_path, problems=problems) == {}
+    assert problems == [
+        "pyproject.toml could not be read (Permission denied); "
+        "HyoDo did not use it to propose gates."
+    ]
+
+
+@pytest.mark.parametrize("filename", ["pytest.ini", "tox.ini", "setup.cfg"])
+def test_bom_pytest_config_files_are_reported_not_proposed(tmp_path: Path, filename: str) -> None:
+    section = {"pytest.ini": "[pytest]", "tox.ini": "[pytest]", "setup.cfg": "[tool:pytest]"}
+    _write(tmp_path, {filename: f"\ufeff{section[filename]}\n"})
+    problems: list[str] = []
+
+    assert detect_project_gates(tmp_path, problems=problems) == {}
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{filename} starts with a UTF-8 byte-order mark")
+
+
+def test_hint_says_files_by_name_and_admits_a_capped_scan(tmp_path: Path) -> None:
+    _write(tmp_path, {f"p{i:02d}/test_a.py": TEST_BODY for i in range(12)})
+
+    flat = _flat(runner.invoke(app, ["init", str(tmp_path)]).output)
+
+    assert "Files named test_*.py or *_test.py found in p00/," in flat
+    assert "HyoDo stopped looking after 10 locations; there may be more." in flat
+
+
+def test_sampled_check_reports_a_capped_scan(tmp_path: Path) -> None:
+    _write(tmp_path, {f"p{i:02d}/test_a.py": TEST_BODY for i in range(12)})
+
+    payload = json.loads(runner.invoke(app, ["check", str(tmp_path), "--json"]).output)
+
+    assert len(payload["unrun_test_dirs"]) == 10
+    assert payload["unrun_test_dirs_truncated"] is True
+
+
+def test_uncapped_scan_has_no_truncated_key(tmp_path: Path) -> None:
+    _write(tmp_path, {"tests/test_a.py": TEST_BODY})
+
+    payload = json.loads(runner.invoke(app, ["check", str(tmp_path), "--json"]).output)
+
+    assert payload["unrun_test_dirs"] == ["tests"]
+    assert "unrun_test_dirs_truncated" not in payload
+
+
+def test_hint_names_runner_signals_in_the_subproject_holding_the_tests(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "svc/tox.ini": "[tox]\nenvlist = py\n\n[testenv]\ncommands = pytest\n",
+            "svc/requirements-dev.txt": "pytest\n",
+            "svc/tests/test_a.py": TEST_BODY,
+        },
+    )
+
+    flat = _flat(runner.invoke(app, ["init", str(tmp_path)]).output)
+
+    assert "found in svc/tests/, but no proposed gate runs them." in flat
+    assert "HyoDo also saw pytest in svc/requirements-dev.txt and svc/tox.ini [testenv];" in flat
+
+
+def test_tox_config_in_pyproject_is_a_signal_not_a_gate(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": '[tool.tox]\nlegacy_tox_ini = """\n[testenv]\ncommands = pytest\n"""\n',
+            "tests/test_a.py": TEST_BODY,
+        },
+    )
+
+    flat = _flat(runner.invoke(app, ["init", str(tmp_path)]).output)
+
+    assert not (tmp_path / ".hyodo" / "gates.toml").exists()
+    assert "HyoDo also saw pyproject.toml [tool.tox];" in flat

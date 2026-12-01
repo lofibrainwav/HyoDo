@@ -184,7 +184,7 @@ def test_init_explains_unrun_tests_when_tests_exist(tmp_path: Path) -> None:
     flat = _flat(result.output)
 
     assert result.exit_code == 0
-    assert "Python tests found in tests/" in flat
+    assert "Files named test_*.py or *_test.py found in tests/" in flat
     assert "no proposed gate runs them" in flat
     assert "[tool.pytest.ini_options]" in flat
     assert "pytest.ini" in flat
@@ -205,7 +205,7 @@ def test_init_explains_unrun_tests_beside_other_detected_tools(tmp_path: Path) -
     config = load_gates_config(tmp_path)
     assert config is not None
     assert {gate.name for gate in config.gates} == {"ruff"}
-    assert "Python tests found in test/" in flat
+    assert "Files named test_*.py or *_test.py found in test/" in flat
     assert "no proposed gate runs them" in flat
 
 
@@ -293,5 +293,5 @@ def test_init_hint_is_not_hidden_by_a_nested_pytest_gate(tmp_path: Path) -> None
     config = load_gates_config(tmp_path)
     assert config is not None
     assert any("pytest" in gate.name for gate in config.gates)
-    assert "Python tests found in tests/" in flat
+    assert "Files named test_*.py or *_test.py found in tests/" in flat
     assert "no proposed gate runs them" in flat

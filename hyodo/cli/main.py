@@ -158,7 +158,7 @@ from hyodo.gates import (
     revoke_gate_trust,
     run_user_gates_with_trust,
     sanitize_gate_text,
-    unrun_python_tests,
+    unrun_python_test_scan,
     unrun_tests_hint,
 )
 from hyodo.graph_export import build_graph_export
@@ -1588,10 +1588,17 @@ def init(
         console.print(f"[yellow]{rich_escape(problem)}[/yellow]")
     # Say when tests exist that no proposed gate runs, instead of leaving them
     # silently unrun. The hint never adds a gate: only a declaration does.
-    unrun_tests = unrun_python_tests(root, [spec["command"] for spec in detected.values()])
+    unrun_tests, scan_stopped = unrun_python_test_scan(
+        root, [spec["command"] for spec in detected.values()]
+    )
     unrun_note = (
         rich_escape(
-            unrun_tests_hint(unrun_tests, init_command=True, seen=pytest_runner_signals(root))
+            unrun_tests_hint(
+                unrun_tests,
+                init_command=True,
+                seen=pytest_runner_signals(root, unrun_tests),
+                stopped=scan_stopped,
+            )
         )
         if unrun_tests
         else ""
@@ -2291,6 +2298,8 @@ def _verdict_output(
                 payload["dx_signals"] = state["dx_signals"]
             if state.get("unrun_test_dirs"):
                 payload["unrun_test_dirs"] = state["unrun_test_dirs"]
+                if state.get("unrun_test_dirs_truncated"):
+                    payload["unrun_test_dirs_truncated"] = True
             # Additive 4.21 truths. `status`, `gates_ran`, `gates_total`,
             # `failed` and `exit_code` above are untouched 4.20 keys.
             payload["coverage"] = state["coverage"]
@@ -2664,12 +2673,16 @@ def check(
             # this path, so tests that exist were not run -- even when pytest
             # is declared. Say so, so a sampled PASS is never read as "the
             # tests pass". Nothing is executed for them.
-            unrun_tests = unrun_python_tests(check_root, [])
+            unrun_tests, scan_stopped = unrun_python_test_scan(check_root, [])
             if unrun_tests:
                 verdict_state["unrun_test_dirs"] = unrun_tests
+                if scan_stopped:
+                    verdict_state["unrun_test_dirs_truncated"] = True
                 console.print(
                     "[yellow]"
-                    + rich_escape(unrun_tests_hint(unrun_tests, init_command=False))
+                    + rich_escape(
+                        unrun_tests_hint(unrun_tests, init_command=False, stopped=scan_stopped)
+                    )
                     + "[/yellow]"
                 )
             gen_failed = [r for r in gen_results if r.status is GateStatus.FAIL]
