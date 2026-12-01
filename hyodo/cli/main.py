@@ -157,8 +157,8 @@ from hyodo.gates import (
     revoke_gate_trust,
     run_user_gates_with_trust,
     sanitize_gate_text,
-    undeclared_python_tests,
-    undeclared_tests_hint,
+    unrun_python_tests,
+    unrun_tests_hint,
 )
 from hyodo.graph_export import build_graph_export
 from hyodo.graph_view import build_actor_rings
@@ -1581,13 +1581,11 @@ def init(
         raise typer.Exit(1)
 
     detected = detect_project_gates(root)
-    # Say why pytest is absent instead of leaving tests silently unrun. The
-    # hint never adds a gate: only a declaration does (see the helper).
-    undeclared_tests = undeclared_python_tests(root, detected)
-    undeclared_note = (
-        rich_escape(undeclared_tests_hint(undeclared_tests, init_command=True))
-        if undeclared_tests
-        else ""
+    # Say when tests exist that no proposed gate runs, instead of leaving them
+    # silently unrun. The hint never adds a gate: only a declaration does.
+    unrun_tests = unrun_python_tests(root, [spec["command"] for spec in detected.values()])
+    unrun_note = (
+        rich_escape(unrun_tests_hint(unrun_tests, init_command=True)) if unrun_tests else ""
     )
 
     if detected:
@@ -1602,8 +1600,8 @@ def init(
                 name, _trilingual_pillar_label(spec["pillar"]), spec["command"], spec["source"]
             )
         console.print(table)
-        if undeclared_tests:
-            console.print(f"[yellow]{undeclared_note}[/yellow]")
+        if unrun_note:
+            console.print(f"[yellow]{unrun_note}[/yellow]")
         rendered = render_gates_toml(detected)
     else:
         # Zero detections must not produce a live `.hyodo/gates.toml`. Its mere
@@ -1618,8 +1616,8 @@ def init(
                 f"[dim]Project file(s) present: {', '.join(markers)} — a project file "
                 "on its own is not a detected tool.[/dim]"
             )
-        if undeclared_tests:
-            console.print(f"[yellow]{undeclared_note}[/yellow]")
+        if unrun_note:
+            console.print(f"[yellow]{unrun_note}[/yellow]")
         example_path = gates_path.with_suffix(".toml.example")
         example_path.parent.mkdir(parents=True, exist_ok=True)
         example_path.write_text(_GATES_INIT_EMPTY_TEMPLATE, encoding="utf-8")
@@ -2027,6 +2025,36 @@ def _resolve_audience_or_exit(
 _TARGET_CHANGES_SHOWN = 5
 
 
+_GIT_QUOTE_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13}
+
+
+def _unquote_git_path(path: str) -> str:
+    """Undo git's C-style path quoting (`core.quotePath`).
+
+    `git status --porcelain` wraps a path holding a space-adjacent special,
+    a quote, a backslash or a non-ASCII byte in double quotes, with `\\ooo`
+    octal bytes for UTF-8. An unquoted path is returned as is.
+    """
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    body, out, index = path[1:-1], bytearray(), 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 == len(body):
+            out += char.encode("utf-8")
+            index += 1
+            continue
+        nxt = body[index + 1]
+        octal = body[index + 1 : index + 4]
+        if len(octal) == 3 and all(c in "01234567" for c in octal):
+            out.append(int(octal, 8))
+            index += 4
+        else:
+            out += bytes([_GIT_QUOTE_ESCAPES[nxt]]) if nxt in _GIT_QUOTE_ESCAPES else nxt.encode()
+            index += 2
+    return out.decode("utf-8", errors="surrogateescape")
+
+
 def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
     """`(status, path)` for each `git status --porcelain` entry that differs.
 
@@ -2044,10 +2072,10 @@ def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
             # `_run_git` strips the output, which can eat the leading space of
             # the first line's two-column status (" M a.py" -> "M a.py").
             if len(line) > 3 and line[2] == " ":
-                entries.add((line[:2].strip(), line[3:]))
+                entries.add((line[:2].strip(), _unquote_git_path(line[3:])))
             elif " " in line:
                 status, path = line.split(" ", 1)
-                entries.add((status, path))
+                entries.add((status, _unquote_git_path(path)))
         return entries
 
     old, new = _entries(before), _entries(after)
@@ -2095,17 +2123,12 @@ def _verdict_output(
     state_post = state.get("target_state_post")
     porcelain_pre = state_pre.get("porcelain") if isinstance(state_pre, dict) else None
     porcelain_post = state_post.get("porcelain") if isinstance(state_post, dict) else None
-    # The raw dirty bit is `git status` non-empty, so an untracked bytecode
-    # cache the gates wrote flips it. When both content fingerprints were
-    # observed they already carry every other status line, so they decide;
-    # the bit only decides when they could not be observed.
-    dirty_decides = porcelain_pre is None or porcelain_post is None
     target_moved = (
         provenance is not None
         and provenance_post is not None
         and (
             provenance.target_commit != provenance_post.target_commit
-            or (dirty_decides and provenance.target_dirty != provenance_post.target_dirty)
+            or provenance.target_dirty != provenance_post.target_dirty
         )
     )
     if isinstance(state_pre, dict) and isinstance(state_post, dict) and state_pre != state_post:
@@ -2233,8 +2256,8 @@ def _verdict_output(
                 payload["test_integrity"] = state["test_integrity"]
             if "dx_signals" in state:
                 payload["dx_signals"] = state["dx_signals"]
-            if state.get("undeclared_tests"):
-                payload["undeclared_tests"] = state["undeclared_tests"]
+            if state.get("unrun_test_dirs"):
+                payload["unrun_test_dirs"] = state["unrun_test_dirs"]
             # Additive 4.21 truths. `status`, `gates_ran`, `gates_total`,
             # `failed` and `exit_code` above are untouched 4.20 keys.
             payload["coverage"] = state["coverage"]
@@ -2476,7 +2499,7 @@ def check(
             if snapshot_enabled:
                 snapshot_after = git_input_digest(check_root)
                 verdict_state["input_snapshot"] = {
-                    "scope": "git-tracked-and-unignored-plus-byog-config/v2",
+                    "scope": "git-tracked-and-unignored-plus-byog-config/v1",
                     "state": "OBSERVED",
                     "before": snapshot_before,
                     "after": snapshot_after,
@@ -2604,15 +2627,16 @@ def check(
                 sampled=True,
             )
             _print_general_results(gen_results, check_root)
-            # The verdict below covers syntax only. Tests that exist but that
-            # nothing declared were not run; say so, so a sampled PASS is
-            # never read as "the tests pass". Nothing undeclared is executed.
-            undeclared_tests = undeclared_python_tests(check_root)
-            if undeclared_tests:
-                verdict_state["undeclared_tests"] = undeclared_tests
+            # The verdict below covers syntax only. No gate is configured on
+            # this path, so tests that exist were not run -- even when pytest
+            # is declared. Say so, so a sampled PASS is never read as "the
+            # tests pass". Nothing is executed for them.
+            unrun_tests = unrun_python_tests(check_root, [])
+            if unrun_tests:
+                verdict_state["unrun_test_dirs"] = unrun_tests
                 console.print(
                     "[yellow]"
-                    + rich_escape(undeclared_tests_hint(undeclared_tests, init_command=False))
+                    + rich_escape(unrun_tests_hint(unrun_tests, init_command=False))
                     + "[/yellow]"
                 )
             gen_failed = [r for r in gen_results if r.status is GateStatus.FAIL]

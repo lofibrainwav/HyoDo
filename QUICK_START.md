@@ -40,8 +40,9 @@ your team policy. An existing config is left alone unless `--force` is given.
 names pytest (for example a `[tool.pytest.ini_options]` table), or a
 `pytest.ini`, `tox.ini [pytest]` or `setup.cfg [tool:pytest]` exists. Test
 files alone, `.pytest_cache/` and `__pycache__/` are not a declaration. When a
-`tests/` or `test/` directory has tests but nothing declares pytest, `init` and
-the sampled `check` say so (JSON `undeclared_tests`) and run nothing undeclared.
+`tests/` or `test/` directory has tests that no proposed gate runs, `init` says
+so; the sampled `check` (no gates configured) says those tests were not run
+(JSON `unrun_test_dirs`). Neither runs anything undeclared.
 No detected tools means no invented passing gate; `check` exits **2** when no
 executable gates run, **1** when a gate fails, and **0** only when at least one
 gate ran and all passed. See the

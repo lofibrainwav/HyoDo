@@ -950,16 +950,23 @@ def _is_within_root(root: Path, match: str, resolved_root: Path) -> bool:
     return resolved_match == resolved_root or resolved_root in resolved_match.parents
 
 
-def _build_env(env_tokens: tuple[str, ...]) -> dict[str, str] | None:
-    """Merge leading ``KEY=VALUE`` assignments onto ``os.environ``.
+#: Set to "1" for every approved gate unless the caller's environment already
+#: sets it (any value, including empty, is kept) or the gate's own
+#: ``KEY=VALUE`` prefix sets it. A Python gate (pytest, an import) otherwise
+#: writes `__pycache__/*.pyc` into a checkout that has no `.gitignore`, and the
+#: tree-integrity comparison -- which stays exactly as strict -- then reports
+#: the first run as "target tree changed during the run" (issue #687). It only
+#: stops CPython's implicit cache writes; anything a gate writes on purpose,
+#: including a `.pyc`, is still a change.
+BYTECODE_ENV_VAR = "PYTHONDONTWRITEBYTECODE"
 
-    An empty tuple means the gate did not use env-prefix syntax; returning
-    ``None`` keeps ``subprocess.run`` on its default inherit-parent path so
-    pre-existing behavior is byte-for-byte unchanged.
+
+def _build_env(env_tokens: tuple[str, ...]) -> dict[str, str] | None:
+    """The gate's environment: ``os.environ``, `BYTECODE_ENV_VAR`, then the
+    gate's leading ``KEY=VALUE`` assignments, in increasing precedence.
     """
-    if not env_tokens:
-        return None
     merged = dict(os.environ)
+    merged.setdefault(BYTECODE_ENV_VAR, "1")
     for token in env_tokens:
         key, _, value = token.partition("=")
         merged[key] = value
@@ -1081,19 +1088,30 @@ _PYTHON_TEST_DIRS = ("tests", "test")
 _PYTHON_TEST_SCAN_LIMIT = 2_000
 
 
-def undeclared_python_tests(root: Path, detected: dict[str, Any] | None = None) -> list[str]:
-    """Test directories under *root* that no detected gate would run.
+#: Commands that run a project's tests from the checkout root. A hint only, so
+#: this is deliberately generous: a false match merely hides the hint.
+_ROOT_TEST_RUNNER_RE = re.compile(
+    r"(?:^|[\s/])(?:py\.?test|tox|nox|unittest|make\s+(?:test|check)|hatch\s+test)(?:\s|$)"
+)
+#: Nested-project gates `cd` into a subdirectory first; they run that
+#: subproject's tests, not the root `tests/` directory.
+_NESTED_GATE_PREFIX = "bash -c 'cd "
 
-    `detect_project_gates` proposes pytest only from a declaration (a
-    pyproject.toml that names pytest, or pytest's own config files), never
-    from test files alone, so a project with a `tests/` directory and no
-    declaration gets no test gate. This names those directories so `init` and
-    the sampled `check` can say so instead of passing in silence. Returns []
-    when a pytest gate is detected or no `test_*.py` / `*_test.py` file exists.
+
+def gate_runs_root_tests(command: str) -> bool:
+    """Whether *command* looks like it runs the tests of the checkout root."""
+    if command.startswith(_NESTED_GATE_PREFIX):
+        return False
+    return bool(_ROOT_TEST_RUNNER_RE.search(command))
+
+
+def python_test_dirs(root: Path) -> list[str]:
+    """`tests/` and `test/` under *root* that hold a `test_*.py` or `*_test.py`.
+
+    Test files are a convention, not a declaration: they never become a gate
+    on their own. `init` and the sampled `check` use this only to say that
+    tests exist which no gate runs, instead of passing in silence.
     """
-    gates = detect_project_gates(root) if detected is None else detected
-    if any("pytest" in name for name in gates):
-        return []
     found: list[str] = []
     for name in _PYTHON_TEST_DIRS:
         directory = root / name
@@ -1111,22 +1129,27 @@ def undeclared_python_tests(root: Path, detected: dict[str, Any] | None = None) 
     return found
 
 
-def undeclared_tests_hint(directories: list[str], *, init_command: bool) -> str:
-    """One plain sentence naming *directories* and how to declare pytest."""
+def unrun_python_tests(root: Path, commands: list[str]) -> list[str]:
+    """Test directories under *root* when none of *commands* runs root tests."""
+    if any(gate_runs_root_tests(command) for command in commands):
+        return []
+    return python_test_dirs(root)
+
+
+def unrun_tests_hint(directories: list[str], *, init_command: bool) -> str:
+    """One plain sentence naming *directories* and how to get them run."""
     where = ", ".join(f"{name}/" for name in directories)
-    how = (
-        "add a [tool.pytest.ini_options] table to pyproject.toml (or a pytest.ini), "
-        "or add a [gates.tests] command to .hyodo/gates.toml yourself"
-    )
     if init_command:
         return (
-            f"Python tests found in {where} but pytest was not detected: HyoDo proposes "
-            f"pytest only when the project declares it. To have them run, {how}, then "
-            "re-run `hyodo init` (with --force if .hyodo/gates.toml exists)."
+            f"Python tests found in {where} but no proposed gate runs them: HyoDo proposes "
+            "pytest only when the project declares it. To have them run, add a "
+            "[tool.pytest.ini_options] table to pyproject.toml (or a pytest.ini), then "
+            "re-run `hyodo init` (with --force if .hyodo/gates.toml exists), or add a "
+            "[gates.tests] command to .hyodo/gates.toml yourself."
         )
     return (
-        f"Python tests found in {where} were not run: no test gate is declared, and the "
-        f"sampled gates only check syntax. To run them, {how} -- `hyodo init` explains."
+        f"Python tests found in {where} were not run: no gates are configured, and the "
+        "sampled gates only check syntax. Run `hyodo init` to set up a test gate."
     )
 
 

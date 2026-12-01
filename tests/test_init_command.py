@@ -176,7 +176,7 @@ def _write_test_file(root: Path, relative: str = "tests/test_app.py") -> None:
     path.write_text("def test_app():\n    assert True\n", encoding="utf-8")
 
 
-def test_init_explains_undetected_pytest_when_tests_exist(tmp_path: Path) -> None:
+def test_init_explains_unrun_tests_when_tests_exist(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
     _write_test_file(tmp_path)
 
@@ -185,14 +185,14 @@ def test_init_explains_undetected_pytest_when_tests_exist(tmp_path: Path) -> Non
 
     assert result.exit_code == 0
     assert "Python tests found in tests/" in flat
-    assert "pytest was not detected" in flat
+    assert "no proposed gate runs them" in flat
     assert "[tool.pytest.ini_options]" in flat
     assert "pytest.ini" in flat
     # Never silently promoted to a live gate.
     assert not _gates_path(tmp_path).exists()
 
 
-def test_init_explains_undetected_pytest_beside_other_detected_tools(tmp_path: Path) -> None:
+def test_init_explains_unrun_tests_beside_other_detected_tools(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "demo"\n\n[tool.ruff]\nline-length = 100\n', encoding="utf-8"
     )
@@ -206,7 +206,7 @@ def test_init_explains_undetected_pytest_beside_other_detected_tools(tmp_path: P
     assert config is not None
     assert {gate.name for gate in config.gates} == {"ruff"}
     assert "Python tests found in test/" in flat
-    assert "pytest was not detected" in flat
+    assert "no proposed gate runs them" in flat
 
 
 def test_init_no_hint_when_pyproject_declares_pytest(tmp_path: Path) -> None:
@@ -219,7 +219,7 @@ def test_init_no_hint_when_pyproject_declares_pytest(tmp_path: Path) -> None:
     result = runner.invoke(app, ["init", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "pytest was not detected" not in _flat(result.output)
+    assert "no proposed gate runs them" not in _flat(result.output)
 
 
 @pytest.mark.parametrize(
@@ -243,7 +243,7 @@ def test_init_detects_pytest_from_its_own_config_files(
     assert config is not None
     assert {gate.name for gate in config.gates} == {"pytest"}
     assert filename in result.output
-    assert "pytest was not detected" not in _flat(result.output)
+    assert "no proposed gate runs them" not in _flat(result.output)
 
 
 def test_init_does_not_read_test_leftovers_as_pytest_configuration(tmp_path: Path) -> None:
@@ -262,4 +262,36 @@ def test_init_does_not_read_test_leftovers_as_pytest_configuration(tmp_path: Pat
 
     assert result.exit_code == 0
     assert not _gates_path(tmp_path).exists()
-    assert "pytest was not detected" in _flat(result.output)
+    assert "no proposed gate runs them" in _flat(result.output)
+
+
+def test_init_no_hint_when_a_makefile_test_target_runs_the_tests(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text("test:\n\tpython -m unittest\n", encoding="utf-8")
+    _write_test_file(tmp_path)
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+
+    assert result.exit_code == 0
+    config = load_gates_config(tmp_path)
+    assert config is not None
+    assert "make test" in {" ".join(gate.command) for gate in config.gates}
+    assert "no proposed gate runs them" not in _flat(result.output)
+
+
+def test_init_hint_is_not_hidden_by_a_nested_pytest_gate(tmp_path: Path) -> None:
+    """`cd sub && pytest` runs sub/'s tests, not the root tests/ directory."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8"
+    )
+    _write_test_file(tmp_path)
+
+    result = runner.invoke(app, ["init", str(tmp_path)])
+    flat = _flat(result.output)
+
+    assert result.exit_code == 0
+    config = load_gates_config(tmp_path)
+    assert config is not None
+    assert any("pytest" in gate.name for gate in config.gates)
+    assert "Python tests found in tests/" in flat
+    assert "no proposed gate runs them" in flat

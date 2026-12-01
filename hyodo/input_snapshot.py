@@ -2,9 +2,7 @@
 
 This observes tracked and unignored files, plus the BYOG configuration. It is
 not a snapshot of ignored dependencies, the runtime, or external gate inputs.
-The generated history ledger and untracked CPython bytecode caches
-(``__pycache__/*.pyc``, see ``hyodo.provenance.is_bytecode_cache``) are
-excluded. Missing coverage is never a digest.
+The generated history ledger is excluded. Missing coverage is never a digest.
 """
 
 from __future__ import annotations
@@ -15,7 +13,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from hyodo.provenance import BYTECODE_CACHE_GIT_EXCLUDE, clean_git_env
+from hyodo.provenance import clean_git_env
 
 MAX_FILES = 20_000
 MAX_BYTES = 128 * 1024 * 1024
@@ -35,8 +33,6 @@ def git_input_digest(root: Path) -> str | None:
                 "--cached",
                 "--others",
                 "--exclude-standard",
-                # Applies to untracked files only; a tracked cache stays input.
-                f"--exclude={BYTECODE_CACHE_GIT_EXCLUDE}",
                 "--",
                 ".",
             ],

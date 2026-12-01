@@ -60,7 +60,7 @@ def test_byog_check_is_not_labelled_sampled(
         assert json.loads(result.output)["gates_ran"] == 1
 
 
-def test_sampled_check_says_undeclared_tests_were_not_run(tmp_path: Path) -> None:
+def test_sampled_check_says_unrun_tests_were_not_run(tmp_path: Path) -> None:
     """Issue #687: a failing test the sampled gates never ran must be called out.
 
     The verdict and exit code are unchanged (sampled syntax gates are what
@@ -83,10 +83,26 @@ def test_sampled_check_says_undeclared_tests_were_not_run(tmp_path: Path) -> Non
     payload = json.loads(result.output)
     assert result.exit_code == 0
     assert payload["complete"] is False
-    assert payload["undeclared_tests"] == ["tests"]
+    assert payload["unrun_test_dirs"] == ["tests"]
 
 
-def test_sampled_check_without_tests_has_no_undeclared_key(tmp_path: Path) -> None:
+def test_sampled_check_without_tests_has_no_unrun_key(tmp_path: Path) -> None:
     (tmp_path / "sample.sh").write_text("echo ok\n")
     payload = json.loads(CliRunner().invoke(app, ["check", str(tmp_path), "--json"]).output)
-    assert "undeclared_tests" not in payload
+    assert "unrun_test_dirs" not in payload
+
+
+def test_sampled_check_names_unrun_tests_even_when_pytest_is_declared(tmp_path: Path) -> None:
+    """A pytest.ini is a declaration, but with no gates.toml nothing runs it."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_broken.py").write_text(
+        "def test_broken():\n    assert 1 == 2\n", encoding="utf-8"
+    )
+
+    result = CliRunner().invoke(app, ["check", str(tmp_path)])
+    flat = " ".join(result.output.split())
+
+    assert result.exit_code == 0, result.output
+    assert "Python tests found in tests/ were not run" in flat
+    assert "hyodo init" in flat
