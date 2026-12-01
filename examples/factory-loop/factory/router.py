@@ -227,10 +227,6 @@ RELEVANCE_DISTINCT_FLOOR = 0.5
 # A category the skill's author declared, and the prompt names, is supporting
 # evidence; it never suffices on its own. Adapter-guessed categories add nothing.
 RELEVANCE_CATEGORY_WEIGHT = 1.0
-# Optional relative cut (fraction of the best score); 0 disables it. A relative
-# cut makes the result swing with phrasing, because one strong match raises the
-# bar for every other skill.
-RELEVANCE_RATIO = 0.0
 # Upper bound on relevance-selected skills; pins and dependencies are not counted.
 RELEVANCE_MAX_SELECTED = 5
 
@@ -463,12 +459,20 @@ def _relevance_stem(word: str) -> str:
     return word
 
 
+_RELEVANCE_STOP_STEMS = frozenset(_relevance_stem(w) for w in _RELEVANCE_STOP_WORDS)
+
+
 def _relevance_terms(text: str) -> set[str]:
-    return {
-        _relevance_stem(tok)
-        for tok in re.findall(r"[a-z0-9]+", text.lower())
-        if len(tok) >= 2 and tok not in _RELEVANCE_STOP_WORDS
-    }
+    """Stemmed content terms. Stop words are dropped in every inflection ("works",
+    "working", "starts"), because the check runs on the stemmed form as well."""
+    terms: set[str] = set()
+    for tok in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(tok) < 2 or tok in _RELEVANCE_STOP_WORDS:
+            continue
+        stem = _relevance_stem(tok)
+        if stem not in _RELEVANCE_STOP_STEMS:
+            terms.add(stem)
+    return terms
 
 
 def _relevance_observable(prompt: str) -> bool:
@@ -508,13 +512,22 @@ def _prompt_category_hits(prompt: str) -> set[str]:
     }
 
 
-_USE_WHEN_RE = re.compile(r"\buse\s+(?:this\s+)?when\b(.*?)(?:\s-\s|$)", re.DOTALL)
+_USE_WHEN_RE = re.compile(r"\buse\s+(?:this\s+)?when\b(.*?)(?:\s-\s|[.!?](?:\s|$)|$)", re.DOTALL)
+_NEGATION_BEFORE_RE = re.compile(r"(?:\bnot|\bnever|n't)\s*$")
 
 
 def _use_when_terms(description: str) -> set[str]:
-    """Terms of the description's own trigger clause ("Use when ..."), if it has one."""
-    match = _USE_WHEN_RE.search(description.lower())
-    return _relevance_terms(match.group(1)) if match else set()
+    """Terms of the description's own trigger clause ("Use when ..."), if it has one.
+
+    The clause ends at " - " or at the end of its sentence. A negated clause ("Do not
+    use when ...") is not a trigger and is skipped.
+    """
+    text = description.lower()
+    for match in _USE_WHEN_RE.finditer(text):
+        if _NEGATION_BEFORE_RE.search(text[: match.start()]):
+            continue
+        return _relevance_terms(match.group(1))
+    return set()
 
 
 def relevance_evidence(
@@ -551,7 +564,7 @@ def relevance_evidence(
         unit = by_id[sid]
         trigger_terms = name_terms | _use_when_terms(unit.description)
         distinctive = False
-        declared_hit = unit.category_declared and unit.category in category_hits
+        declared_hit = unit.category_declared is True and unit.category in category_hits
         score = RELEVANCE_CATEGORY_WEIGHT if declared_hit else 0.0
         # The author's own category, named by the task, is one piece of evidence.
         matched = 1 if declared_hit else 0
@@ -857,6 +870,7 @@ def _score_candidate(
     taste_info: dict[str, Any] | None = None,
     silent_zero_ids: set[str] | None = None,
     relevance: float = 0.0,
+    mention_pinned: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[int, int, int, int, int, int, float, int, str]:
     """Return a deterministic sort key (smaller is higher priority) for candidate ranking."""
     eval_idx = eval_recs.index(unit.skill_id) if unit.skill_id in eval_recs else 999
@@ -865,9 +879,9 @@ def _score_candidate(
         0 if any(_unit_matches_taste_token(unit, tok) for tok in taste_prefers) else 1
     )
     is_pref = 0 if unit.skill_id in pref_set else 1
-    explicit_mention = (
-        0 if (unit.name.lower() in prompt_lower or unit.module_id.lower() in prompt_lower) else 1
-    )
+    # Same rule as pinning: an exact skill id or full multi-word name, never a
+    # substring or a module name.
+    explicit_mention = 0 if unit.skill_id in mention_pinned else 1
     pinned = (
         unit.skill_id in eval_recs
         or taste_prefer_rank == 0
@@ -953,17 +967,16 @@ def route_skills_for_task(
     excl_set = set(profile.excluded_skills) if profile else set()
     prompt_lower = prompt.lower()
 
-    relevance_observed = _relevance_observable(prompt)
-    profile_cats = set(profile.active_categories) if profile is not None else set()
-    relevance_ev = (
-        relevance_evidence(prompt, pool_units, profile_cats) if relevance_observed else {}
-    )
-    relevance_scores = {sid: ev[0] for sid, ev in relevance_ev.items()}
-    relevance_skipped: list[str] = []
+    def _mention_pattern(token: str) -> str:
+        return rf"(?<![a-z0-9/_-]){re.escape(token.lower())}(?![a-z0-9/_-])"
 
     def _mentioned(token: str) -> bool:
-        pattern = rf"(?<![a-z0-9/_-]){re.escape(token.lower())}(?![a-z0-9/_-])"
-        return re.search(pattern, prompt_lower) is not None
+        return re.search(_mention_pattern(token), prompt_lower) is not None
+
+    def _mention_pinned(unit: SkillUnitSpec) -> bool:
+        if _mentioned(unit.skill_id):
+            return True
+        return bool(re.search(r"[-_]", unit.name)) and _mentioned(unit.name)
 
     def _relevance_pinned(unit: SkillUnitSpec) -> bool:
         """Host or caller intent that selects a skill regardless of lexical relevance.
@@ -979,11 +992,30 @@ def route_skills_for_task(
             or any(_unit_matches_taste_token(unit, tok) for tok in taste_info["prefer_tokens"])
         ):
             return True
-        if _mentioned(unit.skill_id):
-            return True
-        return bool(re.search(r"[-_]", unit.name)) and _mentioned(unit.name)
+        return _mention_pinned(unit)
 
     pinned_ids = sorted(u.skill_id for u in pool_units if _relevance_pinned(u))
+    mention_pinned_ids = frozenset(u.skill_id for u in pool_units if _mention_pinned(u))
+
+    # Text that pins a skill exactly, and module ids, name the catalog rather than
+    # describe the task: they are not relevance evidence ("superpowers" in
+    # "superpowers/writing-plans" must not select using-superpowers).
+    relevance_text = prompt_lower
+    for unit in pool_units:
+        if unit.skill_id in mention_pinned_ids:
+            relevance_text = re.sub(_mention_pattern(unit.skill_id), " ", relevance_text)
+            relevance_text = re.sub(_mention_pattern(unit.name), " ", relevance_text)
+    for module_id in sorted(modules):
+        relevance_text = re.sub(_mention_pattern(module_id), " ", relevance_text)
+
+    relevance_observed = _relevance_observable(relevance_text)
+    profile_cats = set(profile.active_categories) if profile is not None else set()
+    relevance_ev = (
+        relevance_evidence(relevance_text, pool_units, profile_cats) if relevance_observed else {}
+    )
+    relevance_scores = {sid: ev[0] for sid, ev in relevance_ev.items()}
+    relevance_skipped: list[str] = []
+    category_unknown = sorted(u.skill_id for u in pool_units if u.category_declared is None)
 
     selected: list[SkillUnitSpec] = []
     selected_ids: set[str] = set()
@@ -1085,21 +1117,8 @@ def route_skills_for_task(
     declared_category_selected: list[str] = []
     if relevance_observed:
         # Each skill must be relevant on its own metadata; a category match alone
-        # never selects it. Pinned skills bypass the check. The best score used by
-        # the optional relative cut ignores pinned, excluded, and degraded skills,
-        # which cannot be relevance-selected anyway.
+        # never selects it. Pinned skills bypass the check.
         pinned_set = set(pinned_ids)
-        top_score = max(
-            (
-                relevance_scores[u.skill_id]
-                for u in pool_units
-                if u.skill_id not in excl_set
-                and u.skill_id not in eff_degraded
-                and u.skill_id not in pinned_set
-            ),
-            default=0.0,
-        )
-        relevance_cutoff = max(RELEVANCE_THRESHOLD, RELEVANCE_RATIO * top_score)
         for u in pool_units:
             score, matched, distinctive = relevance_ev[u.skill_id]
             # Two pieces of evidence, or one distinctive trigger word (see
@@ -1110,23 +1129,22 @@ def route_skills_for_task(
             if u.skill_id in pinned_set or passes:
                 candidates.append(u)
             elif score > 0:
-                if score < RELEVANCE_THRESHOLD:
-                    reason = "relevance_below_threshold"
-                elif matched < RELEVANCE_MIN_TERMS:
-                    reason = "relevance_too_few_terms"
-                else:
-                    reason = "relevance_below_best_ratio"
+                reason = (
+                    "relevance_below_threshold"
+                    if score < RELEVANCE_THRESHOLD
+                    else "relevance_too_few_terms"
+                )
                 relevance_skipped.append(f"{reason}:{u.skill_id}(score={score})")
     else:
         # Lexical relevance could not be measured: never present an unscored skill
         # as selected. Routed are explicit pins, plus skills whose *author-declared*
         # category the task names through an intent keyword (the keyword table
         # covers Korean). Adapter-guessed categories select nothing here.
-        category_hits = _prompt_category_hits(prompt) | profile_cats
+        category_hits = _prompt_category_hits(relevance_text) | profile_cats
         for u in pool_units:
             if _relevance_pinned(u):
                 candidates.append(u)
-            elif u.category_declared and u.category in category_hits:
+            elif u.category_declared is True and u.category in category_hits:
                 candidates.append(u)
                 declared_category_selected.append(f"{u.skill_id}(category={u.category})")
     candidates.sort(
@@ -1139,6 +1157,7 @@ def route_skills_for_task(
             taste_info=taste_info,
             silent_zero_ids=eff_silent_zero,
             relevance=relevance_scores.get(u.skill_id, 0.0),
+            mention_pinned=mention_pinned_ids,
         )
     )
 
@@ -1206,14 +1225,25 @@ def route_skills_for_task(
                 else "Relevance was not measured: the task has no words comparable to "
                 "the skill metadata (for example, it is mostly non-English or only "
                 "stop words). Only explicitly pinned skills and skills whose "
-                "author-declared category the task names were selected."
+                "author-declared category the task, or the --profile's "
+                "active_categories, names were selected."
             ),
-            "declared_category_selected": declared_category_selected,
+            # Only skills that survived every later check (conflicts, slots, ...).
+            "declared_category_selected": [
+                entry
+                for entry in declared_category_selected
+                if entry.split("(", 1)[0] in selected_ids
+            ],
+            # Lock entries written before `category_declared` existed: their
+            # category is not used as evidence until `update <module>` records it.
+            "category_declaration_unknown": category_unknown,
             "method": RELEVANCE_METHOD,
-            "threshold": RELEVANCE_THRESHOLD,
-            "min_terms": RELEVANCE_MIN_TERMS,
-            "best_ratio": RELEVANCE_RATIO,
-            "cutoff": relevance_cutoff,
+            # The thresholds apply only when relevance was measured.
+            "threshold": RELEVANCE_THRESHOLD if relevance_observed else None,
+            "min_terms": RELEVANCE_MIN_TERMS if relevance_observed else None,
+            "distinct_df": RELEVANCE_DISTINCT_DF if relevance_observed else None,
+            "distinct_floor": RELEVANCE_DISTINCT_FLOOR if relevance_observed else None,
+            "cutoff": relevance_cutoff if relevance_observed else None,
             "max_selected": RELEVANCE_MAX_SELECTED,
             "pinned": pinned_ids,
             "scores": {sid: s for sid, s in sorted(relevance_scores.items()) if s > 0},
@@ -1295,18 +1325,27 @@ def _load_trust_ledger_map(workspace_root: Path) -> dict[str, dict[str, Any]]:
     return skills if isinstance(skills, dict) else {}
 
 
+def _skipped_skill_id(entry: str) -> str:
+    """The skill an entry skipped: ``reason:<id>(...)``, ``reason:<id><->other``,
+    ``reason:<id>->dependency`` -> ``<id>`` (exact, so mod/a never matches mod/ab)."""
+    body = entry.split(":", 1)[-1]
+    return re.split(r"\(|<->|->", body, maxsplit=1)[0]
+
+
 def _route_reason(route_plan: dict[str, Any], skill_id: str) -> str:
     """One-line reason the route plan selected or skipped *skill_id*."""
     if skill_id in route_plan.get("selected_skills", []):
         return "selected"
     relevance = route_plan.get("relevance", {})
-    for entry in relevance.get("skipped", []):
-        if entry.split(":", 1)[-1].startswith(f"{skill_id}("):
+    entries = [
+        *relevance.get("skipped", []),
+        *route_plan.get("deduplicated_skills", []),
+        *route_plan.get("conflicts_skipped", []),
+        *route_plan.get("degraded_skipped", []),
+    ]
+    for entry in entries:
+        if _skipped_skill_id(entry) == skill_id:
             return entry
-    for key in ("deduplicated_skills", "conflicts_skipped", "degraded_skipped"):
-        for entry in route_plan.get(key, []):
-            if f":{skill_id}" in entry:
-                return entry
     if relevance.get("state") == "UNOBSERVED":
         return "relevance_unobserved:not_pinned"
     return "relevance_no_overlap"
@@ -1355,6 +1394,8 @@ def analyze_capability_gaps(
                 *PROVENANCE_UNOBSERVED_PREFIXES,
                 *EVIDENCE_AXIS_WARNING_PREFIXES,
                 "no_modules_registered",
+                # Routing metadata from an older lock file, not a skill defect.
+                "category_declaration_unobserved:",
             )
         )
     ]

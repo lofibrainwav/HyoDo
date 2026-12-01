@@ -412,7 +412,7 @@ def test_seen_tasks_reach_recall_target_and_only_unreachable_tasks_are_empty(
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "Round 3 target not met: seen-union micro precision is 0.707, not >= 0.75. "
+        "Round 3 target not met: seen-union micro precision is 0.725, not >= 0.75. "
         "Remaining irrelevant picks come from words shared lexically but not "
         "semantically (e.g. 'agents' -> dispatching-parallel-agents, 'test' -> "
         "test-driven-development)."
@@ -449,17 +449,185 @@ def test_clear_tasks_round_2_left_empty_now_reach_their_skills(
     assert expected <= set(_short(plan))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known miss: fresh f09 expects test-driven-development, but its only shared word "
-        "'test' also occurs in two other skills' metadata, so it is not distinctive."
-    ),
+F09 = (
+    "the nightly job is flaky; diagnose it, add a regression test, and prove the fix "
+    "works before closing the ticket"
 )
-def test_known_miss_f09_reaches_test_driven_development(factory: Any, workspace: Path) -> None:
-    plan = factory.route_skills_for_task(
-        workspace,
-        "the nightly job is flaky; diagnose it, add a regression test, and prove the fix "
-        "works before closing the ticket",
+
+
+def test_known_regression_f09_misses_test_driven_development(factory: Any, workspace: Path) -> None:
+    """Known regression since round 2 (dd33f73): round 1 (4df3f15) selected
+    test-driven-development for fresh f09. Its only shared word, "test", also occurs in
+    two other skills' metadata, so it is neither two pieces of evidence nor distinctive.
+    This asserts the known condition; if it starts passing, update the test and laneC."""
+    plan = factory.route_skills_for_task(workspace, F09)
+    assert "superpowers/test-driven-development" not in plan["selected_skills"]
+    assert any(
+        entry.startswith("relevance_below_threshold:superpowers/test-driven-development(")
+        or entry.startswith("relevance_too_few_terms:superpowers/test-driven-development(")
+        for entry in plan["relevance"]["skipped"]
     )
-    assert "superpowers/test-driven-development" in plan["selected_skills"]
+
+
+def test_f09_selects_no_irrelevant_skill(factory: Any, workspace: Path) -> None:
+    """f09 expects systematic-debugging, test-driven-development and
+    verification-before-completion; round 3 also picked dispatching-parallel-agents via
+    "works" (review item 1)."""
+    selected = set(_short(factory.route_skills_for_task(workspace, F09)))
+    assert selected <= {
+        "systematic-debugging",
+        "test-driven-development",
+        "verification-before-completion",
+    }
+
+
+# --- Round 3 code review fixes ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["this works on my machine", "the tests are working now, start the release"],
+)
+def test_inflected_filler_words_select_nothing(factory: Any, workspace: Path, prompt: str) -> None:
+    """Review item 1: stop words are filtered on the stemmed form, so "works" /
+    "working" no longer reach dispatching-parallel-agents' "worked on" clause."""
+    assert factory.route_skills_for_task(workspace, prompt)["selected_skills"] == []
+
+
+def _drop_category_declared(repo: Path) -> None:
+    lock = repo / ".hyodo" / "factory" / "lock.json"
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    for mod in data["modules"].values():
+        for unit in mod["skills"].values():
+            unit.pop("category_declared", None)
+    lock.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def test_lock_without_category_declared_is_reported_unknown_until_update(
+    factory: Any, tmp_path: Path
+) -> None:
+    """Review item 2: an older lock file must not silently drop declared categories."""
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    mod = tmp_path / "lint"
+    _write_skill(mod, "lint-guard", "name: lint-guard\ncategory: quality\ndescription: Lint guard.")
+    factory.add_module(repo, mod, module_id="checks")
+    _drop_category_declared(repo)
+
+    unit = factory.load_registry_state(repo)["checks"].skills["checks/lint-guard"]
+    assert unit.category_declared is None
+    before = factory.route_skills_for_task(repo, "review the lint style")
+    assert before["relevance"]["category_declaration_unknown"] == ["checks/lint-guard"]
+    assert any(
+        w.startswith("category_declaration_unobserved:checks/lint-guard")
+        for w in factory.doctor(repo)["warnings"]
+    )
+
+    factory.update_module(repo, "checks")
+    unit = factory.load_registry_state(repo)["checks"].skills["checks/lint-guard"]
+    assert unit.category_declared is True
+    after = factory.route_skills_for_task(repo, "review the lint style")
+    assert after["relevance"]["category_declaration_unknown"] == []
+    assert not any(
+        w.startswith("category_declaration_unobserved:") for w in factory.doctor(repo)["warnings"]
+    )
+    # The declared category ("review" names quality) counts again after update.
+    gain = (
+        after["relevance"]["scores"]["checks/lint-guard"]
+        - before["relevance"]["scores"]["checks/lint-guard"]
+    )
+    assert gain == pytest.approx(1.0)
+
+
+def test_declared_category_selected_lists_only_skills_actually_selected(
+    factory: Any, tmp_path: Path
+) -> None:
+    """Review item 3: a candidate dropped later (here by a conflict) is not reported."""
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    mod = tmp_path / "mod"
+    _write_skill(mod, "alpha", "name: alpha\ncategory: security\ndescription: A.")
+    _write_skill(
+        mod,
+        "beta",
+        "name: beta\ncategory: security\nconflicts_with: [mod/alpha]\ndescription: B.",
+    )
+    factory.add_module(repo, mod, module_id="mod")
+    plan = factory.route_skills_for_task(repo, _t29_prompt() + " \ubcf4\uc548")
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+    selected = set(plan["selected_skills"])
+    reported = {e.split("(", 1)[0] for e in plan["relevance"]["declared_category_selected"]}
+    assert reported == selected
+    assert len(selected) == 1
+
+
+def test_use_when_clause_ends_at_the_sentence_and_ignores_negation() -> None:
+    """Review item 5."""
+    if str(FACTORY_DIR) not in sys.path:
+        sys.path.insert(0, str(FACTORY_DIR))
+    from factory.router import _relevance_terms, _use_when_terms
+
+    terms = _use_when_terms(
+        "Do not use when writing docs. Use when debugging flaky builds. Deploys are out of scope."
+    )
+    assert terms == _relevance_terms("debugging flaky builds")
+
+
+def test_module_name_mention_does_not_outrank_by_substring(factory: Any, tmp_path: Path) -> None:
+    """Review item 6: ranking uses the exact-pin rule, not substring mentions."""
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    for module in ("alpha", "beta"):
+        _write_skill(
+            tmp_path / module,
+            "tdd",
+            "name: tdd\ndescription: Test-driven development workflow.",
+        )
+        factory.add_module(repo, tmp_path / module, module_id=module)
+    plan = factory.route_skills_for_task(repo, "beta test-driven workflow")
+    assert plan["slot_winners"]["engineering:tdd"] == "alpha/tdd"
+
+
+def test_route_reason_matches_exact_skill_ids() -> None:
+    """Review item 7: mod/a must not borrow mod/ab's reason."""
+    if str(FACTORY_DIR) not in sys.path:
+        sys.path.insert(0, str(FACTORY_DIR))
+    from factory.router import _route_reason
+
+    plan = {
+        "selected_skills": [],
+        "relevance": {
+            "state": "OBSERVED",
+            "skipped": ["relevance_too_few_terms:mod/ab(score=2.0)"],
+        },
+        "deduplicated_skills": ["redundant_slot_skipped:mod/abc(slot=x,winner=mod/z)"],
+        "conflicts_skipped": ["conflict_avoided:mod/ab<->mod/z"],
+    }
+    assert _route_reason(plan, "mod/a") == "relevance_no_overlap"
+    assert _route_reason(plan, "mod/ab").startswith("relevance_too_few_terms:mod/ab(")
+    assert _route_reason(plan, "mod/abc").startswith("redundant_slot_skipped:mod/abc(")
+    # mod/z won the slot and the conflict: it was not skipped by either entry.
+    assert _route_reason(plan, "mod/z") == "relevance_no_overlap"
+
+
+def test_text_of_an_exact_pin_is_not_relevance_evidence(factory: Any, workspace: Path) -> None:
+    """Review item 8: "superpowers" in a pinned id must not select using-superpowers."""
+    plan = factory.route_skills_for_task(
+        workspace, "use superpowers/writing-plans for the search feature"
+    )
+    assert "superpowers/writing-plans" in plan["selected_skills"]
+    assert "superpowers/using-superpowers" not in plan["selected_skills"]
+    assert "superpowers/using-superpowers" not in plan["relevance"]["scores"]
+
+
+def test_unobserved_plan_does_not_report_unapplied_thresholds(
+    factory: Any, workspace: Path
+) -> None:
+    """Review item 9."""
+    relevance = factory.route_skills_for_task(workspace, "do it")["relevance"]
+    assert relevance["state"] == "UNOBSERVED"
+    assert relevance["threshold"] is None
+    assert relevance["cutoff"] is None
+    assert relevance["min_terms"] is None
+    assert "best_ratio" not in relevance
+    assert "--profile" in relevance["note"]

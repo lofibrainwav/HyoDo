@@ -1360,6 +1360,15 @@ def doctor(
                         f"unverified_hook_silent_zero:{sid}:frontmatter_hook_exits_0_when_script_missing"
                     )
 
+    # A lock file written before `category_declared` existed cannot say whether a
+    # skill's category was declared by its author or guessed by the adapter.
+    for mod in modules.values():
+        for sid, u in sorted(mod.skills.items()):
+            if u.category_declared is None:
+                warnings.append(
+                    f"category_declaration_unobserved:{sid}:run `update {mod.module_id}`"
+                )
+
     # Origin/tree drift: what would run is no longer what was registered.
     # Drift is a problem for enabled modules and a warning for dormant ones.
     # Unrecorded/unbindable origins are reported here only, never as healthy

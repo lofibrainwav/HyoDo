@@ -170,8 +170,10 @@ class SkillUnitSpec:
     boundary: PermissionBoundary = field(default_factory=PermissionBoundary)
     # True only when the skill's own frontmatter names a known category; False
     # when the adapter guessed it. Routing treats only declared categories as
-    # relevance evidence. Lock files written before this field read as False.
-    category_declared: bool = False
+    # relevance evidence. None means UNKNOWN: a lock file written before this
+    # field existed. Routing and `doctor` report it; `update <module>` re-reads
+    # the frontmatter and records it.
+    category_declared: bool | None = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -210,7 +212,9 @@ class SkillUnitSpec:
             boundary=PermissionBoundary.from_dict(boundary_raw)
             if isinstance(boundary_raw, dict)
             else PermissionBoundary(),
-            category_declared=bool(raw.get("category_declared", False)),
+            category_declared=(
+                bool(raw["category_declared"]) if "category_declared" in raw else None
+            ),
         )
 
 

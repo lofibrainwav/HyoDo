@@ -97,14 +97,24 @@ A skill is pinned (selected regardless of relevance) only by an evaluator
 recommendation, a profile's `preferred_skills`, a host taste preference, or by
 naming it exactly in the task: its full id (`superpowers/writing-plans`) or its
 full multi-word name (`writing-plans`). A one-word name such as `review` is an
-ordinary word and pins nothing, and neither does a module name.
+ordinary word and pins nothing, and neither does a module name. The text of an
+exact pin and module names are not relevance evidence either, so naming
+`superpowers/writing-plans` does not make "superpowers" select
+`using-superpowers`.
 
 When the task has no words comparable to the metadata (for example, it is
 mostly non-English, or only filler such as "do it"), `relevance.state` is
 `UNOBSERVED`. Then `route` selects only pinned skills and skills whose
-author-declared category the task names through Factory's intent keywords
-(which include Korean). It never presents a skill it could not score as
-selected, and it says so on stderr.
+author-declared category is named by the task through Factory's intent
+keywords (which include Korean) or by the `--profile`'s `active_categories`.
+It never presents a skill it could not score as selected, says so on stderr,
+and reports the relevance thresholds as `null` because none were applied.
+
+Workspaces registered before `category_declared` was recorded in `lock.json`
+show those skills under `relevance.category_declaration_unknown`, and `doctor`
+warns `category_declaration_unobserved:<skill>`. Until you re-read the module
+with `hyodo_factory --root <ws> update <module>`, their declared categories do
+not count as evidence.
 
 Lexical overlap is a review signal, not an understanding of the task: a
 paraphrase that happens to share words with another skill's description can
