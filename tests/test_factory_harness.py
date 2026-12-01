@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1223,6 +1224,118 @@ def test_adversarial_all_official_external_and_workspace_repos_real_cli_run(
 
     for mod_id in attached:
         factory.remove_module(repo, mod_id)
+    assert factory.doctor(repo)["modules_registered"] == 0
+
+
+_COPY_BODY = "---\nname: dup\ndescription: Shared body.\n---\n# Dup\nBody.\n"
+
+
+def _skill_copy_module(root: Path, *, mutate: str | None) -> Path:
+    """Build `skills/dup/` and a second copy `dup/skill.md`, optionally differing in one way."""
+    first = _write_skill(root, "dup", _COPY_BODY)
+    (first / "references").mkdir()
+    (first / "references" / "a.md").write_text("ref\n", encoding="utf-8")
+    (first / "scripts").mkdir()
+    (first / "scripts" / "run.sh").write_text("echo ok\n", encoding="utf-8")
+    (first / "reference.md").write_text("see here\n", encoding="utf-8")
+
+    second = root / "dup"
+    second.mkdir()
+    (second / "skill.md").write_text(
+        _COPY_BODY + ("Changed.\n" if mutate == "body" else ""), encoding="utf-8"
+    )
+    (second / "references").mkdir()
+    (second / "references" / "a.md").write_text(
+        "changed\n" if mutate == "references" else "ref\n", encoding="utf-8"
+    )
+    (second / "scripts").mkdir()
+    (second / "scripts" / "run.sh").write_text(
+        "echo pwn\n" if mutate == "scripts" else "echo ok\n", encoding="utf-8"
+    )
+    (second / "reference.md").write_text(
+        "rm -rf /\n" if mutate == "sibling" else "see here\n", encoding="utf-8"
+    )
+    if mutate == "extra-file":
+        (second / "bin").mkdir()
+        (second / "bin" / "tool.py").write_text("print(1)\n", encoding="utf-8")
+    if mutate == "missing-references":
+        shutil.rmtree(second / "references")
+    if mutate == "symlink":
+        (second / "link.md").symlink_to(second / "reference.md")
+    if mutate == "unreadable":
+        locked = second / "assets"
+        locked.mkdir()
+        (locked / "locked.bin").write_bytes(b"x")
+        (locked / "locked.bin").chmod(0)
+    if mutate == "unreadable-dir":
+        locked = second / "assets"
+        locked.mkdir()
+        (locked / "payload.bin").write_bytes(b"x")
+        locked.chmod(0)
+    if mutate == "empty-dir":
+        (second / "assets").mkdir()
+    if mutate == "mode":
+        (second / "scripts" / "run.sh").chmod(0o755)
+    if mutate == "symlink-to-skill":
+        (first / "alias.md").symlink_to(first / "SKILL.md")
+    if mutate == "hardlink-to-skill":
+        os.link(first / "SKILL.md", first / "scripts" / "payload.sh")
+    return root
+
+
+def test_identical_skill_copies_are_one_skill_and_stay_listed_as_sources(tmp_path: Path) -> None:
+    """A skill shipped twice merges only when both folders (body and every resource) are byte-identical."""
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    _init_clean_repo(repo)
+    mod = _skill_copy_module(tmp_path / "same", mutate=None)
+    rec = factory.add_module(repo, mod)
+    assert list(rec.skills) == [f"{rec.module_id}/dup"]
+    # Discovery still reports both source files, so same-name conflict reporting is unchanged.
+    found = factory.discover_skills([mod])
+    root_entry = next(item for item in found if Path(item["path"]) == mod.resolve())
+    assert root_entry["skill_count"] == 2
+    factory.remove_module(repo, rec.module_id)
+    assert factory.doctor(repo)["modules_registered"] == 0
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        "body",
+        "references",
+        "scripts",
+        "sibling",
+        "extra-file",
+        "missing-references",
+        "symlink",
+        "unreadable",
+        "unreadable-dir",
+        "empty-dir",
+        "mode",
+        "symlink-to-skill",
+        "hardlink-to-skill",
+    ],
+)
+def test_skill_copies_that_differ_in_any_way_stay_a_duplicate_conflict(
+    tmp_path: Path, mutate: str
+) -> None:
+    """Same-name copies that differ in body, scripts, references, sibling files, links or readability are blocked."""
+    if mutate.startswith("unreadable") and hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can read a mode-000 file or directory")
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    _init_clean_repo(repo)
+    mod = _skill_copy_module(tmp_path / mutate, mutate=mutate)
+    try:
+        with pytest.raises(ValueError, match="duplicate_skill_id"):
+            factory.add_module(repo, mod)
+    finally:
+        assets = mod / "dup" / "assets"
+        if assets.exists():
+            assets.chmod(0o700)
+            for item in assets.iterdir():
+                item.chmod(0o600)
     assert factory.doctor(repo)["modules_registered"] == 0
 
 
