@@ -77,19 +77,38 @@ What you should see:
 
 A skill declares its category in its frontmatter (`category: quality` above).
 Without one, Factory guesses from the skill name and description and falls
-back to `engineering`. That guess can miss; `gaps` shows why a skill was or was
-not selected.
+back to `engineering`. A guessed category is only a label: it never helps a
+skill get selected.
 
-`route` also checks each skill against the task on its own metadata. It
-compares the task's words with the skill's name, description, and declared
-capabilities, deterministically and without reading the skill body. A skill
-whose metadata shares too little with the task is not selected, even when its
-category matches. The plan's `relevance` field lists each score, the cutoff,
-and every skill it dropped. When the task is written mostly in a language the
-metadata does not use, `relevance.state` is `UNOBSERVED` and routing falls back
-to categories alone. Lexical overlap is a review signal, not an understanding
-of the task. To measure it on a fixed, labeled task set, run
-`python examples/factory-loop/routing_eval.py`.
+`route` selects a skill only when the skill's own metadata is relevant to the
+task. It compares the task's words with the skill's name, description, and
+declared capabilities, deterministically and without reading the skill body.
+A selected skill needs a minimum score and at least two pieces of evidence: two
+shared words, or one shared word plus a category the skill's author declared
+and the task (or the `--profile`'s `active_categories`) names. A single shared
+word such as "test" or "agents" is not enough. The plan's `relevance` field
+lists each score, the cutoff, the pinned skills, and every skill it dropped
+with the reason; `gaps` repeats that reason per skill as `route_reason`.
+
+A skill is pinned (selected regardless of relevance) only by an evaluator
+recommendation, a profile's `preferred_skills`, a host taste preference, or by
+naming it exactly in the task: its full id (`superpowers/writing-plans`) or its
+full multi-word name (`writing-plans`). A one-word name such as `review` is an
+ordinary word and pins nothing, and neither does a module name.
+
+When the task has no words comparable to the metadata (for example, it is
+mostly non-English, or only filler such as "do it"), `relevance.state` is
+`UNOBSERVED`. Then `route` selects only pinned skills and skills whose
+author-declared category the task names through Factory's intent keywords
+(which include Korean). It never presents a skill it could not score as
+selected, and it says so on stderr.
+
+Lexical overlap is a review signal, not an understanding of the task: a
+paraphrase that happens to share words with another skill's description can
+still pull that skill in. To measure routing on a fixed, labeled task set, run
+`python examples/factory-loop/routing_eval.py`; to measure your own task file
+in the same format, add `--tasks PATH` (its `catalog.path` resolves against that
+file's directory, or against `--catalog-dir`).
 
 What this preview does and does not establish:
 

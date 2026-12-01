@@ -168,6 +168,10 @@ class SkillUnitSpec:
     supported_hosts: tuple[str, ...] = ()
     disable_model_invocation: bool = False
     boundary: PermissionBoundary = field(default_factory=PermissionBoundary)
+    # True only when the skill's own frontmatter names a known category; False
+    # when the adapter guessed it. Routing treats only declared categories as
+    # relevance evidence. Lock files written before this field read as False.
+    category_declared: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -206,6 +210,7 @@ class SkillUnitSpec:
             boundary=PermissionBoundary.from_dict(boundary_raw)
             if isinstance(boundary_raw, dict)
             else PermissionBoundary(),
+            category_declared=bool(raw.get("category_declared", False)),
         )
 
 

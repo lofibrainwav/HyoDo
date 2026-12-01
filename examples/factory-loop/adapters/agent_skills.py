@@ -448,6 +448,7 @@ def parse_skill_unit(
         supported_hosts=hosts,
         disable_model_invocation=disable_model,
         boundary=base_boundary,
+        category_declared=str(frontmatter.get("category", "")).lower() in SKILL_CATEGORIES,
     )
 
 
