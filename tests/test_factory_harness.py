@@ -460,13 +460,20 @@ def test_gate_02_new_standard_skills_attach_with_zero_core_code_changes(tmp_path
         pkg = _write_skill_pkg(tmp_path / "catalog", mod_name, skills)
         factory.add_module(repo, pkg)
 
-    # Test Korean natural-language routing + Progressive Disclosure (0 bodies loaded during routing)
+    # Korean natural-language routing + Progressive Disclosure (0 bodies loaded during
+    # routing). The glossary recognizes only general words here ("analyze", "root",
+    # "cause"; none marks the task as software work, and "UI" is glued to a Korean
+    # particle), so relevance is not measured and the skills whose authors declared
+    # the categories the task names (simplification, quality) and the profile's
+    # categories are selected, as before the glossary existed (#686).
     plan = factory.route_skills_for_task(
         repo,
         "\uc774 \uc571 \uc804\uccb4\ub97c \ubd84\uc11d\ud574\uc11c \uadfc\ubcf8 \uc6d0\uc778\uc744 \uc7a1\uace0 UI\uae4c\uc9c0 \uac1c\uc120\ud574.",
         profile_name="design",
     )
     assert plan["bodies_disclosed"] == 0
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+    assert plan["relevance"]["unobserved_reason"] == "no_developer_terms"
     assert "pstack/correct" in plan["selected_skills"]
     assert plan["design_pipeline"] == {
         "architect": ["taste-skill/taste"],

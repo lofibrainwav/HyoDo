@@ -1,0 +1,20 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Mixed Korean+English probe. Labels written before any router run.",
+  "catalog": {"path": "catalog/superpowers", "module_id": "superpowers", "source": "fixture", "license": "MIT"},
+  "labeling_rule": "Same as routing_eval.json.",
+  "metrics": "same",
+  "split_rule": "single split mixed",
+  "tasks": [
+    {"id": "m01", "split": "mixed", "kind": "debugging", "task": "flaky 테스트 원인 찾아서 고쳐줘", "expected": ["systematic-debugging"], "acceptable": []},
+    {"id": "m02", "split": "mixed", "kind": "receive-review", "task": "PR 리뷰 코멘트 중에 맞는 것만 반영해줘", "expected": ["receiving-code-review"], "acceptable": []},
+    {"id": "m03", "split": "mixed", "kind": "pin", "task": "test-driven-development 로 login 기능 구현해줘", "expected": ["test-driven-development"], "acceptable": []},
+    {"id": "m04", "split": "mixed", "kind": "debugging", "task": "UserService.authenticate() 에서 NullPointerException 나요, 원인 찾아주세요", "expected": ["systematic-debugging"], "acceptable": []},
+    {"id": "m05", "split": "mixed", "kind": "request-review", "task": "merge 전에 code review 요청해줘", "expected": ["requesting-code-review"], "acceptable": ["finishing-a-development-branch"]},
+    {"id": "m06", "split": "mixed", "kind": "planning", "task": "implementation plan 먼저 써줘, 코드는 나중에", "expected": ["writing-plans"], "acceptable": ["brainstorming"]},
+    {"id": "m07", "split": "mixed", "kind": "write-skill", "task": "새 skill 만들어줘: changelog 작성용", "expected": ["writing-skills"], "acceptable": []},
+    {"id": "m08", "split": "mixed", "kind": "fix+verify", "task": "bug fix 하고 verify 까지 해줘", "expected": ["systematic-debugging", "verification-before-completion"], "acceptable": ["test-driven-development"]},
+    {"id": "m09", "split": "mixed", "kind": "parallel", "task": "independent tasks 3개를 parallel agents로 dispatch 해줘", "expected": ["dispatching-parallel-agents"], "acceptable": ["subagent-driven-development"]},
+    {"id": "m10", "split": "mixed", "kind": "debugging", "task": "src/auth/login.py 의 테스트 실패 원인 분석해줘", "expected": ["systematic-debugging"], "acceptable": []}
+  ]
+}

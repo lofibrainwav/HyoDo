@@ -1,0 +1,491 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Everyday (non-developer) Korean prompts for Factory `route` (#686). Every task is a negative: no skill applies. n01-n16 were written by an independent reviewer of a4d4c2b (10 of them selected skills there, 0 at a13d4e6); English translations of n01-n16 are the lane author's. n17-n47 were written and translated by an independent reviewer of 6a78fde, including prompts with acronyms, numbers, and words that start with glossary terms. `english` is used only to check whether the English phrasing also selects a skill; it is not routed by routing_eval.py.",
+  "catalog": {
+    "path": "catalog/superpowers",
+    "module_id": "superpowers",
+    "source": "Same catalog as routing_eval.json.",
+    "license": "MIT, Copyright (c) 2025 Jesse Vincent; see catalog/superpowers/LICENSE"
+  },
+  "english_equivalent_selects": {
+    "observed_at": "6a78fde (English routing is identical at a13d4e6)",
+    "tasks": [
+      "n07",
+      "n10",
+      "n11",
+      "n12",
+      "n14",
+      "n23",
+      "n27",
+      "n28",
+      "n29",
+      "n33",
+      "n37",
+      "n38",
+      "n40",
+      "n41",
+      "n43",
+      "n45",
+      "n47"
+    ],
+    "note": "Lexical overlap in English too (e.g. 'skill tree' -> writing-skills, 'cause' -> systematic-debugging). A Korean task here may select what its English equivalent selects; every other task must select nothing."
+  },
+  "labeling_rule": "Same rule as routing_eval.json. Every task is negative.",
+  "split_rule": "All tasks are `ko-negative`.",
+  "tasks": [
+    {
+      "id": "n01",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "주말에 여행 계획을 세우고 실행해 주세요",
+      "english": "plan a weekend trip and carry it out",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n02",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "영화 리뷰를 작성해 주세요",
+      "english": "write a movie review",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n03",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "택배 배송이 완료됐는지 확인해 주세요",
+      "english": "check whether the parcel delivery is complete",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n04",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "오늘 점심 메뉴 좀 추천해 줘",
+      "english": "recommend a lunch menu for today",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n05",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "이 계약서를 검토해서 수정할 부분을 알려 주세요",
+      "english": "review this contract and tell me what to change",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n06",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "수업 끝나고 방 정리하는 계획을 짜 주세요",
+      "english": "make a plan to tidy my room after class",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n07",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "머지않아 이사를 가야 하는데 짐 정리 계획을 세워 주세요",
+      "english": "I have to move soon; make a plan for packing",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n08",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "기타 코드 연습 계획을 만들어 주세요",
+      "english": "make a guitar chord practice plan",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n09",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "동작구 맛집을 찾아 주세요",
+      "english": "find good restaurants in Dongjak district",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n10",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "부동산 에이전트에게 보낼 요청 문서를 작성해 주세요",
+      "english": "write a request document to send to the real estate agent",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n11",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "게임 스킬 트리를 정리해 주세요",
+      "english": "organize the game skill tree",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n12",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "다이어트에 실패한 원인을 분석해 주세요",
+      "english": "analyze the cause of my failed diet",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n13",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "MBTI 테스트 결과를 확인해 주세요",
+      "english": "check my MBTI test results",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n14",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "사진 수정 작업을 완료해 주세요",
+      "english": "finish the photo editing task",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n15",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "결혼식 축사 문서를 작성해 주세요",
+      "english": "write a wedding speech document",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n16",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "친구 생일 파티 기획 좀 도와줘",
+      "english": "help me plan a friend's birthday party",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n17",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "피아노 코드 진행을 정리해서 악보로 만들어 주세요",
+      "english": "organize the piano chord progression into sheet music",
+      "source": "reviewer of 6a78fde (e01); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n18",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "건강검진 결과에서 이상 수치의 원인을 분석해 주세요",
+      "english": "analyze the cause of abnormal values in my health checkup results",
+      "source": "reviewer of 6a78fde (e02); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n19",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "아파트 보안 업체와의 계약 조건을 검토해 주세요",
+      "english": "review the contract terms with the apartment security company",
+      "source": "reviewer of 6a78fde (e03); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n20",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "자동차 성능 비교 리뷰를 작성해 주세요",
+      "english": "write a car performance comparison review",
+      "source": "reviewer of 6a78fde (e04); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n21",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "2025년 가족 여행 계획을 세우고 일정을 확인해 주세요",
+      "english": "plan the 2025 family trip and check the schedule",
+      "source": "reviewer of 6a78fde (e05); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n22",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "KTX 예약이 완료됐는지 확인해 주세요",
+      "english": "check whether the KTX reservation is complete",
+      "source": "reviewer of 6a78fde (e06); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n23",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "새 집 인테리어 디자인 아이디어를 브레인스토밍해 주세요",
+      "english": "brainstorm interior design ideas for a new house",
+      "source": "reviewer of 6a78fde (e07); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n24",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "블로그 글에 달린 댓글에 답변을 작성해 주세요",
+      "english": "write replies to the comments on my blog post",
+      "source": "reviewer of 6a78fde (e08); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n25",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "운동 기능 검사 결과를 확인하고 재활 계획을 세워 주세요",
+      "english": "check my motor function test results and make a rehab plan",
+      "source": "reviewer of 6a78fde (e09); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n26",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "세탁기에 에러 코드 E4가 떴는데 원인을 찾아 주세요",
+      "english": "the washing machine shows error code E4, find the cause",
+      "source": "reviewer of 6a78fde (e10); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n27",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "유튜브 영상 편집 작업을 끝내고 업로드 계획을 세워 주세요",
+      "english": "finish the YouTube video editing task and plan the upload",
+      "source": "reviewer of 6a78fde (e11); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n28",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "회의에서 받은 피드백을 반영해서 발표 자료를 수정해 주세요",
+      "english": "apply the feedback from the meeting and revise the presentation slides",
+      "source": "reviewer of 6a78fde (e12); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n29",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "카드 명세서를 확인하고 이상한 결제가 있는지 찾아 주세요",
+      "english": "check my card statement and find any strange charges",
+      "source": "reviewer of 6a78fde (e13); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n30",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "보안관이 나오는 서부 영화 리뷰를 작성해 주세요",
+      "english": "write a review of a western movie with a sheriff",
+      "source": "reviewer of 6a78fde (e14); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n31",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "로그라이크 게임 빌드업 공략 문서를 작성해 주세요",
+      "english": "write a strategy guide document for a roguelike game build-up",
+      "source": "reviewer of 6a78fde (e15); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n32",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "전단지 배포 계획을 세우고 실행해 주세요",
+      "english": "plan the flyer distribution and carry it out",
+      "source": "reviewer of 6a78fde (e16); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n33",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "재즈 세션 연습 계획을 세워 주세요",
+      "english": "make a jazz session practice plan",
+      "source": "reviewer of 6a78fde (e17); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n34",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "임신 테스트 결과를 확인해 주세요",
+      "english": "check my pregnancy test result",
+      "source": "reviewer of 6a78fde (e18); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n35",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "예외적으로 이번 주 운동 계획을 실행하지 못했어요, 다음 계획을 세워 주세요",
+      "english": "exceptionally I couldn't carry out this week's workout plan, make the next plan",
+      "source": "reviewer of 6a78fde (c01); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n36",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "기능성 화장품 사용 후기를 작성하고 결과를 확인해 주세요",
+      "english": "write a review of functional cosmetics and check the results",
+      "source": "reviewer of 6a78fde (c02); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n37",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "개발도상국 원조 계획 문서를 작성해 주세요",
+      "english": "write a plan document for aid to developing countries",
+      "source": "reviewer of 6a78fde (c03); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n38",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "코드리스 청소기 구매 결정을 도와주고 완료해 주세요",
+      "english": "help me decide on buying a cordless vacuum and finish it",
+      "source": "reviewer of 6a78fde (c04); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n39",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "축구 빌드업 전술을 분석하고 훈련 계획을 세워 주세요",
+      "english": "analyze soccer build-up tactics and make a training plan",
+      "source": "reviewer of 6a78fde (c05); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n40",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "보안관 역할 연극 대본을 작성하고 리허설 계획을 세워 주세요",
+      "english": "write a sheriff role play script and plan the rehearsal",
+      "source": "reviewer of 6a78fde (c06); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n41",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "커밋먼트 있는 팀원을 찾아서 작업 계획을 세워 주세요",
+      "english": "find committed team members and plan the work",
+      "source": "reviewer of 6a78fde (c07); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n42",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "기능사 시험 준비 계획을 세우고 실행해 주세요",
+      "english": "plan and carry out preparation for the craftsman certificate exam",
+      "source": "reviewer of 6a78fde (c08); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n43",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "카드 명세서를 확인하고 결제 완료 여부를 판단해 주세요",
+      "english": "check my card statement and decide whether the payment is complete",
+      "source": "reviewer of 6a78fde (c09); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n44",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "2024년 가계부를 분석하고 지출 원인을 찾아 주세요",
+      "english": "analyze my 2024 household budget and find the cause of spending",
+      "source": "reviewer of 6a78fde (c10); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n45",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "iPhone 사진을 정리하고 백업 완료를 확인해 주세요",
+      "english": "organize my iPhone photos and confirm the backup is complete",
+      "source": "reviewer of 6a78fde (c11); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n46",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "SNS 홍보 계획을 세우고 실행해 주세요",
+      "english": "plan an SNS promotion and carry it out",
+      "source": "reviewer of 6a78fde (c12); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n47",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "KTX 표 예매를 완료하고 확인해 주세요",
+      "english": "finish booking the KTX ticket and confirm it",
+      "source": "reviewer of 6a78fde (c13); translation by the reviewer",
+      "expected": [],
+      "acceptable": []
+    }
+  ]
+}

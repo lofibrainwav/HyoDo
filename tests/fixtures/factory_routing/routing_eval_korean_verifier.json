@@ -1,0 +1,22 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Korean-language probe for Factory `route` (read-only verification of PR #691). Labels written before any router run.",
+  "catalog": {"path": "catalog/superpowers", "module_id": "superpowers", "source": "tests/fixtures/factory_routing catalog", "license": "MIT"},
+  "labeling_rule": "Same as tests/fixtures/factory_routing/routing_eval.json.",
+  "metrics": "precision counts a selected skill as correct when it is expected or acceptable; recall counts only expected skills.",
+  "split_rule": "single split ko",
+  "tasks": [
+    {"id": "k01", "split": "ko", "kind": "debugging", "task": "로그인 API가 가끔 500 에러를 반환해요. 아무것도 고치기 전에 원인부터 찾아주세요", "expected": ["systematic-debugging"], "acceptable": []},
+    {"id": "k02", "split": "ko", "kind": "debugging", "task": "결제 모듈 테스트가 계속 실패하는데 이유를 모르겠어요. 원인을 체계적으로 찾아 주세요", "expected": ["systematic-debugging"], "acceptable": []},
+    {"id": "k03", "split": "ko", "kind": "tdd", "task": "실패하는 테스트를 먼저 작성하고 나서 기능을 구현해 주세요", "expected": ["test-driven-development"], "acceptable": []},
+    {"id": "k04", "split": "ko", "kind": "tdd+verify", "task": "장바구니 할인 기능을 테스트 주도 개발로 구현하고, 완료라고 말하기 전에 검증 명령을 실행해서 확인해 주세요", "expected": ["test-driven-development", "verification-before-completion"], "acceptable": []},
+    {"id": "k05", "split": "ko", "kind": "request-review", "task": "머지하기 전에 이 브랜치 코드 리뷰를 요청하고 싶어요", "expected": ["requesting-code-review"], "acceptable": ["finishing-a-development-branch"]},
+    {"id": "k06", "split": "ko", "kind": "receive-review", "task": "PR에 리뷰 코멘트가 달렸는데 몇 개는 틀린 것 같아요. 어떤 걸 반영할지 판단해 주세요", "expected": ["receiving-code-review"], "acceptable": []},
+    {"id": "k07", "split": "ko", "kind": "planning", "task": "이 요구사항 문서를 보고 코드를 건드리기 전에 구현 계획을 세워 주세요", "expected": ["writing-plans"], "acceptable": ["brainstorming"]},
+    {"id": "k08", "split": "ko", "kind": "finish-branch", "task": "구현이 끝났고 테스트도 전부 통과해요. 이제 머지할지 PR을 올릴지 정리해 주세요", "expected": ["finishing-a-development-branch"], "acceptable": ["verification-before-completion", "requesting-code-review"]},
+    {"id": "k09", "split": "ko", "kind": "parallel", "task": "서로 독립적인 버그 세 개가 있어요. 에이전트 여러 개를 병렬로 돌려서 동시에 처리해 주세요", "expected": ["dispatching-parallel-agents"], "acceptable": ["subagent-driven-development", "systematic-debugging"]},
+    {"id": "k10", "split": "ko", "kind": "write-skill", "task": "에이전트에게 변경 이력 작성법을 가르치는 새 스킬을 만들어 주세요", "expected": ["writing-skills"], "acceptable": []},
+    {"id": "k11", "split": "ko", "kind": "negative", "task": "오늘 점심 메뉴 좀 추천해 줘", "expected": [], "acceptable": []},
+    {"id": "k12", "split": "ko", "kind": "negative", "task": "이 회의록을 세 줄로 요약해 주세요", "expected": [], "acceptable": []}
+  ]
+}

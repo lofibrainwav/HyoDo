@@ -258,6 +258,35 @@ def _infer_category(name: str, description: str, frontmatter: dict[str, Any]) ->
     return "engineering"
 
 
+def invalid_category_declarations(module: ModuleRecord) -> list[tuple[str, Any]]:
+    """``(skill id, value as parsed)`` for each skill whose frontmatter ``category:`` is
+    present but not one of `SKILL_CATEGORIES` (a string, an empty value, or a list).
+
+    Such a value is otherwise ignored without a word: the adapter guesses a category
+    instead, and a guessed category is never relevance evidence. Reads only the
+    frontmatter of files already registered; unreadable files are skipped here
+    because `doctor` reports them.
+    """
+    found: list[tuple[str, Any]] = []
+    root = Path(module.source_path)
+    for sid, unit in sorted(module.skills.items()):
+        path = root / unit.relative_path
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        frontmatter = _parse_simple_frontmatter(text)
+        if "category" not in frontmatter:
+            continue
+        value = frontmatter["category"]
+        if isinstance(value, str) and value.strip().lower() in SKILL_CATEGORIES:
+            continue
+        found.append((sid, value))
+    return found
+
+
 def _infer_role_hint(name: str, category: str, frontmatter: dict[str, Any]) -> str:
     explicit = str(frontmatter.get("role_hint", "")).lower()
     if explicit in ROLE_HINTS:
