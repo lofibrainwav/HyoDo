@@ -70,7 +70,9 @@ Codex (`codex-cli 0.172.0`, observed):
 - Paths inside an `apply_patch` heredoc run through the shell are not
   extracted; HyoDo's Codex adapter reads only `tool_input.file_path`, so
   `blocked_path_globs` does not see them (known gap). The native
-  `apply_patch` tool payload is unobserved.
+  `apply_patch` tool payload is unobserved. Use Codex's own sandbox and
+  approval policy as the enforcing layer for these paths. See
+  [`HOST_CONTRACT.md`](./HOST_CONTRACT.md#codex-apply_patch-heredoc-paths).
 - Codex's own sandbox and approval policy remain the enforcing layer; a HyoDo
   `ALLOW` was not observed to widen the MCP approval policy (the sandbox was
   tested only without a HyoDo hook).
@@ -86,8 +88,7 @@ Claude Code (2.1.332, observed):
   blocked `Read` of `secret.txt` still let `cat secret.txt` run through
   `Bash`. See [`HOST_CONTRACT.md`](./HOST_CONTRACT.md).
 
-Cursor (3.28.7, read only; the host has not been observed running a HyoDo
-hook):
+Cursor (3.28.7, read-only inspection of hook failure behavior):
 
 - A non-zero exit other than 2, a timeout, or empty output is treated as a
   hook failure, and the action proceeds unless the hook sets
@@ -111,7 +112,7 @@ remain `UNOBSERVED`.
 | Host | `live_canary` | Receipt |
 | --- | --- | --- |
 | Codex | `UNOBSERVED` | No current receipt; adapter fixtures only |
-| Cursor | `UNOBSERVED` | Adapter fixtures only; no live host observed |
+| Cursor | `OBSERVED` | [Cursor desktop 3.32.24, `preToolUse` for `Read`](./research/CURSOR_LIVE_CANARY_2026-12-01.md) |
 
 The current checkout has no receipt proving that an installed Codex emitted
 through HyoDo. The native adapter remains built and can be exercised with

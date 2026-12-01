@@ -84,6 +84,7 @@ from hyodo.connect import (
     UNOBSERVED_TARGETS,
     WRITABLE_TARGETS,
     MappedHookEvent,
+    check_claude_hook_shape,
     check_status,
     load_connect_state,
     map_claude_code_hook_payload,
@@ -6034,6 +6035,7 @@ def connect(
 
     if status:
         reports = check_status(root_path)
+        warnings = check_claude_hook_shape(root_path)
         drifted = [r for r in reports if r.status != "ok"]
         if json_output:
             console.print_json(
@@ -6049,6 +6051,7 @@ def connect(
                             for r in reports
                         ],
                         "drift": bool(drifted),
+                        "claude_hook_warnings": warnings,
                         "exit_code": 2 if drifted else 0,
                     }
                 )
@@ -6062,6 +6065,8 @@ def connect(
                 color = "green" if r.status == "ok" else "red"
                 detail = f" ({r.reason})" if r.reason else ""
                 console.print(f"[{color}]{r.status}[/{color}] {r.target}: {r.path}{detail}")
+            for warning in warnings:
+                console.print(warning, style="yellow")
         raise typer.Exit(2 if drifted else 0)
 
     if target is None:

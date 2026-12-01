@@ -16,7 +16,7 @@ Citations below are current `main` (`hyodo/connect.py`, `hyodo/policy.py`,
 ## Split of responsibility
 
 | Surface | What HyoDo does | What the host still owns |
-| --- | --- | --- |
+| --- | --- |
 | PreToolUse / PostToolUse | Map payload → `hyodo.agent-event/v1`, evaluate `.hyodo/policy.toml`, remap hook exit 0/2 | Whether the tool actually stops; overlap `permissions.deny` |
 | `allowed_tools` | Exact, case-sensitive `tool.name` membership | Sending the real host name (`Read`, not `search`) |
 | `Bash` / command body | Hash `tool_input.command` into `args_digest` | Argument / glob / `rm` policy |
@@ -138,6 +138,17 @@ Opt-in `require_declared_paths = true` turns that silence into
 `UNOBSERVED` (`rule_id` `data_boundary_undeclared`) instead of `ALLOW`.
 It is off by default so legitimate no-path tools are not all flagged
 (`hyodo/policy.py` `PolicyConfig.require_declared_paths`).
+
+## Codex `apply_patch` heredoc paths
+
+Codex can run `apply_patch` as a shell heredoc. HyoDo's Codex adapter
+reads only `tool_input.file_path`. Paths that appear only inside the
+heredoc body are not extracted, so `blocked_path_globs` does not see
+them. This is a known gap (see `docs/HOST_ADAPTERS.md`).
+
+Use Codex's own sandbox and approval policy as the enforcing layer for
+these paths. An opt-in parser for `*** Update File:` lines is possible
+later; it is not implemented and would be off by default.
 
 ## Already true on this path
 
