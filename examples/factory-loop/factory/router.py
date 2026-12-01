@@ -204,6 +204,246 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Per-skill relevance (issue #686). Category inference alone selects every skill
+# in a matched category, so `route` used to return skills whose own metadata has
+# nothing to do with the task. The relevance check below is deterministic and
+# metadata-only: it compares task terms with each skill's name, description and
+# author-declared capabilities. It never reads a skill body, model, or network.
+RELEVANCE_METHOD = "metadata-term-overlap-v1"
+# A name term is the most specific signal a skill declares about itself.
+RELEVANCE_NAME_WEIGHT = 2.0
+# Minimum score: one name term unique to a skill (2.0), or several description
+# terms. A single incidental description word (at most 1.0) does not suffice.
+RELEVANCE_THRESHOLD = 1.5
+# An explicitly named category is supporting evidence, never enough on its own.
+RELEVANCE_CATEGORY_WEIGHT = 1.0
+# Keep only skills at least this fraction as relevant as the best match.
+RELEVANCE_RATIO = 0.5
+# Upper bound on relevance-selected skills; pins and dependencies are not counted.
+RELEVANCE_MAX_SELECTED = 5
+
+_RELEVANCE_STOP_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "if",
+        "then",
+        "than",
+        "so",
+        "to",
+        "of",
+        "for",
+        "in",
+        "on",
+        "at",
+        "by",
+        "with",
+        "from",
+        "into",
+        "onto",
+        "over",
+        "under",
+        "about",
+        "as",
+        "is",
+        "are",
+        "be",
+        "been",
+        "being",
+        "was",
+        "were",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "there",
+        "here",
+        "i",
+        "me",
+        "my",
+        "we",
+        "our",
+        "you",
+        "your",
+        "he",
+        "she",
+        "they",
+        "them",
+        "their",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "how",
+        "why",
+        "use",
+        "used",
+        "using",
+        "when",
+        "whenever",
+        "before",
+        "after",
+        "any",
+        "all",
+        "each",
+        "every",
+        "some",
+        "no",
+        "not",
+        "only",
+        "also",
+        "just",
+        "very",
+        "can",
+        "could",
+        "should",
+        "would",
+        "will",
+        "shall",
+        "may",
+        "might",
+        "must",
+        "need",
+        "needs",
+        "do",
+        "does",
+        "did",
+        "done",
+        "make",
+        "made",
+        "get",
+        "got",
+        "let",
+        "lets",
+        "via",
+        "per",
+        "up",
+        "out",
+        "off",
+        "one",
+        "two",
+        "three",
+        "first",
+    ]
+)
+_RELEVANCE_SUFFIXES = (
+    "ization",
+    "ations",
+    "ation",
+    "ings",
+    "ing",
+    "ment",
+    "ness",
+    "ies",
+    "ure",
+    "ers",
+    "er",
+    "ed",
+    "es",
+    "s",
+    "ly",
+)
+
+
+def _relevance_stem(word: str) -> str:
+    """Crude, deterministic stem: strip one suffix, keep 5 characters, drop a final e.
+
+    ``implement`` / ``implementation`` -> ``impl``; ``merge`` / ``merging`` -> ``merg``;
+    ``verify`` / ``verification`` -> ``verif``.
+    """
+    for suffix in _RELEVANCE_SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: -len(suffix)]
+            break
+    word = word[:5]
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
+    return word
+
+
+def _relevance_terms(text: str) -> set[str]:
+    return {
+        _relevance_stem(tok)
+        for tok in re.findall(r"[a-z0-9]+", text.lower())
+        if len(tok) >= 2 and tok not in _RELEVANCE_STOP_WORDS
+    }
+
+
+def _relevance_observable(prompt: str) -> bool:
+    """Lexical relevance needs comparable words; mostly non-ASCII prompts are UNOBSERVED."""
+    words = prompt.split()
+    if not words or not _relevance_terms(prompt):
+        return False
+    ascii_words = sum(1 for w in words if w.isascii())
+    return ascii_words * 2 >= len(words)
+
+
+def _unit_relevance_fields(unit: SkillUnitSpec) -> tuple[set[str], set[str]]:
+    """Return (name terms, description + declared-capability terms) for *unit*.
+
+    Adapter-inferred capability labels (category, role hint) are excluded: they
+    are routing guesses, not something the skill author declared.
+    """
+    name_terms = _relevance_terms(unit.name.replace("-", " ").replace("_", " "))
+    inferred = {unit.category, unit.role_hint, unit.name, "hook_silent_zero_fallback"}
+    declared_caps = " ".join(c for c in unit.capabilities if c not in inferred)
+    body_terms = _relevance_terms(f"{unit.description} {declared_caps}") - name_terms
+    return name_terms, body_terms
+
+
+def _prompt_category_hits(prompt: str) -> set[str]:
+    """Categories whose intent keyword starts a word in *prompt*.
+
+    Stricter than `infer_intent_categories` (which also matches inside words, e.g.
+    ``ui`` in ``build``, and adds default categories): only an explicit keyword
+    counts as evidence that a skill of that category is relevant.
+    """
+    lowered = prompt.lower()
+    return {
+        category
+        for category, keywords in _INTENT_KEYWORDS.items()
+        if any(re.search(rf"(?<![a-z0-9]){re.escape(kw)}", lowered) for kw in keywords)
+    }
+
+
+def score_skill_relevance(prompt: str, units: list[SkillUnitSpec]) -> dict[str, float]:
+    """Score each unit's metadata against *prompt*; terms shared by many skills count less.
+
+    A matched name term weighs ``RELEVANCE_NAME_WEIGHT / (skills whose name has it)``;
+    a matched description term weighs ``1 / (skills whose metadata has it)``; a
+    category the prompt names explicitly adds ``RELEVANCE_CATEGORY_WEIGHT``, which
+    alone stays below the threshold.
+    """
+    prompt_terms = _relevance_terms(prompt)
+    category_hits = _prompt_category_hits(prompt)
+    fields = {u.skill_id: _unit_relevance_fields(u) for u in units}
+    name_df: dict[str, int] = {}
+    any_df: dict[str, int] = {}
+    for name_terms, body_terms in fields.values():
+        for term in name_terms:
+            name_df[term] = name_df.get(term, 0) + 1
+        for term in name_terms | body_terms:
+            any_df[term] = any_df.get(term, 0) + 1
+    category_of = {u.skill_id: u.category for u in units}
+    scores: dict[str, float] = {}
+    for sid, (name_terms, body_terms) in fields.items():
+        score = RELEVANCE_CATEGORY_WEIGHT if category_of[sid] in category_hits else 0.0
+        for term in sorted(prompt_terms):
+            if term in name_terms:
+                score += RELEVANCE_NAME_WEIGHT / name_df[term]
+            elif term in body_terms:
+                score += 1.0 / any_df[term]
+        scores[sid] = round(score, 3)
+    return scores
+
+
 def load_profile(profile_name: str, profiles_dir: Path | None = None) -> ProfileSpec:
     """Load a declarative TOML profile (`minimal`, `development`, `design`, `research`)."""
     base = profiles_dir or PROFILES_DIR
@@ -485,7 +725,8 @@ def _score_candidate(
     trust_map: dict[str, dict[str, Any]] | None = None,
     taste_info: dict[str, Any] | None = None,
     silent_zero_ids: set[str] | None = None,
-) -> tuple[int, int, int, int, int, int, int, str]:
+    relevance: float = 0.0,
+) -> tuple[int, int, int, int, int, int, float, int, str]:
     """Return a deterministic sort key (smaller is higher priority) for candidate ranking."""
     eval_idx = eval_recs.index(unit.skill_id) if unit.skill_id in eval_recs else 999
     taste_prefers = (taste_info or {}).get("prefer_tokens", [])
@@ -516,6 +757,7 @@ def _score_candidate(
         explicit_mention,
         silent_zero_rank,
         trust_rank,
+        -relevance,
         -(kw_hits + taste_kw_hits),
         unit.skill_id,
     )
@@ -579,6 +821,22 @@ def route_skills_for_task(
     excl_set = set(profile.excluded_skills) if profile else set()
     prompt_lower = prompt.lower()
 
+    relevance_observed = _relevance_observable(prompt)
+    relevance_scores = score_skill_relevance(prompt, pool_units) if relevance_observed else {}
+    relevance_skipped: list[str] = []
+
+    def _relevance_pinned(unit: SkillUnitSpec) -> bool:
+        """Host or caller intent that selects a skill regardless of lexical relevance."""
+        if (
+            unit.skill_id in eval_recs
+            or unit.skill_id in pref_set
+            or unit.skill_id.lower() in prompt_lower
+            or any(_unit_matches_taste_token(unit, tok) for tok in taste_info["prefer_tokens"])
+        ):
+            return True
+        name = re.escape(unit.name.lower())
+        return re.search(rf"(?<![a-z0-9-]){name}(?![a-z0-9-])", prompt_lower) is not None
+
     selected: list[SkillUnitSpec] = []
     selected_ids: set[str] = set()
     orchestrator_chosen: str | None = None
@@ -631,7 +889,26 @@ def route_skills_for_task(
             or unit.skill_id in pref_set
             or unit.skill_id.lower() in prompt_lower
         )
-        if deduplicate_by_slot and not explicitly_pinned and slot in slot_winners:
+        # With relevance observed, each skill already earned its place on its own
+        # metadata. Two skills a coarse slot heuristic files together (e.g.
+        # writing-plans and using-git-worktrees both land in `engineering:plan`)
+        # are only presumed redundant when their names share a term
+        # (tdd-primary / tdd-secondary, alpha-tdd/tdd / beta-tdd/tdd).
+        distinct_by_name = (
+            relevance_observed
+            and slot in slot_winners
+            and slot_winners[slot] in by_id
+            and not (
+                _unit_relevance_fields(unit)[0]
+                & _unit_relevance_fields(by_id[slot_winners[slot]])[0]
+            )
+        )
+        if (
+            deduplicate_by_slot
+            and not explicitly_pinned
+            and slot in slot_winners
+            and not distinct_by_name
+        ):
             winner = slot_winners[slot]
             deduplicated_skills.append(
                 f"redundant_slot_skipped:{unit.skill_id}(slot={slot},winner={winner})"
@@ -655,14 +932,36 @@ def route_skills_for_task(
         if slot not in slot_winners:
             slot_winners[slot] = unit.skill_id
 
-    candidates = [
-        u
-        for u in pool_units
-        if u.category in allowed_cats
-        or u.skill_id in pref_set
-        or u.skill_id in eval_recs
-        or any(_unit_matches_taste_token(u, tok) for tok in taste_info["prefer_tokens"])
-    ]
+    relevance_cutoff = RELEVANCE_THRESHOLD
+    if relevance_observed:
+        # Each skill must be relevant on its own metadata; an inferred category
+        # match alone no longer selects it. Pinned skills bypass the check.
+        top_score = max(
+            (relevance_scores[u.skill_id] for u in pool_units if u.skill_id not in excl_set),
+            default=0.0,
+        )
+        relevance_cutoff = max(RELEVANCE_THRESHOLD, RELEVANCE_RATIO * top_score)
+        candidates = []
+        for u in pool_units:
+            score = relevance_scores[u.skill_id]
+            if _relevance_pinned(u) or score >= relevance_cutoff:
+                candidates.append(u)
+            elif score > 0:
+                reason = (
+                    "relevance_below_threshold"
+                    if score < RELEVANCE_THRESHOLD
+                    else "relevance_below_best_ratio"
+                )
+                relevance_skipped.append(f"{reason}:{u.skill_id}(score={score})")
+    else:
+        candidates = [
+            u
+            for u in pool_units
+            if u.category in allowed_cats
+            or u.skill_id in pref_set
+            or u.skill_id in eval_recs
+            or any(_unit_matches_taste_token(u, tok) for tok in taste_info["prefer_tokens"])
+        ]
     candidates.sort(
         key=lambda u: _score_candidate(
             u,
@@ -672,11 +971,24 @@ def route_skills_for_task(
             trust_map,
             taste_info=taste_info,
             silent_zero_ids=eff_silent_zero,
+            relevance=relevance_scores.get(u.skill_id, 0.0),
         )
     )
 
+    relevance_selected = 0
     for unit in candidates:
+        pinned = _relevance_pinned(unit)
+        if relevance_observed and not pinned and relevance_selected >= RELEVANCE_MAX_SELECTED:
+            if unit.skill_id not in selected_ids:
+                relevance_skipped.append(
+                    f"relevance_cap_reached:{unit.skill_id}"
+                    f"(score={relevance_scores[unit.skill_id]})"
+                )
+            continue
+        already = unit.skill_id in selected_ids
         _try_add(unit)
+        if relevance_observed and not pinned and not already and unit.skill_id in selected_ids:
+            relevance_selected += 1
 
     selected_ids_ordered = [u.skill_id for u in selected]
     needs_activation = [sid for sid in selected_ids_ordered if sid not in enabled_ids]
@@ -714,6 +1026,19 @@ def route_skills_for_task(
             "boost_keywords": taste_info["boost_keywords"],
             "taste_preferred_selected": taste_preferred_selected,
             "taste_excluded": taste_excluded,
+        },
+        "relevance": {
+            # OBSERVED: every non-pinned selection passed the metadata relevance
+            # check. UNOBSERVED: the prompt had too few words comparable to skill
+            # metadata, so selection fell back to inferred categories alone.
+            "state": "OBSERVED" if relevance_observed else "UNOBSERVED",
+            "method": RELEVANCE_METHOD,
+            "threshold": RELEVANCE_THRESHOLD,
+            "best_ratio": RELEVANCE_RATIO,
+            "cutoff": relevance_cutoff,
+            "max_selected": RELEVANCE_MAX_SELECTED,
+            "scores": {sid: s for sid, s in sorted(relevance_scores.items()) if s > 0},
+            "skipped": relevance_skipped,
         },
         "bodies_disclosed": 0,  # Progressive Disclosure: 0 bodies loaded during routing!
         "modules_available": len(modules),

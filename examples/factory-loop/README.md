@@ -77,8 +77,19 @@ What you should see:
 
 A skill declares its category in its frontmatter (`category: quality` above).
 Without one, Factory guesses from the skill name and description and falls
-back to `engineering`. That guess can miss, in which case `route` selects
-nothing and `gaps` shows why.
+back to `engineering`. That guess can miss; `gaps` shows why a skill was or was
+not selected.
+
+`route` also checks each skill against the task on its own metadata. It
+compares the task's words with the skill's name, description, and declared
+capabilities, deterministically and without reading the skill body. A skill
+whose metadata shares too little with the task is not selected, even when its
+category matches. The plan's `relevance` field lists each score, the cutoff,
+and every skill it dropped. When the task is written mostly in a language the
+metadata does not use, `relevance.state` is `UNOBSERVED` and routing falls back
+to categories alone. Lexical overlap is a review signal, not an understanding
+of the task. To measure it on a fixed, labeled task set, run
+`python examples/factory-loop/routing_eval.py`.
 
 What this preview does and does not establish:
 
