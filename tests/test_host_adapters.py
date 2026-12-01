@@ -320,6 +320,18 @@ def test_policy_check_codex_native_response_shadow_still_exits_zero(tmp_path: Pa
     assert output["permissionDecision"] == "deny"
 
 
+def test_policy_check_codex_native_unmappable_payload_keeps_exit_two_with_reason(
+    tmp_path: Path,
+) -> None:
+    # Codex blocks on exit 2 only when stderr carries a reason; an unmappable
+    # payload must not be folded into the exit-0 envelope path.
+    payload = _codex()
+    payload.pop("hook_event_name")
+    result = _run_policy_check(tmp_path, "DENY", payload, "--hook", "codex", "--native-response")
+    assert result.exit_code == 2, result.output
+    assert result.stderr.strip()
+
+
 def _codex_ids(event: str) -> str:
     mapped, error = map_codex_hook_payload(_codex(event), Path("/tmp"))
     assert error is None

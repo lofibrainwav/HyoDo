@@ -25,9 +25,9 @@ def map_codex_permission_response(
     The envelope is only enforced when the hook process exits 0 (Codex treats
     other exits, except 2 with a stderr reason, as a hook failure and runs the
     tool), so ``hyodo policy check --hook codex --native-response`` exits 0
-    whenever it writes this envelope. That makes the decision path
-    fail-closed; a hook that fails to run at all still fails open on Codex,
-    which is host behaviour HyoDo cannot change.
+    whenever it writes this envelope. On codex-cli 0.172.0 (observed) a deny
+    envelope with exit 0 blocked the tool; a hook that fails to run at all
+    still fails open on Codex, which is host behaviour HyoDo cannot change.
     """
     if event_name not in CODEX_PERMISSION_EVENTS:
         raise ValueError(f"unsupported_codex_permission_event:{event_name}")
