@@ -14,8 +14,8 @@ readback; see the [4.24.0 receipt](docs/releases/4.24.0.md). The official
 ## Current release
 
 HyoDo 4.24.0 is the latest published release.
-HyoDo 4.24.0 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.24.0.md).
+HyoDo 4.24.1 is the current release target recorded by VERSION, not yet
+published. See the [release receipt](docs/releases/4.24.1.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +46,11 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.24.1 (release candidate)
+
+Warn about legacy Claude Code hooks during status checks and report a blocking
+reason when a Codex native policy check cannot load its input.
 
 ### 4.24.0 (released 2026-12-01 UTC)
 

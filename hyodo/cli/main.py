@@ -5827,6 +5827,9 @@ def policy_check(
             else:
                 console.print(f"[red]Cannot load event: {err}[/red]")
                 console.print("[yellow]This is not a validation pass.[/yellow]")
+            if native_response and hook == "codex":
+                # Codex requires a stderr reason to enforce a blocking exit 2.
+                typer.echo(f"HYODO UNOBSERVED: cannot load hook input ({err}).", err=True)
             raise typer.Exit(2)
 
         native_event_name: str | None = None
