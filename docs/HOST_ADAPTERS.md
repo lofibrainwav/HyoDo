@@ -54,12 +54,15 @@ Codex (`codex-cli 0.172.0`, observed):
 
 - A hook that fails, times out, is missing, or prints non-JSON output lets
   the tool run.
-- A hook that exits non-zero is treated as failed, and its JSON is ignored.
-  HyoDo's Codex native response therefore exits 0 and carries the decision in
-  the JSON.
+- A hook that exits non-zero is treated as failed and its JSON is ignored,
+  unless it exits 2 with a reason on stderr (that blocks). HyoDo's Codex
+  native response exits 0 when it writes a valid envelope and carries the
+  decision in the JSON; input that is not JSON still exits 2 with no stderr
+  reason (known gap).
 - A hook that has not been trusted is skipped silently; `codex exec --json`
   shows no warning, and the tool runs.
-- Trust is granted per hook entry, for the exact command string, in the
+- Trust is granted per hook entry, bound to the handler (command string plus
+  its settings), in the
   user-level Codex config only. Codex refused trust from the command line and
   from a repository `.codex/config.toml`.
 - Paths inside an `apply_patch` heredoc run through the shell are not
@@ -67,7 +70,8 @@ Codex (`codex-cli 0.172.0`, observed):
   `blocked_path_globs` does not see them (known gap). The native
   `apply_patch` tool payload is unobserved.
 - Codex's own sandbox and approval policy remain the enforcing layer; a HyoDo
-  `ALLOW` was not observed to widen them.
+  `ALLOW` was not observed to widen the MCP approval policy (the sandbox was
+  tested only without a HyoDo hook).
 
 Claude Code (2.1.332, observed):
 

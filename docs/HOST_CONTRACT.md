@@ -33,11 +33,12 @@ DENY" (`hyodo/policy.py` module docstring; same contract in
 `hyodo/events.py`).
 
 An inventory note that Claude Code has ignored hook deny on some Task /
-Bash / Edit / MCP paths is **upstream**. A local run on Claude Code
-2.1.332 did not reproduce it for `Read`, `Write`, `Edit`, `Bash`, or MCP
-tools; Task / subagent paths were not tested. Treat it as a host-owned
-risk: overlap `permissions.deny` with `policy.toml`, and do not treat the
-PreToolUse hook as a sandbox. On 2.1.332, a `permissions.deny` rule
+Bash / Edit / MCP paths is **upstream**. A local headless run (`claude -p`,
+default permission mode) on Claude Code 2.1.332 did not reproduce it for
+`Read`, `Write`, `Edit`, `Bash`, or MCP tools; Task / subagent paths,
+interactive sessions, and other permission modes were not tested. Treat it
+as a host-owned risk: overlap `permissions.deny` with `policy.toml`, and do
+not treat the PreToolUse hook as a sandbox. On 2.1.332, a `permissions.deny` rule
 `Write(path)` did not stop the `Write` tool; `Edit(path)` did.
 
 On the shipped path, a measured `DENY` / `ASK` / `UNOBSERVED` is remapped

@@ -39,15 +39,18 @@ pre-action payload). Add `--native-response --json` when the caller is a
 Cursor or Codex command hook and needs the host-native response envelope.
 Serialization is verified by fixtures; live host enforcement remains
 `UNOBSERVED` until a real callback receipt is captured. The Codex canary
-observed *recording*, not enforcement: it ran `event record`, and no host was
-observed honoring a returned decision.
+(codex-cli 0.154.0) observed *recording*, not enforcement: it ran `event
+record`, and that canary did not observe a host honoring a returned decision.
+Later runs on codex-cli 0.172.0 did observe blocking (below).
 
 The native-response exit code differs by host:
 
 - `--hook codex --native-response --json` exits 0 whenever it writes a valid
   Codex envelope. The decision is in the JSON: `ALLOW` becomes `allow`;
   `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex ignores the JSON of a
-  hook that exits non-zero, so a non-zero exit would let the tool run.
+  hook that exits non-zero; it treats such a hook as failed and runs the tool,
+  unless the exit is 2 with a reason on stderr (observed on codex-cli 0.172.0).
+  Input that is not JSON still exits 2 with no stderr reason (known gap).
 - `--hook cursor --native-response --json` keeps the plain policy exit codes
   (0 `ALLOW`, 1 `DENY`, 2 `UNOBSERVED`, 3 `ASK`). Read from Cursor's bundled
   code, not observed on a running host: Cursor treats a non-zero exit other
