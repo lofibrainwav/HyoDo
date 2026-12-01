@@ -421,15 +421,11 @@ def test_parallel_wave_write_is_not_blamed_on_every_skill(tmp_path: Path) -> Non
     repo = tmp_path / "workspace"
     _init_clean_repo(repo)
     mod_dir = tmp_path / "wave"
-    for name, category, desc in (
-        ("audit-one", "simplification", "Parallel simplify yagni audit skill"),
-        ("security-two", "security", "Parallel security skill"),
+    for name, desc in (
+        ("audit-one", "Parallel simplify yagni audit skill"),
+        ("security-two", "Parallel security skill"),
     ):
-        sdir = _write_skill(
-            mod_dir,
-            name,
-            f"---\nname: {name}\ncategory: {category}\ndescription: {desc}\n---\n# X\n",
-        )
+        sdir = _write_skill(mod_dir, name, f"---\nname: {name}\ndescription: {desc}\n---\n# X\n")
         (sdir / "scripts").mkdir()
         (sdir / "scripts" / "run.py").write_text("print('x')\n", encoding="utf-8")
     factory.add_module(repo, mod_dir, module_id="wave")

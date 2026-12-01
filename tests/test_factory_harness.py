@@ -542,8 +542,8 @@ def test_gate_05_fault_isolation_prevents_failing_skill_from_crashing_others(
         tmp_path,
         "mixed-mod",
         {
-            "broken-debug": "---\ncategory: engineering\n---\n# Broken\nDebugging skill.\n",
-            "healthy-tdd": "---\ncategory: engineering\n---\n# Healthy\nTDD implementation skill.\n",
+            "broken-debug": "# Broken\nDebugging skill.\n",
+            "healthy-tdd": "# Healthy\nTDD implementation skill.\n",
         },
     )
     factory.add_module(repo, pkg)
@@ -643,9 +643,7 @@ def test_gate_09_mid_run_skill_mutation_and_drift_blocked(tmp_path: Path) -> Non
     repo = tmp_path / "workspace"
     _init_clean_repo(repo)
 
-    pkg = _write_skill_pkg(
-        tmp_path, "locked-skill", {"tdd": "---\ncategory: engineering\n---\n# Locked TDD\n"}
-    )
+    pkg = _write_skill_pkg(tmp_path, "locked-skill", {"tdd": "# Locked TDD\n"})
     factory.add_module(repo, pkg)
 
     with pytest.raises(RuntimeError, match="MID_RUN_SKILL_MUTATION_FORBIDDEN"):
@@ -914,10 +912,10 @@ def test_adversarial_subprocess_isolation_disclosed_vs_executed_and_concurrent_l
         tmp_path,
         "proc-suite",
         {
-            "crash-debug": "---\ncategory: engineering\nsubprocess_exec: true\n---\n# Crash Debug\nDebug root cause.\n",
-            "pass-tdd": "---\ncategory: engineering\nsubprocess_exec: true\n---\n# Pass TDD\nTDD implementation.\n",
-            "blocked-plan": "---\ncategory: engineering\nsubprocess_exec: false\n---\n# Blocked Plan\nArchitecture plan.\n",
-            "doc-review": "---\ncategory: quality\n---\n# Doc Review\nQuality review guidance.\n",
+            "crash-debug": "---\nsubprocess_exec: true\n---\n# Crash Debug\nDebug root cause.\n",
+            "pass-tdd": "---\nsubprocess_exec: true\n---\n# Pass TDD\nTDD implementation.\n",
+            "blocked-plan": "---\nsubprocess_exec: false\n---\n# Blocked Plan\nArchitecture plan.\n",
+            "doc-review": "# Doc Review\nQuality review guidance.\n",
         },
     )
     factory.add_module(repo, pkg)
@@ -1403,12 +1401,12 @@ def test_capability_gap_analysis_six_states_and_taste_metacognition(tmp_path: Pa
     _write_skill(
         mod_a,
         "tdd-primary",
-        "---\nname: tdd-primary\ncategory: engineering\ndescription: Primary TDD implementation skill\n---\n# TDD Primary\n- require file: README.md\n",
+        "---\nname: tdd-primary\ndescription: Primary TDD implementation skill\n---\n# TDD Primary\n- require file: README.md\n",
     )
     _write_skill(
         mod_a,
         "tdd-secondary",
-        "---\nname: tdd-secondary\ncategory: engineering\ndescription: Competing TDD workflow skill\n---\n# TDD Secondary\n",
+        "---\nname: tdd-secondary\ndescription: Competing TDD workflow skill\n---\n# TDD Secondary\n",
     )
     # 2. Create a simplification skill that will be disabled (WIRING_DISCONNECTED)
     _write_skill(
@@ -1580,7 +1578,7 @@ def test_orchestration_observations_and_graph_export_integration(tmp_path: Path)
     s1 = _write_skill(
         mod_dir,
         "audit-one",
-        "---\nname: audit-one\ncategory: simplification\ndescription: First parallel simplify yagni audit skill\n---\n# Audit 1\n",
+        "---\nname: audit-one\ndescription: First parallel simplify yagni audit skill\n---\n# Audit 1\n",
     )
     (s1 / "scripts").mkdir()
     (s1 / "scripts" / "run.py").write_text("print('audit1')\n", encoding="utf-8")
@@ -1588,7 +1586,7 @@ def test_orchestration_observations_and_graph_export_integration(tmp_path: Path)
     s2 = _write_skill(
         mod_dir,
         "security-two",
-        "---\nname: security-two\ncategory: security\ndescription: Second parallel security skill\n---\n# Sec 2\n",
+        "---\nname: security-two\ndescription: Second parallel security skill\n---\n# Sec 2\n",
     )
     (s2 / "scripts").mkdir()
     (s2 / "scripts" / "run.py").write_text("print('sec2')\n", encoding="utf-8")
