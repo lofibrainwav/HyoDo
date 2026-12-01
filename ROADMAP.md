@@ -14,8 +14,10 @@ readback; see the [4.22.10 receipt](docs/releases/4.22.10.md). The official
 ## Current release
 
 HyoDo 4.22.10 is the latest published release.
-HyoDo 4.22.10 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.22.10.md).
+HyoDo 4.23.0 is the current release target recorded by VERSION, not yet
+published. See the [previous release receipt](docs/releases/4.22.10.md) for
+publication evidence and the [candidate notes](docs/releases/4.23.0.md) for
+the new target.
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +48,11 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.23.0 (release candidate)
+
+Bind a human-friction reading to its land receipt and report receipt
+integrity, authenticity and the two ages separately. Not yet published.
 
 ### 4.22.10 (released 2026-11-29 UTC)
 
