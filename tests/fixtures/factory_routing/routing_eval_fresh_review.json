@@ -1,0 +1,129 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Fresh evaluation set for Factory `route` (issue #686), authored and labeled by an independent reviewer and kept private until it was first scored after round 2 (dd33f73). From round 3 on it is seen development data, not a blind set. Labels are the reviewer's and must not be edited to fit router output.",
+  "catalog": {
+    "path": "catalog/superpowers",
+    "module_id": "superpowers",
+    "source": "obra/superpowers skill names and descriptions, copied verbatim from a local plugin copy (name + description frontmatter only; bodies omitted). Exact upstream commit is UNOBSERVED.",
+    "license": "MIT, Copyright (c) 2025 Jesse Vincent; see catalog/superpowers/LICENSE"
+  },
+  "labeling_rule": "A skill is `expected` when the condition in its own description (usually its 'Use when ...' clause) clearly applies to the task as written. A skill is `acceptable` when a reasonable reader could argue it applies; selecting it is not counted as irrelevant, and missing it is not counted against recall. Every other selected skill is irrelevant. `using-superpowers` is a session-start meta skill and is never expected for a task.",
+  "metrics": "precision counts a selected skill as correct when it is expected or acceptable; recall counts only expected skills.",
+  "split_rule": "All tasks are `fresh` (seen from round 3 on).",
+  "tasks": [
+    {
+      "id": "f01",
+      "task": "the checkout page crashes with a null pointer when the cart is empty; figure out why and patch it",
+      "expected": [
+        "systematic-debugging"
+      ],
+      "acceptable": [
+        "test-driven-development",
+        "verification-before-completion"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f02",
+      "task": "add pagination to the users API, writing tests before the code",
+      "expected": [
+        "test-driven-development"
+      ],
+      "acceptable": [
+        "brainstorming"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f03",
+      "task": "my teammate left comments on the PR asking me to switch to async; evaluate whether they're right",
+      "expected": [
+        "receiving-code-review"
+      ],
+      "acceptable": [],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f04",
+      "task": "we're done with the auth refactor and CI is green; wrap up the branch and open a pull request",
+      "expected": [
+        "finishing-a-development-branch"
+      ],
+      "acceptable": [
+        "verification-before-completion",
+        "requesting-code-review"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f05",
+      "task": "split this migration into four independent subtasks and have different agents handle them at the same time",
+      "expected": [
+        "dispatching-parallel-agents"
+      ],
+      "acceptable": [
+        "subagent-driven-development"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f06",
+      "task": "draft a step-by-step plan for the search feature based on the requirements doc",
+      "expected": [
+        "writing-plans"
+      ],
+      "acceptable": [
+        "brainstorming"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f07",
+      "task": "bump the lodash version in package.json",
+      "expected": [],
+      "acceptable": [],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f08",
+      "task": "write a SKILL.md that tells agents how to triage flaky tests",
+      "expected": [
+        "writing-skills"
+      ],
+      "acceptable": [],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f09",
+      "task": "the nightly job is flaky; diagnose it, add a regression test, and prove the fix works before closing the ticket",
+      "expected": [
+        "systematic-debugging",
+        "test-driven-development",
+        "verification-before-completion"
+      ],
+      "acceptable": [],
+      "split": "fresh",
+      "kind": "private"
+    },
+    {
+      "id": "f10",
+      "task": "get a second pair of eyes on my changes before I merge them to main",
+      "expected": [
+        "requesting-code-review"
+      ],
+      "acceptable": [
+        "finishing-a-development-branch"
+      ],
+      "split": "fresh",
+      "kind": "private"
+    }
+  ]
+}
