@@ -209,15 +209,21 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 # nothing to do with the task. The relevance check below is deterministic and
 # metadata-only: it compares task terms with each skill's name, description and
 # author-declared capabilities. It never reads a skill body, model, or network.
-RELEVANCE_METHOD = "metadata-term-overlap-v2"
+RELEVANCE_METHOD = "metadata-term-overlap-v3"
 # A name term is the most specific signal a skill declares about itself.
 RELEVANCE_NAME_WEIGHT = 2.0
 # Minimum score: one name term unique to a skill (2.0), or several description
 # terms. A single incidental description word (at most 1.0) does not suffice.
 RELEVANCE_THRESHOLD = 1.5
-# Minimum number of distinct task terms the skill's own metadata must share. One
-# shared word (e.g. "agents", "test") is too weak to select a skill on its own.
+# Minimum pieces of evidence (distinct shared terms; a declared category named by the
+# task counts as one). One ordinary shared word is too weak on its own ...
 RELEVANCE_MIN_TERMS = 2
+# ... unless it is distinctive: it occurs in at most this many skills of the catalog
+# and sits in the skill's own name or its "Use when ..." trigger clause.
+RELEVANCE_DISTINCT_DF = 2
+# Absolute floor for the one-distinctive-word path (a word shared by two skills'
+# trigger clauses scores 0.5).
+RELEVANCE_DISTINCT_FLOOR = 0.5
 # A category the skill's author declared, and the prompt names, is supporting
 # evidence; it never suffices on its own. Adapter-guessed categories add nothing.
 RELEVANCE_CATEGORY_WEIGHT = 1.0
@@ -338,6 +344,33 @@ _RELEVANCE_STOP_WORDS = frozenset(
         "three",
         "first",
         "please",
+        # Generic task filler: verbs and adjectives that almost any request can contain
+        # and that say nothing about which workflow applies.
+        "new",
+        "add",
+        "work",
+        "change",
+        "set",
+        "help",
+        "want",
+        "thing",
+        "sure",
+        "separate",
+        "start",
+        "begin",
+        "time",
+        "same",
+        "different",
+        # Contraction fragments: we're, they'll, we've, don't, isn't, ...
+        "re",
+        "ll",
+        "ve",
+        "don",
+        "doesn",
+        "didn",
+        "isn",
+        "aren",
+        "won",
     ]
 )
 # Longest first, so e.g. ``features`` loses ``ures`` rather than ``es``.
@@ -365,26 +398,65 @@ _RELEVANCE_SUFFIXES = (
 )
 
 
+# Derivational suffixes need a longer remainder (``comments`` must not become ``com``)
+# and are the only ones stripped on the second pass (``implementation`` ->
+# ``implement`` -> ``imple``), so ``closing`` -> ``clos`` is not cut again.
+_DERIVATIONAL_SUFFIXES = frozenset(
+    {
+        "izations",
+        "ization",
+        "ations",
+        "ation",
+        "ments",
+        "ment",
+        "ness",
+        "ions",
+        "ion",
+        "ures",
+        "ure",
+    }
+)
+
+
+def _strip_one_suffix(word: str, *, derivational_only: bool) -> str | None:
+    for suffix in _RELEVANCE_SUFFIXES:
+        if not word.endswith(suffix):
+            continue
+        derivational = suffix in _DERIVATIONAL_SUFFIXES
+        if derivational_only and not derivational:
+            continue
+        rest = word[: -len(suffix)]
+        if len(rest) < (4 if derivational else 3):
+            continue
+        # ``-es`` is a plural ending only after s, x, z, ch, sh (``fixes``, ``branches``);
+        # otherwise ``pages`` / ``merges`` just lose the ``s``.
+        if suffix == "es" and not rest.endswith(("s", "x", "z", "ch", "sh")):
+            continue
+        return rest
+    return None
+
+
 def _relevance_stem(word: str) -> str:
-    """Deterministic light stemmer: up to two suffix strips, then normalize the ending.
+    """Deterministic light stemmer: one inflectional or derivational strip, then one more
+    derivational strip, then normalize the ending.
 
     ``implement`` / ``implementation`` -> ``impl``; ``merge`` / ``merging`` -> ``merg``;
-    ``verify`` / ``verification`` -> ``verif``; ``planning`` -> ``plan``. No prefix
-    truncation, so ``planet`` stays apart from ``plan`` and ``testament`` from ``test``.
+    ``verify`` / ``verification`` / ``verifier`` -> ``verif``; ``planning`` -> ``plan``;
+    ``comment`` / ``comments`` -> ``comment``; ``close`` / ``closing`` -> ``clos``. No
+    prefix truncation, so ``planet`` stays apart from ``plan``.
     """
-    for _ in range(2):
-        for suffix in _RELEVANCE_SUFFIXES:
-            if word.endswith(suffix) and len(word) - len(suffix) >= 3:
-                word = word[: -len(suffix)]
-                break
-        else:
-            break
+    first = _strip_one_suffix(word, derivational_only=False)
+    if first is not None:
+        word = first
+        second = _strip_one_suffix(word, derivational_only=True)
+        if second is not None:
+            word = second
     # verify / verifies / verification / verifier -> verif
     if word.endswith("ific"):
         word = word[:-2]
     elif word.endswith(("ify", "ifi")):
         word = word[:-1]
-    if len(word) > 3 and word.endswith("e"):
+    if len(word) > 4 and word.endswith("e"):
         word = word[:-1]
     if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "lsz":
         word = word[:-1]
@@ -436,12 +508,25 @@ def _prompt_category_hits(prompt: str) -> set[str]:
     }
 
 
+_USE_WHEN_RE = re.compile(r"\buse\s+(?:this\s+)?when\b(.*?)(?:\s-\s|$)", re.DOTALL)
+
+
+def _use_when_terms(description: str) -> set[str]:
+    """Terms of the description's own trigger clause ("Use when ..."), if it has one."""
+    match = _USE_WHEN_RE.search(description.lower())
+    return _relevance_terms(match.group(1)) if match else set()
+
+
 def relevance_evidence(
     prompt: str,
     units: list[SkillUnitSpec],
     caller_categories: frozenset[str] | set[str] = frozenset(),
-) -> dict[str, tuple[float, int]]:
-    """Return ``(score, pieces of evidence)`` per skill; shared terms count less.
+) -> dict[str, tuple[float, int, bool]]:
+    """Return ``(score, pieces of evidence, distinctive)`` per skill; shared terms count less.
+
+    ``distinctive`` is True when a matched term occurs in at most
+    ``RELEVANCE_DISTINCT_DF`` skills of the catalog and sits in the skill's own name or
+    its "Use when ..." trigger clause: one such word is strong evidence on its own.
 
     A matched name term weighs ``RELEVANCE_NAME_WEIGHT / (skills whose name has it)``;
     a matched description term weighs ``1 / (skills whose metadata has it)``. A
@@ -461,9 +546,11 @@ def relevance_evidence(
         for term in name_terms | body_terms:
             any_df[term] = any_df.get(term, 0) + 1
     by_id = {u.skill_id: u for u in units}
-    evidence: dict[str, tuple[float, int]] = {}
+    evidence: dict[str, tuple[float, int, bool]] = {}
     for sid, (name_terms, body_terms) in fields.items():
         unit = by_id[sid]
+        trigger_terms = name_terms | _use_when_terms(unit.description)
+        distinctive = False
         declared_hit = unit.category_declared and unit.category in category_hits
         score = RELEVANCE_CATEGORY_WEIGHT if declared_hit else 0.0
         # The author's own category, named by the task, is one piece of evidence.
@@ -475,13 +562,17 @@ def relevance_evidence(
             elif term in body_terms:
                 score += 1.0 / any_df[term]
                 matched += 1
-        evidence[sid] = (round(score, 3), matched)
+            else:
+                continue
+            if term in trigger_terms and any_df[term] <= RELEVANCE_DISTINCT_DF:
+                distinctive = True
+        evidence[sid] = (round(score, 3), matched, distinctive)
     return evidence
 
 
 def score_skill_relevance(prompt: str, units: list[SkillUnitSpec]) -> dict[str, float]:
     """Relevance score per skill (see `relevance_evidence`)."""
-    return {sid: score for sid, (score, _) in relevance_evidence(prompt, units).items()}
+    return {sid: ev[0] for sid, ev in relevance_evidence(prompt, units).items()}
 
 
 def load_profile(profile_name: str, profiles_dir: Path | None = None) -> ProfileSpec:
@@ -867,7 +958,7 @@ def route_skills_for_task(
     relevance_ev = (
         relevance_evidence(prompt, pool_units, profile_cats) if relevance_observed else {}
     )
-    relevance_scores = {sid: s for sid, (s, _) in relevance_ev.items()}
+    relevance_scores = {sid: ev[0] for sid, ev in relevance_ev.items()}
     relevance_skipped: list[str] = []
 
     def _mentioned(token: str) -> bool:
@@ -1010,8 +1101,12 @@ def route_skills_for_task(
         )
         relevance_cutoff = max(RELEVANCE_THRESHOLD, RELEVANCE_RATIO * top_score)
         for u in pool_units:
-            score, matched = relevance_ev[u.skill_id]
-            passes = score >= relevance_cutoff and matched >= RELEVANCE_MIN_TERMS
+            score, matched, distinctive = relevance_ev[u.skill_id]
+            # Two pieces of evidence, or one distinctive trigger word (see
+            # `relevance_evidence`), above the absolute floor.
+            passes = (score >= relevance_cutoff and matched >= RELEVANCE_MIN_TERMS) or (
+                distinctive and score >= RELEVANCE_DISTINCT_FLOOR
+            )
             if u.skill_id in pinned_set or passes:
                 candidates.append(u)
             elif score > 0:

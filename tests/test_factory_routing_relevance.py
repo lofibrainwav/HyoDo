@@ -267,6 +267,14 @@ def test_only_an_exact_skill_id_or_full_hyphenated_name_pins_a_skill(
         (("plan", "planet"), False),
         (("test", "testament"), False),
         (("feature", "features"), True),
+        # Round 3: no over-stripping of short stems.
+        (("comment", "comments", "commenting"), True),
+        (("comment", "com"), False),
+        (("close", "closing", "closed"), True),
+        (("close", "clo"), False),
+        (("page", "pages"), True),
+        (("page", "pag"), False),
+        (("figure", "fig"), False),
     ],
 )
 def test_relevance_stem_groups_inflections_without_prefix_collisions(
@@ -360,3 +368,98 @@ def test_profile_categories_count_only_for_author_declared_categories(
     scores, profiled = plain["relevance"]["scores"], with_profile["relevance"]["scores"]
     assert profiled["mod/palette"] - scores["mod/palette"] == pytest.approx(1.0)
     assert profiled["mod/tokens"] == scores["mod/tokens"]
+
+
+def test_contraction_fragments_are_not_task_terms() -> None:
+    if str(FACTORY_DIR) not in sys.path:
+        sys.path.insert(0, str(FACTORY_DIR))
+    from factory.router import _relevance_terms
+
+    assert _relevance_terms("we're done and they'll ship; we've merged") == (
+        _relevance_terms("ship merged")
+    )
+
+
+def _seen_union() -> list[dict[str, Any]]:
+    """Seen development tasks: the 20 design tasks plus the reviewer's fresh 10."""
+    main = json.loads((FIXTURE_DIR / "routing_eval.json").read_text(encoding="utf-8"))
+    fresh = json.loads((FIXTURE_DIR / "routing_eval_fresh_review.json").read_text(encoding="utf-8"))
+    return [t for t in main["tasks"] if t["split"] == "design"] + fresh["tasks"]
+
+
+def _seen_metrics(routing_eval: Any) -> dict[str, Any]:
+    tasks = _seen_union()
+    spec = {"catalog": {"path": "catalog/superpowers", "module_id": "superpowers"}}
+    selections = routing_eval.route_all({**spec, "tasks": tasks}, FIXTURE_DIR)
+    return routing_eval.compute_metrics(tasks, selections)
+
+
+def test_seen_tasks_reach_recall_target_and_only_unreachable_tasks_are_empty(
+    routing_eval: Any,
+) -> None:
+    """Round 3 (seen union: design 20 + fresh 10). Round 2 was P 0.821 / R 0.625 with 7
+    non-negative tasks empty. Floors below are what round 3 achieved, not the target."""
+    metrics = _seen_metrics(routing_eval)
+    assert metrics["micro_recall"] >= 0.75
+    assert metrics["micro_precision"] >= 0.70
+    empty_with_expected = sorted(
+        r["id"] for r in metrics["rows"] if not r["selected"] and r["expected"]
+    )
+    # Each of these shares no metadata word with its expected skill (t29 is Korean).
+    assert empty_with_expected == ["f01", "f03", "t02", "t29"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Round 3 target not met: seen-union micro precision is 0.707, not >= 0.75. "
+        "Remaining irrelevant picks come from words shared lexically but not "
+        "semantically (e.g. 'agents' -> dispatching-parallel-agents, 'test' -> "
+        "test-driven-development)."
+    ),
+)
+def test_seen_tasks_meet_precision_target(routing_eval: Any) -> None:
+    assert _seen_metrics(routing_eval)["micro_precision"] >= 0.75
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        (
+            "we're done with the auth refactor and CI is green; wrap up the branch and open "
+            "a pull request",
+            {"finishing-a-development-branch"},
+        ),
+        (
+            "the nightly job is flaky; diagnose it, add a regression test, and prove the fix "
+            "works before closing the ticket",
+            {"systematic-debugging", "verification-before-completion"},
+        ),
+        (
+            "get a second pair of eyes on my changes before I merge them to main",
+            {"requesting-code-review"},
+        ),
+    ],
+)
+def test_clear_tasks_round_2_left_empty_now_reach_their_skills(
+    factory: Any, workspace: Path, prompt: str, expected: set[str]
+) -> None:
+    """Fresh f04, f09 and f10 returned nothing in round 2."""
+    plan = factory.route_skills_for_task(workspace, prompt)
+    assert expected <= set(_short(plan))
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known miss: fresh f09 expects test-driven-development, but its only shared word "
+        "'test' also occurs in two other skills' metadata, so it is not distinctive."
+    ),
+)
+def test_known_miss_f09_reaches_test_driven_development(factory: Any, workspace: Path) -> None:
+    plan = factory.route_skills_for_task(
+        workspace,
+        "the nightly job is flaky; diagnose it, add a regression test, and prove the fix "
+        "works before closing the ticket",
+    )
+    assert "superpowers/test-driven-development" in plan["selected_skills"]

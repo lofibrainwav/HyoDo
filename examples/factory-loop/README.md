@@ -85,8 +85,11 @@ task. It compares the task's words with the skill's name, description, and
 declared capabilities, deterministically and without reading the skill body.
 A selected skill needs a minimum score and at least two pieces of evidence: two
 shared words, or one shared word plus a category the skill's author declared
-and the task (or the `--profile`'s `active_categories`) names. A single shared
-word such as "test" or "agents" is not enough. The plan's `relevance` field
+and the task (or the `--profile`'s `active_categories`) names. One shared word
+is enough only when it is distinctive: it appears in at most two skills of the
+catalog and sits in the skill's own name or its "Use when ..." clause (for
+example "branch" for `finishing-a-development-branch`). Very common filler words
+("new", "add", "start", ...) never count. The plan's `relevance` field
 lists each score, the cutoff, the pinned skills, and every skill it dropped
 with the reason; `gaps` repeats that reason per skill as `route_reason`.
 
