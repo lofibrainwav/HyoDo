@@ -22,6 +22,12 @@ actor anywhere in the same file.
 window, the sources scanned and the event count. An empty file without one is
 ``UNOBSERVED``, never ``CLEAN``.
 
+A landed events file can also be bound to the land receipt KINGDOM already
+writes (``land-receipts.jsonl``): the file's SHA-256 must equal the receipt's
+``target_sha256``, the receipt must be a live, read-back ``MATCH`` whose sources
+are ``FRESH`` and (when a maximum age is given) recent. Any miss makes the
+reading ``UNOBSERVED``, never ``CLEAN``, and never an unqualified score.
+
 HyoDo validates pointers by shape only. Re-opening them and keeping the events
 file append-only are the host's job. The score is a review signal only; it
 never grants or denies execution authority.
@@ -29,8 +35,9 @@ never grants or denies execution authority.
 
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -216,21 +223,23 @@ def score_events(
     }
 
 
-def read_events(path: Path) -> tuple[list[Any], Any, list[dict[str, Any]]]:
-    """Read a JSONL file into (events, envelope, unreadable lines).
+def parse_events_text(text: str) -> tuple[list[Any], Any, list[dict[str, Any]]]:
+    """Parse JSONL text into (events, envelope, unreadable lines).
 
     A line whose schema is the observation schema is the envelope; a second
-    one is unreadable, since two envelopes cannot both describe the file.
+    one is unreadable, since two envelopes cannot both describe the file. A
+    line that cannot be parsed at all (including pathological nesting or
+    integers) is unreadable, never an error that stops the reading.
     """
     events: list[Any] = []
     envelope: Any = None
     unreadable: list[dict[str, Any]] = []
-    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_no, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
         try:
             item = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
             unreadable.append({"line": line_no, "reason": "invalid_json"})
             continue
         if isinstance(item, dict) and item.get("schema") == HUMAN_FRICTION_OBSERVATION_SCHEMA:
@@ -241,6 +250,11 @@ def read_events(path: Path) -> tuple[list[Any], Any, list[dict[str, Any]]]:
             continue
         events.append(item)
     return events, envelope, unreadable
+
+
+def read_events(path: Path) -> tuple[list[Any], Any, list[dict[str, Any]]]:
+    """Read a JSONL file into (events, envelope, unreadable lines)."""
+    return parse_events_text(path.read_text(encoding="utf-8"))
 
 
 def weights_for_types(types: list[str]) -> dict[str, float]:
@@ -258,13 +272,87 @@ def weights_for_types(types: list[str]) -> dict[str, float]:
     return {kind: weight if kind in types else 0.0 for kind, weight in DEFAULT_WEIGHTS.items()}
 
 
-def score_file(path: Path, weights: dict[str, float] | None = None) -> dict[str, Any]:
-    """Score a JSONL events file; unreadable lines make the result partial."""
-    events, envelope, unreadable = read_events(path)
+RECEIPT_KEYS = frozenset(
+    {"at", "mode", "state", "sources", "event_count", "target_sha256", "readback"}
+)
+RECEIPT_CLOCK_SKEW_SECONDS = 5
+
+
+def check_receipt(
+    data: bytes,
+    events: list[Any],
+    receipt: Any,
+    *,
+    now: datetime | None = None,
+    max_age_seconds: int | None = None,
+) -> str | None:
+    """Return None when *receipt* binds *data*, else the first reason it does not.
+
+    *data* are the exact bytes that were scored, so the digest and the events
+    cannot come from two different reads of the file. The receipt is KINGDOM's
+    existing land receipt; only fields it already carries are read. A naive
+    *now* is taken as UTC.
+    """
+    if not isinstance(receipt, dict) or not set(receipt) >= RECEIPT_KEYS:
+        return "receipt_invalid"
+    if receipt["mode"] != "live":
+        return "receipt_not_live"
+    if receipt["readback"] != "MATCH":
+        return "receipt_readback_not_match"
+    sources = receipt["sources"]
+    if (
+        not isinstance(sources, dict)
+        or not sources
+        or any(value != "FRESH" for value in sources.values())
+    ):
+        return "receipt_source_not_fresh"
+    digest = receipt["target_sha256"]
+    if not isinstance(digest, str) or digest != hashlib.sha256(data).hexdigest():
+        return "receipt_sha256_mismatch"
+    count = receipt["event_count"]
+    if isinstance(count, bool) or not isinstance(count, int) or count != len(events):
+        return "receipt_event_count_mismatch"
+    if max_age_seconds is not None:
+        landed = _parse_time(receipt["at"])
+        if landed is None:
+            return "receipt_time_invalid"
+        clock = now or datetime.now(timezone.utc)
+        if clock.tzinfo is None:
+            clock = clock.replace(tzinfo=timezone.utc)
+        age = (clock - landed).total_seconds()
+        if age < -RECEIPT_CLOCK_SKEW_SECONDS:
+            return "receipt_time_invalid"
+        if age > max_age_seconds:
+            return "receipt_expired"
+    return None
+
+
+def score_file(
+    path: Path,
+    weights: dict[str, float] | None = None,
+    *,
+    receipt: Any = None,
+    now: datetime | None = None,
+    max_age_seconds: int | None = None,
+) -> dict[str, Any]:
+    """Score a JSONL events file; unreadable lines make the result partial.
+
+    With a *receipt*, the file must also be the one that receipt attests. A
+    miss reports ``UNOBSERVED`` whatever the score, because events from an
+    unattested, wrong or expired file are not evidence.
+    """
+    data = path.read_bytes()
+    events, envelope, unreadable = parse_events_text(data.decode("utf-8"))
     result = score_events(events, weights, envelope)
     if unreadable:
         result["rejected"].extend(unreadable)
         result["partial"] = True
         if result["state"] == "CLEAN":
+            result["state"] = "UNOBSERVED"
+    if receipt is not None:
+        reason = check_receipt(data, events, receipt, now=now, max_age_seconds=max_age_seconds)
+        if reason is not None:
+            result["rejected"].append({"receipt": True, "reason": reason})
+            result["partial"] = True
             result["state"] = "UNOBSERVED"
     return result

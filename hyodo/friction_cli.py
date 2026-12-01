@@ -264,6 +264,28 @@ def friction_contract(
     raise typer.Exit(0)
 
 
+def _read_receipt(path: Path) -> object:
+    """Read a land receipt: the whole file as JSON, else its last non-blank line.
+
+    Anything unreadable becomes ``{}``, which the score reports as UNOBSERVED
+    (``receipt_invalid``), never as CLEAN and never as a crash.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    last_line = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
+    candidates = [text, last_line]
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
+
+
 @app.command("score")
 def friction_score(
     events_path: str = typer.Argument(
@@ -274,6 +296,14 @@ def friction_score(
         None,
         "--types",
         help="Comma-separated event types to score; the others get weight 0",
+    ),
+    receipt_path: str | None = typer.Option(
+        None,
+        "--receipt",
+        help="KINGDOM land receipt (JSON, or JSONL: the last line is used) that must attest the file",
+    ),
+    max_age_seconds: int | None = typer.Option(
+        None, "--max-age-seconds", min=1, help="With --receipt: refuse a receipt older than this"
     ),
 ) -> None:
     """Score human-side friction events. Exit 0 CLEAN, 1 FRICTION, 2 UNOBSERVED or unreadable."""
@@ -288,8 +318,18 @@ def friction_score(
     if not path.is_file():
         console.print(f"[red]Events file not found: {path}[/red]")
         raise typer.Exit(2)
+    if max_age_seconds is not None and receipt_path is None:
+        console.print("[red]--max-age-seconds needs --receipt: nothing else has an age.[/red]")
+        raise typer.Exit(2)
+    receipt: object = None
+    if receipt_path is not None:
+        receipt_file = Path(receipt_path).expanduser()
+        if not receipt_file.is_file():
+            console.print(f"[red]Receipt file not found: {receipt_file}[/red]")
+            raise typer.Exit(2)
+        receipt = _read_receipt(receipt_file)
     try:
-        result = score_file(path, weights)
+        result = score_file(path, weights, receipt=receipt, max_age_seconds=max_age_seconds)
     except (OSError, UnicodeDecodeError) as exc:
         console.print(f"[red]Events file unreadable: {type(exc).__name__}[/red]")
         raise typer.Exit(2) from exc
