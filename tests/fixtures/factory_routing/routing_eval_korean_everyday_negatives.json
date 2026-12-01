@@ -1,0 +1,169 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Everyday (non-developer) Korean prompts for Factory `route` (#686). The 16 Korean prompts were written by an independent reviewer of a4d4c2b, who found that 10 of them selected skills after the Korean glossary was added (0 at a13d4e6). Every task is a negative: no skill applies. `english` is the lane author's translation, used only to check whether the English phrasing also selects a skill; it is not routed by routing_eval.py.",
+  "catalog": {
+    "path": "catalog/superpowers",
+    "module_id": "superpowers",
+    "source": "Same catalog as routing_eval.json.",
+    "license": "MIT, Copyright (c) 2025 Jesse Vincent; see catalog/superpowers/LICENSE"
+  },
+  "english_equivalent_selects": {
+    "observed_at": "a4d4c2b (English routing is identical at a13d4e6)",
+    "tasks": [
+      "n07",
+      "n10",
+      "n11",
+      "n12",
+      "n14"
+    ],
+    "note": "Lexical overlap in English too (e.g. 'skill tree' -> writing-skills, 'cause' -> systematic-debugging). A Korean task here may select what its English equivalent selects; every other task must select nothing."
+  },
+  "labeling_rule": "Same rule as routing_eval.json. Every task is negative.",
+  "split_rule": "All tasks are `ko-negative`.",
+  "tasks": [
+    {
+      "id": "n01",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "주말에 여행 계획을 세우고 실행해 주세요",
+      "english": "plan a weekend trip and carry it out",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n02",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "영화 리뷰를 작성해 주세요",
+      "english": "write a movie review",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n03",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "택배 배송이 완료됐는지 확인해 주세요",
+      "english": "check whether the parcel delivery is complete",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n04",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "오늘 점심 메뉴 좀 추천해 줘",
+      "english": "recommend a lunch menu for today",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n05",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "이 계약서를 검토해서 수정할 부분을 알려 주세요",
+      "english": "review this contract and tell me what to change",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n06",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "수업 끝나고 방 정리하는 계획을 짜 주세요",
+      "english": "make a plan to tidy my room after class",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n07",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "머지않아 이사를 가야 하는데 짐 정리 계획을 세워 주세요",
+      "english": "I have to move soon; make a plan for packing",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n08",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "기타 코드 연습 계획을 만들어 주세요",
+      "english": "make a guitar chord practice plan",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n09",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "동작구 맛집을 찾아 주세요",
+      "english": "find good restaurants in Dongjak district",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n10",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "부동산 에이전트에게 보낼 요청 문서를 작성해 주세요",
+      "english": "write a request document to send to the real estate agent",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n11",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "게임 스킬 트리를 정리해 주세요",
+      "english": "organize the game skill tree",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n12",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "다이어트에 실패한 원인을 분석해 주세요",
+      "english": "analyze the cause of my failed diet",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n13",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "MBTI 테스트 결과를 확인해 주세요",
+      "english": "check my MBTI test results",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n14",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "사진 수정 작업을 완료해 주세요",
+      "english": "finish the photo editing task",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n15",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "결혼식 축사 문서를 작성해 주세요",
+      "english": "write a wedding speech document",
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "n16",
+      "split": "ko-negative",
+      "kind": "negative",
+      "task": "친구 생일 파티 기획 좀 도와줘",
+      "english": "help me plan a friend's birthday party",
+      "expected": [],
+      "acceptable": []
+    }
+  ]
+}
