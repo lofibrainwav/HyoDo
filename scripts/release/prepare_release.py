@@ -25,6 +25,7 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 ROADMAP_TARGET_RE = re.compile(
     r"(?m)^HyoDo (?P<version>\d+\.\d+\.\d+) is the current release target\b"
 )
+SENTENCE_END_RE = re.compile(r"\.(?=\s|$)")
 CHANGELOG_HEADER_END = (
     "and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n"
 )
@@ -117,10 +118,16 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
             f"ROADMAP.md release target is {current}, but synchronized VERSION is {old_version}"
         )
 
-    roadmap.write_text(
-        text[: match.start("version")] + new_version + text[match.end("version") :],
-        encoding="utf-8",
+    # Rewrite the whole target sentence, not only its version number: after a
+    # release is sealed the sentence says the target "has been published", and
+    # swapping in the new version would claim the same for an unpublished one.
+    end = SENTENCE_END_RE.search(text, match.end())
+    if not end:
+        raise ReleasePrepError("ROADMAP.md: current release target sentence has no end")
+    sentence = (
+        f"HyoDo {new_version} is the current release target recorded by VERSION, not yet published."
     )
+    roadmap.write_text(text[: match.start()] + sentence + text[end.end() :], encoding="utf-8")
 
 
 def prepare_release(root: Path, version: str, *, today: str | None = None) -> None:

@@ -131,7 +131,34 @@ def test_prepare_release_updates_target_but_preserves_public_baseline(tmp_path: 
 
     roadmap = (tmp_path / "ROADMAP.md").read_text()
     assert "HyoDo 4.11.0 is the latest published release" in roadmap
-    assert "HyoDo 4.12.0 is the current release target." in roadmap
+    assert (
+        "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published."
+        in roadmap
+    )
+
+
+def test_prepare_release_never_calls_the_new_target_published(tmp_path: Path) -> None:
+    # After a release is sealed the target sentence says it "has been published".
+    # Swapping only the version number used to claim that for the unpublished one.
+    write_minimal_repo(tmp_path)
+    roadmap_path = tmp_path / "ROADMAP.md"
+    roadmap_path.write_text(
+        roadmap_path.read_text().replace(
+            "HyoDo 4.11.0 is the current release target.",
+            "HyoDo 4.11.0 is the current release target recorded by VERSION and has\n"
+            "been published. See the [release receipt](docs/releases/4.11.0.md).",
+        )
+    )
+
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+
+    roadmap = roadmap_path.read_text()
+    assert "has\nbeen published" not in roadmap
+    assert (
+        "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published. "
+        "See the [release receipt](docs/releases/4.11.0.md)." in roadmap
+    )
+    assert "HyoDo 4.11.0 is the latest published release" in roadmap
 
 
 def test_prepare_release_inserts_changelog_section_after_header(tmp_path: Path) -> None:
