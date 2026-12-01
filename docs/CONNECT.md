@@ -51,6 +51,9 @@ The native-response exit code differs by host:
   hook that exits non-zero; it treats such a hook as failed and runs the tool,
   unless the exit is 2 with a reason on stderr (observed on codex-cli 0.172.0).
   Input that is not JSON still exits 2 with no stderr reason (known gap).
+  This fixes the decision path only: on Codex a hook that fails to run
+  (missing binary, crash, timeout, untrusted hook) still lets the tool run,
+  and HyoDo cannot change that host behaviour.
 - `--hook cursor --native-response --json` keeps the plain policy exit codes
   (0 `ALLOW`, 1 `DENY`, 2 `UNOBSERVED`, 3 `ASK`). Read from Cursor's bundled
   code, not observed on a running host: Cursor treats a non-zero exit other
@@ -138,7 +141,9 @@ a failed hook is `"onFailure": "continue"`: the tool runs. In enforce mode,
 `hyodo connect claude-code --write` sets `"onFailure": "block"` on the HyoDo
 `PreToolUse` entry, so a failed hook blocks the tool instead; shadow mode
 leaves it non-blocking. Installs written by an earlier HyoDo version do not
-have it: re-run `hyodo connect claude-code --write`. Both behaviours were
+have it and stay fail-open until you re-run `hyodo connect claude-code
+--write`; `hyodo connect claude-code --status` still reports such an install
+as in sync, because it compares only the recorded digest. Both behaviours were
 observed on Claude Code 2.1.332. The host changelog lists `onFailure: "block"`
 for command hooks from 2.1.295, so use 2.1.295 or later; how an older host
 treats the unknown key was not tested.

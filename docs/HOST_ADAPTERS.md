@@ -53,7 +53,9 @@ bundled code, not run), or *unobserved*. Local runs do not change
 Codex (`codex-cli 0.172.0`, observed):
 
 - A hook that fails, times out, is missing, or prints non-JSON output lets
-  the tool run.
+  the tool run. This remains true after HyoDo's exit-0 native response: a
+  hook that does not run cannot block on Codex, so keep Codex's own sandbox
+  and approval policy as the enforcing layer.
 - A hook that exits non-zero is treated as failed and its JSON is ignored,
   unless it exits 2 with a reason on stderr (that blocks). HyoDo's Codex
   native response exits 0 when it writes a valid envelope and carries the
