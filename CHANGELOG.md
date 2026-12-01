@@ -5,6 +5,40 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.23.0] - 2026-11-30
+
+### Added
+
+- `hyodo friction score --receipt PATH` checks that the scored events file is
+  the one a KINGDOM-style land receipt attests: `mode=live`, `readback=MATCH`,
+  both `cloud` and `local` sources `FRESH`, the SHA-256 of the scored bytes and
+  the event count. Any miss reports `UNOBSERVED` (exit 2) with `partial=true`
+  and keeps the score visible. `--max-age-seconds N` refuses a receipt whose
+  landing is older than N seconds. The output reports receipt integrity,
+  authenticity (always `UNOBSERVED`: the receipt is unsigned), the landing age
+  and the observation-window age as separate fields (#681).
+- `hyodo connect claude-code` states in its dry-run and `--write` output that
+  the hook is a signal, not a sandbox: HyoDo emits decisions and the host must
+  enforce them. `--json` output and the other targets are unchanged (#682).
+
+### Changed
+
+- `score_file(..., max_age_seconds=...)` now requires a positive integer and a
+  receipt; anything else raises `ValueError`, matching the CLI (#681).
+- Dependency refresh: markdown-it-py, annotated-doc, cyclonedx-bom and
+  cosmic-ray, with matching locks (#678).
+
+### Fixed
+
+- A friction events line that is pathologically nested or holds an oversized
+  integer is an unreadable line instead of a crash (#681).
+
+### Factory Developer Preview (source checkout only, not in the package)
+
+- `doctor` reports evidence axes separately and adds `verify-upstream`; an
+  identical skill folder shipped twice is registered once, while any
+  difference still blocks as `duplicate_skill_id` (#633, #677, #680).
+
 ## [4.22.10] - 2026-11-29
 
 ### Fixed
