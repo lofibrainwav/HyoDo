@@ -157,6 +157,8 @@ from hyodo.gates import (
     revoke_gate_trust,
     run_user_gates_with_trust,
     sanitize_gate_text,
+    undeclared_python_tests,
+    undeclared_tests_hint,
 )
 from hyodo.graph_export import build_graph_export
 from hyodo.graph_view import build_actor_rings
@@ -1579,6 +1581,14 @@ def init(
         raise typer.Exit(1)
 
     detected = detect_project_gates(root)
+    # Say why pytest is absent instead of leaving tests silently unrun. The
+    # hint never adds a gate: only a declaration does (see the helper).
+    undeclared_tests = undeclared_python_tests(root, detected)
+    undeclared_note = (
+        rich_escape(undeclared_tests_hint(undeclared_tests, init_command=True))
+        if undeclared_tests
+        else ""
+    )
 
     if detected:
         table = Table(title="Detected gates to absorb", show_header=True)
@@ -1592,6 +1602,8 @@ def init(
                 name, _trilingual_pillar_label(spec["pillar"]), spec["command"], spec["source"]
             )
         console.print(table)
+        if undeclared_tests:
+            console.print(f"[yellow]{undeclared_note}[/yellow]")
         rendered = render_gates_toml(detected)
     else:
         # Zero detections must not produce a live `.hyodo/gates.toml`. Its mere
@@ -1606,6 +1618,8 @@ def init(
                 f"[dim]Project file(s) present: {', '.join(markers)} — a project file "
                 "on its own is not a detected tool.[/dim]"
             )
+        if undeclared_tests:
+            console.print(f"[yellow]{undeclared_note}[/yellow]")
         example_path = gates_path.with_suffix(".toml.example")
         example_path.parent.mkdir(parents=True, exist_ok=True)
         example_path.write_text(_GATES_INIT_EMPTY_TEMPLATE, encoding="utf-8")
@@ -2010,6 +2024,36 @@ def _resolve_audience_or_exit(
         raise typer.Exit(2) from exc
 
 
+_TARGET_CHANGES_SHOWN = 5
+
+
+def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
+    """`(status, path)` for each `git status --porcelain` entry that differs.
+
+    Names what moved under the gates so "target tree changed" is actionable.
+    It is a description only: whether the target moved is decided by the
+    fingerprints, and a re-edit of an already-modified file (same status line)
+    changes content without appearing here.
+    """
+    if not isinstance(before, str) or not isinstance(after, str):
+        return []
+
+    def _entries(porcelain: str) -> set[tuple[str, str]]:
+        entries = set()
+        for line in porcelain.splitlines():
+            # `_run_git` strips the output, which can eat the leading space of
+            # the first line's two-column status (" M a.py" -> "M a.py").
+            if len(line) > 3 and line[2] == " ":
+                entries.add((line[:2].strip(), line[3:]))
+            elif " " in line:
+                status, path = line.split(" ", 1)
+                entries.add((status, path))
+        return entries
+
+    old, new = _entries(before), _entries(after)
+    return sorted(old ^ new, key=lambda entry: (entry[1], entry[0]))
+
+
 @contextmanager
 def _verdict_output(
     command: str,
@@ -2047,16 +2091,23 @@ def _verdict_output(
     # Same axis as MISMATCH: gates that ran across a mid-check tree change
     # describe no single commit, so their verdict cannot be reported as green.
     provenance_post = state.get("provenance_post")
+    state_pre = state.get("target_state_pre")
+    state_post = state.get("target_state_post")
+    porcelain_pre = state_pre.get("porcelain") if isinstance(state_pre, dict) else None
+    porcelain_post = state_post.get("porcelain") if isinstance(state_post, dict) else None
+    # The raw dirty bit is `git status` non-empty, so an untracked bytecode
+    # cache the gates wrote flips it. When both content fingerprints were
+    # observed they already carry every other status line, so they decide;
+    # the bit only decides when they could not be observed.
+    dirty_decides = porcelain_pre is None or porcelain_post is None
     target_moved = (
         provenance is not None
         and provenance_post is not None
         and (
             provenance.target_commit != provenance_post.target_commit
-            or provenance.target_dirty != provenance_post.target_dirty
+            or (dirty_decides and provenance.target_dirty != provenance_post.target_dirty)
         )
     )
-    state_pre = state.get("target_state_pre")
-    state_post = state.get("target_state_post")
     if isinstance(state_pre, dict) and isinstance(state_post, dict) and state_pre != state_post:
         # Dirty-again mid-run: same commit, dirty before and after, but the
         # actual bytes changed under the gates. The boolean pair cannot see it.
@@ -2072,11 +2123,26 @@ def _verdict_output(
     if snapshot_unobserved and decision == "PASS":
         decision = "UNOBSERVED"
         detail = "Git input content snapshot could not be observed within its bounds"
+    changed_lines: list[tuple[str, str]] = []
+    changed_paths: list[str] = []
     if target_moved:
         state["target_changed_during_run"] = True
+        changed_lines = _porcelain_changes(porcelain_pre, porcelain_post)
+        changed_paths = list(dict.fromkeys(path for _status, path in changed_lines))
+        if changed_paths:
+            state["target_changes"] = changed_paths
     if target_moved and decision == "PASS":
         decision = "UNOBSERVED"
         detail = "target tree changed during the run (commit, dirty state, or input content differ)"
+        if changed_paths:
+            shown = ", ".join(changed_paths[:_TARGET_CHANGES_SHOWN])
+            more = len(changed_paths) - _TARGET_CHANGES_SHOWN
+            detail += f": {shown}" + (f" (+{more} more)" if more > 0 else "")
+            if any(status == "??" for status, _path in changed_lines):
+                detail += (
+                    "; if a gate's own build or cache output appeared, add it to .gitignore"
+                    " and re-run"
+                )
     if exit_code == 0 and (target_moved or snapshot_unobserved):
         # Exit 0 means "all executed gates passed" to callers that only read
         # the process status. A moved target, or an input snapshot that could
@@ -2167,6 +2233,8 @@ def _verdict_output(
                 payload["test_integrity"] = state["test_integrity"]
             if "dx_signals" in state:
                 payload["dx_signals"] = state["dx_signals"]
+            if state.get("undeclared_tests"):
+                payload["undeclared_tests"] = state["undeclared_tests"]
             # Additive 4.21 truths. `status`, `gates_ran`, `gates_total`,
             # `failed` and `exit_code` above are untouched 4.20 keys.
             payload["coverage"] = state["coverage"]
@@ -2204,6 +2272,8 @@ def _verdict_output(
                 }
             if state.get("target_changed_during_run"):
                 payload["target_changed_during_run"] = True
+            if state.get("target_changes"):
+                payload["target_changes"] = state["target_changes"]
             if provenance_post is not None:
                 payload["provenance_post"] = provenance_post.to_portable_dict()
         elif "json_payload" in state:
@@ -2406,7 +2476,7 @@ def check(
             if snapshot_enabled:
                 snapshot_after = git_input_digest(check_root)
                 verdict_state["input_snapshot"] = {
-                    "scope": "git-tracked-and-unignored-plus-byog-config/v1",
+                    "scope": "git-tracked-and-unignored-plus-byog-config/v2",
                     "state": "OBSERVED",
                     "before": snapshot_before,
                     "after": snapshot_after,
@@ -2534,6 +2604,17 @@ def check(
                 sampled=True,
             )
             _print_general_results(gen_results, check_root)
+            # The verdict below covers syntax only. Tests that exist but that
+            # nothing declared were not run; say so, so a sampled PASS is
+            # never read as "the tests pass". Nothing undeclared is executed.
+            undeclared_tests = undeclared_python_tests(check_root)
+            if undeclared_tests:
+                verdict_state["undeclared_tests"] = undeclared_tests
+                console.print(
+                    "[yellow]"
+                    + rich_escape(undeclared_tests_hint(undeclared_tests, init_command=False))
+                    + "[/yellow]"
+                )
             gen_failed = [r for r in gen_results if r.status is GateStatus.FAIL]
             gen_executed = [
                 r for r in gen_results if r.status in {GateStatus.PASS, GateStatus.FAIL}

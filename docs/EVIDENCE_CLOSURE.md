@@ -14,6 +14,18 @@ and before/after digests. It includes Git-tracked and unignored files plus
 symlink destinations participate in the digest; external symlink targets do
 not. The current bounds are 20,000 files and 128 MiB of content per snapshot.
 
+Untracked CPython bytecode caches -- `.pyc` files directly inside a
+`__pycache__/` directory -- are excluded from this digest and from the
+commit/status/content comparison (scope `.../v2`). A first `pytest` run in a
+checkout without a `.gitignore` writes them, and they previously made the
+first approved run `UNOBSERVED` on their own (issue #687). CPython reads such a file only for a
+module whose source sits beside the cache directory, and that source is still
+compared. Tracked caches, a sourceless `.pyc` anywhere else, and any other
+file inside `__pycache__/` remain input. Known limit: a gate that rewrites an
+untracked cache file mid-run is not detected. Other tool output that is not
+ignored (for example `.coverage`) is still a change; the verdict names the
+changed paths (JSON `target_changes`) so it can be added to `.gitignore`.
+
 A changed snapshot withholds JSON gate rows and changes a successful check to
 `UNOBSERVED`, with process exit code 2. An unreadable or over-budget snapshot
 also withholds rows and changes a successful check to `UNOBSERVED`/exit 2.

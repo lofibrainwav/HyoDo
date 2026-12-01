@@ -354,6 +354,45 @@ def _dirty_at(root: Path, commit: str | None) -> bool | None:
     return bool(status.strip())
 
 
+#: CPython's bytecode cache: `<dir>/__pycache__/<module>.<tag>.pyc` (PEP 3147).
+#: Running a Python gate (pytest, an import) writes it into a checkout that has
+#: no `.gitignore`, so the first run of a passing gate used to read as "target
+#: tree changed during the run". It is excluded from the pre/post comparison,
+#: deliberately narrowly: only *untracked* `.pyc` files directly inside a
+#: directory named `__pycache__`. CPython reads a file there only for a module
+#: whose source sits next to that directory, so the cache is derived from
+#: source the comparison still covers. A sourceless `.pyc` anywhere else is
+#: importable on its own and stays measured input, as does any other file
+#: inside `__pycache__` and any tracked file. Known limit: a gate that rewrites
+#: an untracked cache file mid-run is not detected by this comparison.
+BYTECODE_CACHE_GIT_EXCLUDE = "**/__pycache__/*.pyc"
+
+
+def is_bytecode_cache(name: str) -> bool:
+    """True when the repository-relative *name* is a `__pycache__/*.pyc` file."""
+    parts = PurePosixPath(name).parts
+    return len(parts) >= 2 and parts[-2] == "__pycache__" and parts[-1].endswith(".pyc")
+
+
+def _porcelain_without_bytecode_cache(porcelain: str) -> str:
+    """`git status --porcelain` minus untracked bytecode-cache entries.
+
+    Untracked entries are `?? <path>`; git collapses a wholly untracked
+    directory to `?? <dir>/`, so a collapsed `__pycache__/` line is dropped
+    too. That cannot hide a non-cache file inside it: the untracked content
+    digest still lists and hashes every such file individually.
+    """
+    kept = []
+    for line in porcelain.splitlines():
+        path = line[3:] if line.startswith("?? ") else None
+        if path is not None and (
+            is_bytecode_cache(path) or PurePosixPath(path).name == "__pycache__"
+        ):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _untracked_content_digest(root: Path) -> str | None:
     """sha256 over the names and bytes of untracked, non-ignored files.
 
@@ -364,7 +403,14 @@ def _untracked_content_digest(root: Path) -> str | None:
     toplevel = _run_git(root, "rev-parse", "--show-toplevel")
     if toplevel is None:
         return None
-    listing = _run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    listing = _run_git(
+        root,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        f"--exclude={BYTECODE_CACHE_GIT_EXCLUDE}",
+        "-z",
+    )
     if listing is None:
         return None
     names = sorted(name for name in listing.split("\0") if name)
@@ -389,14 +435,18 @@ def target_content_fingerprint(root: Path) -> dict[str, str | None]:
     being edited again mid-run (True stays True, the commit never moves), so
     the fingerprint also hashes the full tracked diff and untracked bytes.
     mtime-only touches hash equal -- content, not timestamps, is compared.
+    Untracked CPython bytecode caches are left out (`is_bytecode_cache`).
     Every field degrades to None (never raises) when git cannot answer; two
     fully-None fingerprints compare equal, preserving the old behavior for
     targets outside any repository.
     """
     diff = _run_git(root, "diff", "HEAD")
+    porcelain = _run_git(root, "status", "--porcelain")
     return {
         "commit": git_commit(root),
-        "porcelain": _run_git(root, "status", "--porcelain"),
+        "porcelain": _porcelain_without_bytecode_cache(porcelain)
+        if porcelain is not None
+        else None,
         "diff_sha256": hashlib.sha256(diff.encode("utf-8")).hexdigest()
         if diff is not None
         else None,

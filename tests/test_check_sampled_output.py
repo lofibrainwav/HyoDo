@@ -58,3 +58,35 @@ def test_byog_check_is_not_labelled_sampled(
     assert "not a full-project validation" not in result.output
     if output == "--json":
         assert json.loads(result.output)["gates_ran"] == 1
+
+
+def test_sampled_check_says_undeclared_tests_were_not_run(tmp_path: Path) -> None:
+    """Issue #687: a failing test the sampled gates never ran must be called out.
+
+    The verdict and exit code are unchanged (sampled syntax gates are what
+    ran, and they passed); the output must say the tests were not run and how
+    to declare them, so the PASS is not read as "my tests pass".
+    """
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_broken.py").write_text(
+        "def test_broken():\n    assert 1 == 2\n", encoding="utf-8"
+    )
+
+    human = CliRunner().invoke(app, ["check", str(tmp_path)])
+    flat = " ".join(human.output.split())
+    assert human.exit_code == 0, human.output
+    assert "Python tests found in tests/ were not run" in flat
+    assert "hyodo init" in flat
+
+    result = CliRunner().invoke(app, ["check", str(tmp_path), "--json"])
+    payload = json.loads(result.output)
+    assert result.exit_code == 0
+    assert payload["complete"] is False
+    assert payload["undeclared_tests"] == ["tests"]
+
+
+def test_sampled_check_without_tests_has_no_undeclared_key(tmp_path: Path) -> None:
+    (tmp_path / "sample.sh").write_text("echo ok\n")
+    payload = json.loads(CliRunner().invoke(app, ["check", str(tmp_path), "--json"]).output)
+    assert "undeclared_tests" not in payload
