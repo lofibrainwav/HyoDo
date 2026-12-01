@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,9 @@ from hyodo.human_friction import (
     DEFAULT_WEIGHTS,
     HUMAN_FRICTION_EVENT_SCHEMA,
     HUMAN_FRICTION_OBSERVATION_SCHEMA,
+    read_events,
     score_events,
+    score_file,
     validate_envelope,
     validate_event,
 )
@@ -278,3 +282,309 @@ def test_cli_score_types_rejects_unknown_type(tmp_path: Path) -> None:
     events = _write(tmp_path, [json.dumps(_envelope(0))])
     result = runner.invoke(app, ["friction", "score", str(events), "--types", "mood"])
     assert result.exit_code == 2
+
+
+# --------------------------------------------------------------------------
+# Receipt binding and the ten cases a Human-first 孝 reading must tell apart.
+# The receipt is KINGDOM's existing land receipt (`land-receipts.jsonl`); HyoDo
+# only checks the fields it already carries. No weight and no category changes.
+# --------------------------------------------------------------------------
+
+NOW = datetime(2026, 11, 30, 17, 10, 0, tzinfo=timezone.utc)
+
+
+def _events_file(tmp_path: Path, events: list[dict[str, object]], *, envelope: bool = True) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(_envelope(len(events)))] if envelope else []
+    lines += [json.dumps(event) for event in events]
+    return _write(tmp_path, lines)
+
+
+def _receipt(path: Path, **override: object) -> dict[str, object]:
+    events, _, _ = read_events(path)
+    receipt: dict[str, object] = {
+        "at": "2026-11-30T17:03:26.775Z",
+        "mode": "live",
+        "state": "FRICTION",
+        "sources": {"cloud": "FRESH", "local": "FRESH"},
+        "event_count": len(events),
+        "target_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "readback": "MATCH",
+    }
+    receipt.update(override)
+    return receipt
+
+
+def _score(path: Path, receipt: object, **kwargs: object) -> dict[str, object]:
+    return score_file(path, receipt=receipt, now=NOW, max_age_seconds=900, **kwargs)  # type: ignore[arg-type]
+
+
+def test_weights_and_categories_are_unchanged() -> None:
+    assert DEFAULT_WEIGHTS == {
+        "re_explanation": 2.0,
+        "duplicate_approval": 1.5,
+        "context_loss": 3.0,
+        "runtime_abandon": 2.5,
+    }
+
+
+def test_case_1_normal_observation_with_a_matching_fresh_receipt(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("duplicate_approval"), _event("runtime_abandon")])
+    result = _score(path, _receipt(path))
+    assert result["state"] == "FRICTION"
+    assert result["score"] == 4.0
+    assert result["partial"] is False
+
+
+def test_case_2_empty_observation_scope_is_unobserved_not_clean_not_zero_clean(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path, [])
+    result = score_file(path, receipt=_receipt(path), now=NOW, max_age_seconds=900)
+    assert result["state"] == "UNOBSERVED"
+    assert any(r["reason"] == "no_observation_envelope" for r in result["rejected"])
+    # With a perfectly matching receipt the envelope is still what makes a window observed.
+    assert not any(r.get("receipt") for r in result["rejected"])
+    observed_empty = _events_file(tmp_path / "ok", [])
+    assert _score(observed_empty, _receipt(observed_empty))["state"] == "CLEAN"
+
+
+def test_case_3_duplicate_record_counts_once(tmp_path: Path) -> None:
+    event = _event("runtime_abandon")
+    path = _write(tmp_path, [json.dumps(_envelope(2)), json.dumps(event), json.dumps(event)])
+    result = _score(path, _receipt(path))
+    assert result["score"] == 2.5
+    assert result["counts"]["runtime_abandon"] == 1
+    assert [r["reason"] for r in result["rejected"]] == ["duplicate_event"]
+    assert result["partial"] is False
+
+
+def test_case_4_wrong_sha_is_unobserved_even_with_positive_friction(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    result = _score(path, _receipt(path, target_sha256="0" * 64))
+    assert result["state"] == "UNOBSERVED"
+    assert result["score"] == 2.5
+    assert result["partial"] is True
+    assert {"receipt": True, "reason": "receipt_sha256_mismatch"} in result["rejected"]
+
+
+def test_case_5_expired_receipt_is_unobserved(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    old = _receipt(path, at="2026-11-30T16:00:00Z")
+    assert {"receipt": True, "reason": "receipt_expired"} in _score(path, old)["rejected"]
+    assert _score(path, old)["state"] == "UNOBSERVED"
+    stale = _receipt(path, sources={"cloud": "STALE", "local": "FRESH"})
+    assert {"receipt": True, "reason": "receipt_source_not_fresh"} in _score(path, stale)[
+        "rejected"
+    ]
+    dry = _receipt(path, mode="dry")
+    assert {"receipt": True, "reason": "receipt_not_live"} in _score(path, dry)["rejected"]
+    unread = _receipt(path, readback="MISMATCH")
+    assert {"receipt": True, "reason": "receipt_readback_not_match"} in _score(path, unread)[
+        "rejected"
+    ]
+
+
+def test_case_6_self_evaluation_is_rejected(tmp_path: Path) -> None:
+    own = _event("runtime_abandon")
+    own["observed_by"] = "Executor-Seat "
+    path = _events_file(tmp_path, [own])
+    result = _score(path, _receipt(path))
+    assert result["score"] == 0
+    assert result["state"] == "UNOBSERVED"
+    assert result["rejected"][0]["reason"] == "observer_is_actor"
+
+
+def test_case_7_a_required_approval_is_not_friction(tmp_path: Path) -> None:
+    # A first approval has no earlier covering approval, so it is not an event at all.
+    path = _events_file(tmp_path, [])
+    assert _score(path, _receipt(path))["state"] == "CLEAN"
+    # An approval cannot be its own cover: that claim is rejected, never counted.
+    self_cover = _event("duplicate_approval", covering_approval_ref="req-2")
+    assert validate_event(self_cover) == (None, "evidence_refs_not_distinct")
+
+
+def test_case_8_a_repeated_approval_counts_with_its_existing_weight(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("duplicate_approval")])
+    result = _score(path, _receipt(path))
+    assert result["counts"]["duplicate_approval"] == 1
+    assert result["score"] == DEFAULT_WEIGHTS["duplicate_approval"]
+
+
+def test_case_9_task_abandonment_needs_the_threshold(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    assert _score(path, _receipt(path))["score"] == DEFAULT_WEIGHTS["runtime_abandon"]
+    early = _event("runtime_abandon", observed_at="2026-10-21T10:30:00Z")
+    assert validate_event(early) == (None, "below_threshold")
+
+
+def test_case_10_observation_failure_never_becomes_clean(tmp_path: Path) -> None:
+    path = _write(tmp_path, [json.dumps(_envelope(0)), "{not json"])
+    result = _score(path, _receipt(path))
+    assert result["state"] == "UNOBSERVED"
+    assert result["partial"] is True
+    # An unreadable or malformed receipt is an observation failure too.
+    good = _events_file(tmp_path / "g", [])
+    for broken in ("text", {}, {"at": "x"}, [], 7):
+        out = score_file(good, receipt=broken, now=NOW, max_age_seconds=900)
+        assert out["state"] == "UNOBSERVED", broken
+        assert {"receipt": True, "reason": "receipt_invalid"} in out["rejected"]
+
+
+def test_receipt_event_count_must_match(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    result = _score(path, _receipt(path, event_count=5))
+    assert {"receipt": True, "reason": "receipt_event_count_mismatch"} in result["rejected"]
+
+
+def test_without_a_receipt_behaviour_is_unchanged(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    assert score_file(path) == score_file(path, receipt=None)
+    assert score_file(path)["state"] == "FRICTION"
+
+
+def test_cli_receipt_flags_bind_the_file(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    good = tmp_path / "receipt.json"
+    good.write_text(json.dumps(_receipt(path)), encoding="utf-8")
+    ok = runner.invoke(
+        app,
+        ["friction", "score", str(path), "--receipt", str(good), "--max-age-seconds", "99999999"],
+    )
+    assert ok.exit_code == 1, ok.output
+    assert json.loads(ok.stdout)["state"] == "FRICTION"
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(_receipt(path, target_sha256="1" * 64)), encoding="utf-8")
+    refused = runner.invoke(app, ["friction", "score", str(path), "--receipt", str(bad)])
+    assert refused.exit_code == 2, refused.output
+    assert json.loads(refused.stdout)["state"] == "UNOBSERVED"
+    missing = runner.invoke(
+        app, ["friction", "score", str(path), "--receipt", str(tmp_path / "none.json")]
+    )
+    assert missing.exit_code == 2
+
+
+def test_events_and_digest_come_from_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    receipt = _receipt(path)
+    reads: list[Path] = []
+    original = Path.read_bytes
+
+    def counting(self: Path) -> bytes:
+        reads.append(self)
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", counting)
+    result = score_file(path, receipt=receipt, now=NOW, max_age_seconds=900)
+    assert result["state"] == "FRICTION"
+    assert reads.count(path) == 1
+
+
+def test_pathological_json_lines_are_unreadable_not_a_crash(tmp_path: Path) -> None:
+    lines = [json.dumps(_envelope(0)), "[" * 200000, '{"x": ' + "9" * 5000 + "}"]
+    result = score_file(_write(tmp_path, lines))
+    assert result["state"] == "UNOBSERVED"
+    assert [r["reason"] for r in result["rejected"]].count("invalid_json") == 2
+
+
+def test_real_receipt_shape_with_extra_keys_is_accepted(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    extra = _receipt(
+        path,
+        reason=None,
+        cloud_file="2026-11-30T01-36-14Z.jsonl",
+        cloud_sha256="a" * 64,
+        cloud_window_end="2026-11-30T01:36:14Z",
+        local_file="2026-11-30T17-03Z.jsonl",
+    )
+    assert _score(path, extra)["state"] == "FRICTION"
+
+
+def test_receipt_evidence_separates_integrity_authenticity_and_two_ages(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    receipt = _receipt(path, cloud_window_end="2026-11-30T01:36:14Z")
+    result = _score(path, receipt)
+    # A fresh landing does not make the observation window fresh: the receipt
+    # passes its age check while the window it carries is weeks old.
+    assert result["state"] == "FRICTION"
+    assert result["receipt"] == {
+        "integrity": "MATCH",
+        "authenticity": "UNOBSERVED",
+        "landed_at": "2026-11-30T17:03:26.775Z",
+        "receipt_age_seconds": 393.225,
+        "window_end": "2026-10-21T23:59:59Z",
+        "window_age_seconds": 3431401.0,
+        "cloud_window_end": "2026-11-30T01:36:14Z",
+        "cloud_window_age_seconds": 56026.0,
+    }
+    tampered = _score(path, _receipt(path, target_sha256="0" * 64))
+    assert tampered["receipt"]["integrity"] == "MISMATCH"
+    assert tampered["receipt"]["authenticity"] == "UNOBSERVED"
+    assert "receipt" not in score_file(path)
+
+
+def test_receipt_must_name_both_producer_sources(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [])
+    for sources in ({"local": "FRESH"}, {"cloud": "FRESH"}):
+        result = _score(path, _receipt(path, sources=sources, state="CLEAN_CANDIDATE"))
+        assert result["state"] == "UNOBSERVED"
+        assert {"receipt": True, "reason": "receipt_source_not_fresh"} in result["rejected"]
+    assert _score(path, _receipt(path, state="CLEAN_CANDIDATE"))["state"] == "CLEAN"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0, -1, True, "900", 1.5])
+def test_direct_max_age_must_be_a_positive_integer(tmp_path: Path, bad: object) -> None:
+    path = _events_file(tmp_path, [])
+    with pytest.raises(ValueError, match="positive integer"):
+        score_file(path, receipt=_receipt(path), now=NOW, max_age_seconds=bad)  # type: ignore[arg-type]
+
+
+def test_direct_max_age_without_receipt_is_refused(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [])
+    with pytest.raises(ValueError, match="needs a receipt"):
+        score_file(path, max_age_seconds=900)
+
+
+def test_receipt_event_count_must_be_a_true_integer(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    result = _score(path, _receipt(path, event_count=True))
+    assert {"receipt": True, "reason": "receipt_event_count_mismatch"} in result["rejected"]
+
+
+def test_receipt_clock_skew_boundary_and_naive_now(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    near = _receipt(path, at="2026-11-30T17:10:04Z")  # 4 s ahead of NOW: within skew
+    far = _receipt(path, at="2026-11-30T17:10:10Z")  # 10 s ahead: refused
+    assert _score(path, near)["state"] == "FRICTION"
+    assert {"receipt": True, "reason": "receipt_time_invalid"} in _score(path, far)["rejected"]
+    naive = datetime(2026, 11, 30, 17, 10, 0)
+    out = score_file(path, receipt=_receipt(path), now=naive, max_age_seconds=900)
+    assert out["state"] == "FRICTION"
+
+
+def test_cli_receipt_formats_and_misuse(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    receipt = _receipt(path)
+    pretty = tmp_path / "pretty.json"
+    pretty.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    jsonl = tmp_path / "ledger.jsonl"
+    jsonl.write_text(
+        json.dumps({**receipt, "target_sha256": "2" * 64}) + "\n" + json.dumps(receipt) + "\n",
+        encoding="utf-8",
+    )
+    for good in (pretty, jsonl):
+        ok = runner.invoke(app, ["friction", "score", str(path), "--receipt", str(good)])
+        assert ok.exit_code == 1, (good.name, ok.output)
+        assert json.loads(ok.stdout)["state"] == "FRICTION"
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 200000, encoding="utf-8")
+    huge = tmp_path / "huge.json"
+    huge.write_text('{"event_count": ' + "9" * 5000 + "}", encoding="utf-8")
+    for bad in (deep, huge):
+        refused = runner.invoke(app, ["friction", "score", str(path), "--receipt", str(bad)])
+        assert refused.exit_code == 2, (bad.name, refused.output)
+        assert json.loads(refused.stdout)["state"] == "UNOBSERVED"
+    alone = runner.invoke(app, ["friction", "score", str(path), "--max-age-seconds", "5"])
+    assert alone.exit_code == 2
