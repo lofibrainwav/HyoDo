@@ -51,7 +51,16 @@ Vercel project settings must still use the following build configuration:
 | Output Directory | `dist` |
 | Install Command | `npm ci` |
 
+`site/vercel.json` also sets `ignoreCommand` to `scripts/vercel-ignore-build.sh`.
+It compares the pushed commit with the last successful deployment
+(`VERCEL_GIT_PREVIOUS_SHA`) and builds when `site/`, `VERSION` or
+`ROADMAP.md` changed. The homepage reads the source version from `VERSION` and
+the published version from `ROADMAP.md`, so a release commit that touches only
+those files still rebuilds the site. When the previous SHA is missing, is not
+in the clone, or cannot be compared, it builds.
+
 ## CI
 
 `.github/workflows/site.yml` runs `npm ci` and `npm run build` in this
-directory on any pull request or push that touches `site/**`.
+directory on any pull request or push that touches `site/**`, `VERSION` or
+`ROADMAP.md`.
