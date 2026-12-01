@@ -118,8 +118,9 @@ def test_recursive_fallback_timeout_or_nonzero_exit_never_becomes_pass(
 
     monkeypatch.setattr(subprocess, "run", fake_timeout)
     timeout_res = _run_one_gate(gate_due, tmp_path, verbose=False)
-    assert timeout_res.status == "FAIL"
-    assert timeout_res.message == "timeout"
+    # A timeout is not an observed failure: it is UNOBSERVED (SKIP), never PASS.
+    assert timeout_res.status == "SKIP"
+    assert timeout_res.message == "timeout after 20s (result not observed)"
 
     gate_friction = UserGate(
         name="friction-in",

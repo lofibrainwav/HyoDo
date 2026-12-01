@@ -15,7 +15,9 @@ import pytest
 from hyodo.gates import (
     DEFAULT_TIMEOUT_SECONDS,
     GATE_MESSAGE_TAIL_CHARS,
+    GATE_REASON_TIMEOUT,
     GATES_TRUST_ENV_VAR,
+    PYTEST_GATE_TIMEOUT_SECONDS,
     SCHEMA_ID,
     GatesConfig,
     GatesConfigError,
@@ -315,8 +317,11 @@ def test_run_user_gates_timeout_preserves_bounded_failure_evidence(tmp_path: Pat
         ),
     )
     result = run_user_gates(config, tmp_path)[0]
-    assert result.status == "FAIL"
-    assert result.message.startswith("timeout: ")
+    # A timeout did not observe whether the gate passes: UNOBSERVED, never FAIL.
+    assert result.status == "SKIP"
+    assert result.reason == GATE_REASON_TIMEOUT
+    assert result.execution_observed is True
+    assert result.message.startswith("timeout after 1s (result not observed): ")
     assert "PARTIAL_STDOUT" in result.message
     assert "PARTIAL_STDERR" in result.message
     assert len(result.message) <= GATE_MESSAGE_TAIL_CHARS
@@ -333,8 +338,9 @@ def test_run_user_gates_silent_timeout_stays_plain_timeout(tmp_path: Path) -> No
         ),
     )
     result = run_user_gates(config, tmp_path)[0]
-    assert result.status == "FAIL"
-    assert result.message == "timeout"
+    assert result.status == "SKIP"
+    assert result.reason == GATE_REASON_TIMEOUT
+    assert result.message == "timeout after 1s (result not observed)"
 
 
 def _exit_gate(code: int, *, unobserved: tuple[int, ...] = ()) -> GatesConfig:
@@ -435,8 +441,16 @@ def test_run_user_gates_timeout(tmp_path: Path) -> None:
 
     results = run_user_gates(config, tmp_path)
 
-    assert results[0].status == "FAIL"
+    assert results[0].status == "SKIP"
+    assert results[0].reason == GATE_REASON_TIMEOUT
     assert "timeout" in results[0].message.lower()
+
+
+def test_run_user_gates_real_failure_has_no_timeout_reason(tmp_path: Path) -> None:
+    results = run_user_gates(_exit_gate(1), tmp_path)
+
+    assert results[0].status == "FAIL"
+    assert results[0].reason is None
 
 
 def test_run_user_gates_string_vs_array_command_equivalent(tmp_path: Path) -> None:
@@ -681,7 +695,35 @@ dev = ["pytest>=8.0", "ruff"]
     for gate in config.gates:
         assert gate.pillar == detected[gate.name]["pillar"]
         assert " ".join(gate.command) == detected[gate.name]["command"]
-        assert gate.timeout == DEFAULT_TIMEOUT_SECONDS
+    timeouts = {gate.name: gate.timeout for gate in config.gates}
+    # New pytest gates are written with the larger pytest budget; others keep the default.
+    assert timeouts["pytest"] == PYTEST_GATE_TIMEOUT_SECONDS == 600
+    assert timeouts["ruff"] == DEFAULT_TIMEOUT_SECONDS == 120
+
+
+def test_render_gates_toml_writes_pytest_timeout_for_nested_pytest_gates(tmp_path: Path) -> None:
+    app_dir = tmp_path / "apps" / "svc"
+    app_dir.mkdir(parents=True)
+    (app_dir / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    detected = detect_project_gates(tmp_path)
+    nested = [name for name in detected if name.endswith("-pytest")]
+    assert nested
+
+    _write_gates_toml(tmp_path, render_gates_toml(detected))
+    config = load_gates_config(tmp_path)
+
+    assert config is not None
+    for gate in config.gates:
+        if gate.name in nested:
+            assert gate.timeout == PYTEST_GATE_TIMEOUT_SECONDS
+
+
+def test_render_gates_toml_keeps_an_explicit_timeout() -> None:
+    rendered = render_gates_toml(
+        {"pytest": {"pillar": "truth", "command": "pytest -q", "source": "x", "timeout": 42}}
+    )
+
+    assert "timeout = 42" in rendered
 
 
 def test_render_gates_toml_header_states_lens_contract() -> None:

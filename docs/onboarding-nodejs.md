@@ -148,7 +148,7 @@ So: **a present `gates.toml` always wins over the built-in preset.**
 | Binary on `PATH` missing | **`SKIP`** | `shutil.which(command[0])` is `None` (or `FileNotFoundError`) — never upgraded to PASS |
 | Process finishes with exit code `0` | **`PASS`** | observed success |
 | Non-zero exit code | **`FAIL`** | bounded tails of both non-empty streams, one tail if only one is present, or `exit code N` |
-| Wall-clock timeout | **`FAIL`** | message `"timeout"` (not SKIP) |
+| Wall-clock timeout | **`SKIP`** (`UNOBSERVED`, `reason: "timeout"`) | message `timeout after Ns (result not observed)` plus a bounded tail of partial output; not a FAIL |
 
 ### Aggregate rules for user gates (and the same idea for built-in / general)
 
@@ -159,7 +159,9 @@ Only **`PASS` and `FAIL` count as executed**:
 - **`user_executed` empty** (every gate SKIP, or no runnable outcomes) →
   **"No user gates were executed" / "This is not a validation pass."** →
   **exit `2`** (all-SKIP is not green).
-- Any executed gate **`FAIL`** → **exit `1`**.
+- Any executed gate **`FAIL`** → **exit `1`** (takes precedence over a timeout).
+- No `FAIL`, but a gate hit its timeout → **"Some gates timed out — result not
+  observed"** → **exit `2`** (JSON `timed_out` lists the gates).
 - At least one executed gate and **all of those PASS** → **exit `0`**
   (message form: `All executed gates passed (N/M gates ran)`).
 
@@ -169,11 +171,12 @@ count as all-PASS.
 
 ## 4. Three common traps
 
-### 1. Timeout too short → false FAIL
+### 1. Timeout too short → UNOBSERVED run
 
 Default timeout is **120** seconds per gate. If you set e.g. `timeout = 5` on
-`npm test`, a healthy but slow suite hits `subprocess.TimeoutExpired` and is
-recorded as **`FAIL` with message `"timeout"`**, not SKIP. Size timeouts to
+`npm test`, a healthy but slow suite hits `subprocess.TimeoutExpired`. Its
+result was not observed, so it is recorded as **`UNOBSERVED`** (status `SKIP`,
+`reason: "timeout"`) and `hyodo check` exits **2**, never 0. Size timeouts to
 worst-case CI duration, not the happy path.
 
 ### 2. `shell=False` — no pipes (and no shell expansion)

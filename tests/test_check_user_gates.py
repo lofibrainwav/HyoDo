@@ -176,3 +176,62 @@ def test_check_no_gates_toml_and_no_checkout_hints_init(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "hyodo init" in result.output
+
+
+_SLOW_GATE = """
+[gates.slow]
+pillar = "truth"
+command = ["{python}", "-c", "import time; print('PARTIAL', flush=True); time.sleep(5)"]
+timeout = 1
+"""
+
+
+def _timeout_gates_toml(*, with_failure: bool) -> str:
+    body = 'schema = "hyodo.gates/v1"\n' + _SLOW_GATE.format(python=sys.executable)
+    body += '\n[gates.ok]\npillar = "beauty"\ncommand = "true"\n'
+    if with_failure:
+        body += '\n[gates.broken]\npillar = "goodness"\ncommand = "false"\n'
+    return body
+
+
+def test_check_user_gate_timeout_without_failures_exits_2_unobserved(tmp_path: Path) -> None:
+    _write_gates_toml(tmp_path, _timeout_gates_toml(with_failure=False))
+
+    result = runner.invoke(app, ["check", str(tmp_path)])
+
+    assert result.exit_code == 2
+    assert "UNOBSERVED slow" in result.output
+    assert "timeout after 1s (result not observed): PARTIAL" in result.output
+    assert "Some gates failed" not in result.output
+    assert "All executed gates passed" not in result.output
+
+
+def test_check_user_gate_timeout_json_is_distinguishable(tmp_path: Path) -> None:
+    _write_gates_toml(tmp_path, _timeout_gates_toml(with_failure=False))
+
+    result = runner.invoke(app, ["check", str(tmp_path), "--json"])
+
+    payload = json.loads(result.output)
+    assert result.exit_code == 2
+    assert payload["exit_code"] == 2
+    assert payload["status"] == "UNOBSERVED"
+    assert payload["failed"] == []
+    assert payload["timed_out"] == ["slow"]
+    slow = payload["gates"]["slow"]
+    assert slow["status"] == "SKIP"
+    assert slow["reason"] == "timeout"
+    assert slow["message"].startswith("timeout after 1s (result not observed)")
+    # Gates that did not time out carry no reason key (additive, unchanged rows).
+    assert "reason" not in payload["gates"]["ok"]
+
+
+def test_check_user_gate_real_failure_beats_timeout(tmp_path: Path) -> None:
+    _write_gates_toml(tmp_path, _timeout_gates_toml(with_failure=True))
+
+    result = runner.invoke(app, ["check", str(tmp_path), "--json"])
+
+    payload = json.loads(result.output)
+    assert result.exit_code == 1
+    assert payload["status"] == "FAIL"
+    assert payload["failed"] == ["broken"]
+    assert payload["timed_out"] == ["slow"]

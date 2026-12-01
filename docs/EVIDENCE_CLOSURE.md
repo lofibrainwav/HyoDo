@@ -30,7 +30,9 @@ A changed snapshot withholds JSON gate rows and changes a successful check to
 `UNOBSERVED`, with process exit code 2. An unreadable or over-budget snapshot
 also withholds rows and changes a successful check to `UNOBSERVED`/exit 2.
 A real gate failure remains a failure rather than being hidden by a snapshot
-problem. Existing terminal gate details remain observations of commands that
+problem. A gate that hits its timeout is the same kind of gap: its result was
+not observed, so with no failed gate the check is `UNOBSERVED`/exit 2, never a
+pass and never a failure (JSON `timed_out`, gate row `reason: "timeout"`). Existing terminal gate details remain observations of commands that
 ran; the final verdict and exit code describe whether they can be attributed.
 
 This is not an atomic filesystem snapshot. It cannot establish that an input

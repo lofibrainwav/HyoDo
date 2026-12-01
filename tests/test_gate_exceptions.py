@@ -20,6 +20,7 @@ from hyodo.cli.main import (
     run_ruff_check,
     run_sbom_check,
 )
+from hyodo.gates import GATE_MESSAGE_TAIL_CHARS, GATE_REASON_TIMEOUT, PYTEST_GATE_TIMEOUT_SECONDS
 
 
 def _pytest_root(tmp_path):
@@ -133,14 +134,61 @@ def test_pytest_file_not_found(tmp_path):
 
 def test_pytest_timeout(tmp_path):
     root = _pytest_root(tmp_path)
-    timeout = subprocess.TimeoutExpired(cmd=["pytest"], timeout=300)
+    timeout = subprocess.TimeoutExpired(cmd=["pytest"], timeout=600)
     with (
         patch("hyodo.cli.main._module_importable", return_value=True),
         patch("hyodo.cli.main.subprocess.run", side_effect=timeout),
     ):
         result = run_pytest_check(root)
+    # A timeout did not observe whether the tests pass: UNOBSERVED, not FAIL.
+    assert result.status is GateStatus.SKIP
+    assert result.reason == GATE_REASON_TIMEOUT
+    assert result.execution_observed is True
+    assert result.message == "timeout after 600s (result not observed)"
+
+
+def test_pytest_default_timeout_is_600_seconds(tmp_path):
+    root = _pytest_root(tmp_path)
+    completed = subprocess.CompletedProcess(args=["pytest"], returncode=0, stdout="1 passed")
+    with (
+        patch("hyodo.cli.main._module_importable", return_value=True),
+        patch("hyodo.cli.main.subprocess.run", return_value=completed) as run,
+    ):
+        run_pytest_check(root)
+    assert run.call_args.kwargs["timeout"] == PYTEST_GATE_TIMEOUT_SECONDS == 600
+
+
+def test_pytest_timeout_keeps_bounded_partial_output(tmp_path):
+    root = _pytest_root(tmp_path)
+    timeout = subprocess.TimeoutExpired(
+        cmd=["pytest"],
+        timeout=600,
+        output=b"." * 5000 + b" [ 97%]\nPARTIAL_TAIL",
+        stderr=b"",
+    )
+    with (
+        patch("hyodo.cli.main._module_importable", return_value=True),
+        patch("hyodo.cli.main.subprocess.run", side_effect=timeout),
+    ):
+        result = run_pytest_check(root)
+    assert result.status is GateStatus.SKIP
+    assert result.message.startswith("timeout after 600s (result not observed): ")
+    assert "PARTIAL_TAIL" in result.message
+    assert len(result.message) <= GATE_MESSAGE_TAIL_CHARS
+
+
+def test_pytest_real_failure_stays_fail(tmp_path):
+    root = _pytest_root(tmp_path)
+    completed = subprocess.CompletedProcess(
+        args=["pytest"], returncode=1, stdout="1 failed, 2 passed", stderr=""
+    )
+    with (
+        patch("hyodo.cli.main._module_importable", return_value=True),
+        patch("hyodo.cli.main.subprocess.run", return_value=completed),
+    ):
+        result = run_pytest_check(root)
     assert result.status is GateStatus.FAIL
-    assert result.message == "timeout (>300s)"
+    assert result.reason is None
 
 
 def test_pytest_generic_exception(tmp_path):

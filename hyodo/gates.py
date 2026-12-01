@@ -73,8 +73,15 @@ except ImportError:  # pragma: no cover - py3.10 checkouts without tomllib
 SCHEMA_ID = "hyodo.gates/v1"
 VALID_PILLARS = frozenset(CANONICAL_VIRTUE_KEYS)
 DEFAULT_TIMEOUT_SECONDS = 120
+#: Budget for a full pytest run: HyoDo's own checkout pytest gate, and the
+#: `timeout` written for pytest gates that `hyodo init` proposes. A gate with
+#: no `timeout` key still gets `DEFAULT_TIMEOUT_SECONDS`.
+PYTEST_GATE_TIMEOUT_SECONDS = 600
 GATES_CONFIG_RELATIVE_PATH = Path(".hyodo") / "gates.toml"
 GATE_MESSAGE_TAIL_CHARS = 200
+#: `reason` of a gate that hit its timeout. The run did not observe whether
+#: the gate passes, so it is UNOBSERVED (status SKIP), never FAIL.
+GATE_REASON_TIMEOUT = "timeout"
 
 # Trust-on-first-use receipt for the BYOG command set (see module docstring).
 # It lives in per-user state (`hyodo.user_state`), never in the checkout: a
@@ -186,6 +193,10 @@ class UserGateResult:
     status: str
     message: str
     execution_observed: bool = False
+    # Why a non-PASS/FAIL outcome happened, when HyoDo knows. Only
+    # `GATE_REASON_TIMEOUT` today: the gate launched but its result was not
+    # observed before the timeout.
+    reason: str | None = None
 
 
 def load_gates_config(root: Path) -> GatesConfig | None:
@@ -333,17 +344,24 @@ def _coerce_stream_text(value: str | bytes | None) -> str:
     return value
 
 
-def _timeout_message(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
-    """Keep bounded partial output on gate timeout instead of returning bare 'timeout'."""
+def _timeout_message(
+    stdout: str | bytes | None, stderr: str | bytes | None, timeout_seconds: float
+) -> str:
+    """Name the timeout and keep a bounded tail of partial output.
+
+    A timeout means the result was not observed, so the message says so
+    instead of reading like a failure.
+    """
+    headline = f"timeout after {timeout_seconds:g}s (result not observed)"
     detail = _failure_message(_coerce_stream_text(stdout), _coerce_stream_text(stderr))
     if not detail:
-        return "timeout"
-    prefix = "timeout: "
+        return headline
+    prefix = headline + ": "
     budget = GATE_MESSAGE_TAIL_CHARS - len(prefix)
     if len(detail) <= budget:
         return prefix + detail
     if budget <= 1:
-        return "timeout"
+        return headline
     return prefix + "…" + detail[-(budget - 1) :]
 
 
@@ -999,12 +1017,15 @@ def _run_one_gate(gate: UserGate, root: Path, *, verbose: bool) -> UserGateResul
     except FileNotFoundError:
         return UserGateResult(gate.name, gate.pillar, "SKIP", f"{binary} not installed")
     except subprocess.TimeoutExpired as exc:
+        # The gate ran out of time before it said pass or fail: UNOBSERVED
+        # (SKIP, like `unobserved_exit_codes`), never an observed FAIL.
         return UserGateResult(
             gate.name,
             gate.pillar,
-            "FAIL",
-            _timeout_message(exc.stdout, exc.stderr),
+            "SKIP",
+            _timeout_message(exc.stdout, exc.stderr, gate.timeout),
             execution_observed=True,
+            reason=GATE_REASON_TIMEOUT,
         )
 
     if completed.returncode == 0:
@@ -1954,6 +1975,20 @@ def detect_project_gates(
     return detected
 
 
+def _proposed_timeout(command: str) -> int:
+    """The `timeout` HyoDo writes for a newly proposed gate.
+
+    A full pytest run routinely outlasts `DEFAULT_TIMEOUT_SECONDS`, so the
+    pytest gates proposed above (``pytest -q``, or ``bash -c 'cd REL && pytest
+    -q'`` for a subproject) are written with `PYTEST_GATE_TIMEOUT_SECONDS`.
+    Only the rendered proposal changes: an existing gates.toml is never
+    rewritten, and a gate without a `timeout` key still loads with the default.
+    """
+    if command == "pytest -q" or command.endswith("&& pytest -q'"):
+        return PYTEST_GATE_TIMEOUT_SECONDS
+    return DEFAULT_TIMEOUT_SECONDS
+
+
 def render_gates_toml(detected: dict[str, Any]) -> str:
     """Render *detected* (as returned by `detect_project_gates`) as schema v1 TOML.
 
@@ -1968,7 +2003,7 @@ def render_gates_toml(detected: dict[str, Any]) -> str:
         pillar = spec["pillar"]
         command = spec["command"]
         source = spec.get("source")
-        timeout = int(spec.get("timeout", DEFAULT_TIMEOUT_SECONDS))
+        timeout = int(spec.get("timeout", _proposed_timeout(command)))
 
         lines.append("")
         if source:
