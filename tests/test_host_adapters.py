@@ -237,80 +237,87 @@ def test_policy_check_can_emit_cursor_native_response(tmp_path: Path) -> None:
     assert json.loads(result.stdout) == {"permission": "allow"}
 
 
-def test_policy_check_can_emit_codex_native_response(tmp_path: Path) -> None:
+_POLICIES_BY_DECISION = {
+    "ALLOW": 'schema = "hyodo.policy/v1"\nallowed_tools = ["Bash"]\n',
+    "DENY": 'schema = "hyodo.policy/v1"\nallowed_tools = ["Read"]\n',
+    "ASK": 'schema = "hyodo.policy/v1"\nask_tools = ["Bash"]\n',
+    "UNOBSERVED": None,  # no policy file at all: policy_missing
+}
+
+
+def _run_policy_check(tmp_path: Path, decision: str, payload: dict[str, object], *extra: str):
     from typer.testing import CliRunner
 
-    policy_dir = tmp_path / ".hyodo"
-    policy_dir.mkdir()
-    (policy_dir / "policy.toml").write_text(
-        'schema = "hyodo.policy/v1"\nallowed_tools = ["Bash"]\n',
-        encoding="utf-8",
-    )
-    payload = _codex()
-    payload["cwd"] = str(tmp_path)
     from hyodo.cli.main import app
 
-    result = CliRunner().invoke(
+    policy_dir = tmp_path / ".hyodo"
+    policy_dir.mkdir(exist_ok=True)
+    policy_text = _POLICIES_BY_DECISION[decision]
+    if policy_text is not None:
+        (policy_dir / "policy.toml").write_text(policy_text, encoding="utf-8")
+    payload["cwd"] = str(tmp_path)
+    return CliRunner().invoke(
         app,
-        [
-            "policy",
-            "check",
-            "--stdin",
-            "--hook",
-            "codex",
-            "--native-response",
-            "--json",
-            "--root",
-            str(tmp_path),
-        ],
+        ["policy", "check", "--stdin", *extra, "--json", "--root", str(tmp_path)],
         input=json.dumps(payload),
     )
-    assert result.exit_code == 0
-    response = json.loads(result.stdout)
-    assert response["hookSpecificOutput"]["permissionDecision"] == "allow"
 
-    (policy_dir / "policy.toml").write_text(
-        'schema = "hyodo.policy/v1"\nallowed_tools = ["Read"]\n',
-        encoding="utf-8",
-    )
-    result = CliRunner().invoke(
-        app,
-        [
-            "policy",
-            "check",
-            "--stdin",
-            "--hook",
-            "codex",
-            "--native-response",
-            "--json",
-            "--root",
-            str(tmp_path),
-        ],
-        input=json.dumps(payload),
-    )
-    assert result.exit_code == 1
-    response = json.loads(result.stdout)
-    assert response["hookSpecificOutput"]["permissionDecision"] == "deny"
 
-    (policy_dir / "policy.toml").unlink()
-    result = CliRunner().invoke(
-        app,
-        [
-            "policy",
-            "check",
-            "--stdin",
-            "--hook",
-            "codex",
-            "--native-response",
-            "--json",
-            "--root",
-            str(tmp_path),
-        ],
-        input=json.dumps(payload),
+@pytest.mark.parametrize(
+    ("decision", "permission"),
+    [("ALLOW", "allow"), ("DENY", "deny"), ("ASK", "deny"), ("UNOBSERVED", "deny")],
+)
+def test_policy_check_codex_native_response_exits_zero_with_envelope(
+    tmp_path: Path, decision: str, permission: str
+) -> None:
+    # Codex blocks only on exit 0 + deny JSON (or exit 2 + a stderr reason).
+    # Any other exit is a hook failure, and Codex then runs the tool anyway.
+    result = _run_policy_check(tmp_path, decision, _codex(), "--hook", "codex", "--native-response")
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse"
+    assert output["permissionDecision"] == permission
+    if permission == "deny":
+        assert output["permissionDecisionReason"].startswith("HyoDo blocked this action:")
+    else:
+        assert "permissionDecisionReason" not in output
+    if decision == "UNOBSERVED":
+        assert "policy_missing" in output["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    ("decision", "exit_code"), [("ALLOW", 0), ("DENY", 1), ("UNOBSERVED", 2), ("ASK", 3)]
+)
+def test_policy_check_codex_hook_without_native_response_keeps_cli_exits(
+    tmp_path: Path, decision: str, exit_code: int
+) -> None:
+    result = _run_policy_check(tmp_path, decision, _codex(), "--hook", "codex")
+    assert result.exit_code == exit_code, result.output
+    payload = json.loads(result.stdout)
+    assert payload["decision"] == decision
+    assert payload["exit_code"] == exit_code
+
+
+@pytest.mark.parametrize(
+    ("decision", "exit_code"), [("ALLOW", 0), ("DENY", 1), ("UNOBSERVED", 2), ("ASK", 3)]
+)
+def test_policy_check_cursor_native_response_keeps_cli_exits(
+    tmp_path: Path, decision: str, exit_code: int
+) -> None:
+    payload = _cursor("preToolUse")
+    payload["tool_name"] = "Bash"
+    result = _run_policy_check(tmp_path, decision, payload, "--hook", "cursor", "--native-response")
+    assert result.exit_code == exit_code, result.output
+    assert "permission" in json.loads(result.stdout)
+
+
+def test_policy_check_codex_native_response_shadow_still_exits_zero(tmp_path: Path) -> None:
+    result = _run_policy_check(
+        tmp_path, "DENY", _codex(), "--hook", "codex", "--native-response", "--shadow"
     )
-    assert result.exit_code == 2
-    response = json.loads(result.stdout)
-    assert response["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
 
 
 def _codex_ids(event: str) -> str:
