@@ -36,6 +36,13 @@ it writes `.hyodo/gates.toml`; with zero detections it writes
 `.hyodo/gates.toml.example` instead, creates no live gates file, and `check`
 keeps the built-in sampled fallback. Review and commit a live gates file with
 your team policy. An existing config is left alone unless `--force` is given.
+`init` proposes pytest only when the project declares it: `pyproject.toml`
+names pytest (for example a `[tool.pytest.ini_options]` table), or a
+`pytest.ini`, `tox.ini [pytest]` or `setup.cfg [tool:pytest]` exists. Test
+files alone, `.pytest_cache/` and `__pycache__/` are not a declaration. When a
+`tests/` or `test/` directory has tests that no proposed gate runs, `init` says
+so; the sampled `check` (no gates configured) says those tests were not run
+(JSON `unrun_test_dirs`). Neither runs anything undeclared.
 No detected tools means no invented passing gate; `check` exits **2** when no
 executable gates run, **1** when a gate fails, and **0** only when at least one
 gate ran and all passed. See the

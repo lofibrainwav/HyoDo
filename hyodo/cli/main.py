@@ -157,6 +157,8 @@ from hyodo.gates import (
     revoke_gate_trust,
     run_user_gates_with_trust,
     sanitize_gate_text,
+    unrun_python_tests,
+    unrun_tests_hint,
 )
 from hyodo.graph_export import build_graph_export
 from hyodo.graph_view import build_actor_rings
@@ -1579,6 +1581,12 @@ def init(
         raise typer.Exit(1)
 
     detected = detect_project_gates(root)
+    # Say when tests exist that no proposed gate runs, instead of leaving them
+    # silently unrun. The hint never adds a gate: only a declaration does.
+    unrun_tests = unrun_python_tests(root, [spec["command"] for spec in detected.values()])
+    unrun_note = (
+        rich_escape(unrun_tests_hint(unrun_tests, init_command=True)) if unrun_tests else ""
+    )
 
     if detected:
         table = Table(title="Detected gates to absorb", show_header=True)
@@ -1592,6 +1600,8 @@ def init(
                 name, _trilingual_pillar_label(spec["pillar"]), spec["command"], spec["source"]
             )
         console.print(table)
+        if unrun_note:
+            console.print(f"[yellow]{unrun_note}[/yellow]")
         rendered = render_gates_toml(detected)
     else:
         # Zero detections must not produce a live `.hyodo/gates.toml`. Its mere
@@ -1606,6 +1616,8 @@ def init(
                 f"[dim]Project file(s) present: {', '.join(markers)} — a project file "
                 "on its own is not a detected tool.[/dim]"
             )
+        if unrun_note:
+            console.print(f"[yellow]{unrun_note}[/yellow]")
         example_path = gates_path.with_suffix(".toml.example")
         example_path.parent.mkdir(parents=True, exist_ok=True)
         example_path.write_text(_GATES_INIT_EMPTY_TEMPLATE, encoding="utf-8")
@@ -2010,6 +2022,90 @@ def _resolve_audience_or_exit(
         raise typer.Exit(2) from exc
 
 
+_TARGET_CHANGES_SHOWN = 5
+
+
+def _display_path(path: str) -> str:
+    """*path* made safe for one human-readable line.
+
+    Changed paths come from files a gate created, so their names are
+    untrusted: a newline could print a forged `HYODO PASS` verdict line and an
+    ESC sequence could drive the terminal. Every unprintable character becomes
+    a visible Python-style escape; printable text (Hangul included) is kept.
+    """
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in path
+    )
+
+
+_PORCELAIN_RENAME_RE = re.compile(r'^(?:"(?:[^"\\]|\\.)*"|.*?) -> ("(?:[^"\\]|\\.)*"|.*)$')
+_GIT_QUOTE_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13}
+
+
+def _unquote_git_path(path: str) -> str:
+    """Undo git's C-style path quoting (`core.quotePath`).
+
+    `git status --porcelain` wraps a path holding a space-adjacent special,
+    a quote, a backslash or a non-ASCII byte in double quotes, with `\\ooo`
+    octal bytes for UTF-8. An unquoted path is returned as is.
+    """
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    body, out, index = path[1:-1], bytearray(), 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 == len(body):
+            out += char.encode("utf-8")
+            index += 1
+            continue
+        nxt = body[index + 1]
+        octal = body[index + 1 : index + 4]
+        if len(octal) == 3 and all(c in "01234567" for c in octal):
+            out.append(int(octal, 8))
+            index += 4
+        else:
+            out += bytes([_GIT_QUOTE_ESCAPES[nxt]]) if nxt in _GIT_QUOTE_ESCAPES else nxt.encode()
+            index += 2
+    # Non-UTF-8 bytes become visible `\\xNN` text: a lone surrogate could not
+    # be written to a strict UTF-8 stdout or JSON consumer.
+    return out.decode("utf-8", errors="backslashreplace")
+
+
+def _porcelain_changes(before: Any, after: Any) -> list[tuple[str, str]]:
+    """`(status, path)` for each `git status --porcelain` entry that differs.
+
+    Names what moved under the gates so "target tree changed" is actionable.
+    It is a description only: whether the target moved is decided by the
+    fingerprints, and a re-edit of an already-modified file (same status line)
+    changes content without appearing here.
+    """
+    if not isinstance(before, str) or not isinstance(after, str):
+        return []
+
+    def _entries(porcelain: str) -> set[tuple[str, str]]:
+        entries = set()
+        for line in porcelain.splitlines():
+            # `_run_git` strips the output, which can eat the leading space of
+            # the first line's two-column status (" M a.py" -> "M a.py").
+            if len(line) > 3 and line[2] == " ":
+                status, path = line[:2].strip(), line[3:]
+            elif " " in line:
+                status, path = line.split(" ", 1)
+            else:
+                continue
+            if status[:1] in {"R", "C"}:
+                # A rename/copy is `<old> -> <new>`; the new path is what exists.
+                match = _PORCELAIN_RENAME_RE.match(path)
+                if match:
+                    path = match.group(1)
+            entries.add((status, _unquote_git_path(path)))
+        return entries
+
+    old, new = _entries(before), _entries(after)
+    return sorted(old ^ new, key=lambda entry: (entry[1], entry[0]))
+
+
 @contextmanager
 def _verdict_output(
     command: str,
@@ -2047,6 +2143,10 @@ def _verdict_output(
     # Same axis as MISMATCH: gates that ran across a mid-check tree change
     # describe no single commit, so their verdict cannot be reported as green.
     provenance_post = state.get("provenance_post")
+    state_pre = state.get("target_state_pre")
+    state_post = state.get("target_state_post")
+    porcelain_pre = state_pre.get("porcelain") if isinstance(state_pre, dict) else None
+    porcelain_post = state_post.get("porcelain") if isinstance(state_post, dict) else None
     target_moved = (
         provenance is not None
         and provenance_post is not None
@@ -2055,8 +2155,6 @@ def _verdict_output(
             or provenance.target_dirty != provenance_post.target_dirty
         )
     )
-    state_pre = state.get("target_state_pre")
-    state_post = state.get("target_state_post")
     if isinstance(state_pre, dict) and isinstance(state_post, dict) and state_pre != state_post:
         # Dirty-again mid-run: same commit, dirty before and after, but the
         # actual bytes changed under the gates. The boolean pair cannot see it.
@@ -2072,11 +2170,26 @@ def _verdict_output(
     if snapshot_unobserved and decision == "PASS":
         decision = "UNOBSERVED"
         detail = "Git input content snapshot could not be observed within its bounds"
+    changed_lines: list[tuple[str, str]] = []
+    changed_paths: list[str] = []
     if target_moved:
         state["target_changed_during_run"] = True
+        changed_lines = _porcelain_changes(porcelain_pre, porcelain_post)
+        changed_paths = list(dict.fromkeys(path for _status, path in changed_lines))
+        if changed_paths:
+            state["target_changes"] = changed_paths
     if target_moved and decision == "PASS":
         decision = "UNOBSERVED"
         detail = "target tree changed during the run (commit, dirty state, or input content differ)"
+        if changed_paths:
+            shown = ", ".join(_display_path(path) for path in changed_paths[:_TARGET_CHANGES_SHOWN])
+            more = len(changed_paths) - _TARGET_CHANGES_SHOWN
+            detail += f": {shown}" + (f" (+{more} more)" if more > 0 else "")
+            if any(status == "??" for status, _path in changed_lines):
+                detail += (
+                    "; if a gate's own build or cache output appeared, add it to .gitignore"
+                    " and re-run"
+                )
     if exit_code == 0 and (target_moved or snapshot_unobserved):
         # Exit 0 means "all executed gates passed" to callers that only read
         # the process status. A moved target, or an input snapshot that could
@@ -2167,6 +2280,8 @@ def _verdict_output(
                 payload["test_integrity"] = state["test_integrity"]
             if "dx_signals" in state:
                 payload["dx_signals"] = state["dx_signals"]
+            if state.get("unrun_test_dirs"):
+                payload["unrun_test_dirs"] = state["unrun_test_dirs"]
             # Additive 4.21 truths. `status`, `gates_ran`, `gates_total`,
             # `failed` and `exit_code` above are untouched 4.20 keys.
             payload["coverage"] = state["coverage"]
@@ -2204,6 +2319,8 @@ def _verdict_output(
                 }
             if state.get("target_changed_during_run"):
                 payload["target_changed_during_run"] = True
+            if state.get("target_changes"):
+                payload["target_changes"] = state["target_changes"]
             if provenance_post is not None:
                 payload["provenance_post"] = provenance_post.to_portable_dict()
         elif "json_payload" in state:
@@ -2534,6 +2651,18 @@ def check(
                 sampled=True,
             )
             _print_general_results(gen_results, check_root)
+            # The verdict below covers syntax only. No gate is configured on
+            # this path, so tests that exist were not run -- even when pytest
+            # is declared. Say so, so a sampled PASS is never read as "the
+            # tests pass". Nothing is executed for them.
+            unrun_tests = unrun_python_tests(check_root, [])
+            if unrun_tests:
+                verdict_state["unrun_test_dirs"] = unrun_tests
+                console.print(
+                    "[yellow]"
+                    + rich_escape(unrun_tests_hint(unrun_tests, init_command=False))
+                    + "[/yellow]"
+                )
             gen_failed = [r for r in gen_results if r.status is GateStatus.FAIL]
             gen_executed = [
                 r for r in gen_results if r.status in {GateStatus.PASS, GateStatus.FAIL}

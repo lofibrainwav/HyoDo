@@ -14,6 +14,18 @@ and before/after digests. It includes Git-tracked and unignored files plus
 symlink destinations participate in the digest; external symlink targets do
 not. The current bounds are 20,000 files and 128 MiB of content per snapshot.
 
+Nothing a gate writes is exempt: a `__pycache__/*.pyc` that appears during the
+run is a change like any other file. Approved gates run with
+`PYTHONDONTWRITEBYTECODE=1` (unless the environment already sets it) so that a
+Python gate does not write that cache in a checkout without a `.gitignore`
+(issue #687); see [GATES_SYNTAX.md](./GATES_SYNTAX.md). When the target moved
+and `git status` lines changed, the verdict names those paths (JSON
+`target_changes`), so a tool's own output such as `.coverage` can be added to
+`.gitignore`. A re-edit of an already-modified file changes content without
+changing its status line, so it is detected but not named. In the terminal,
+unprintable characters in a name are shown as escapes (`\n`, `\x1b`), so a file
+name cannot print a line of its own.
+
 A changed snapshot withholds JSON gate rows and changes a successful check to
 `UNOBSERVED`, with process exit code 2. An unreadable or over-budget snapshot
 also withholds rows and changes a successful check to `UNOBSERVED`/exit 2.

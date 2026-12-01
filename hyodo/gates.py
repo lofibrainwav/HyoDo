@@ -950,16 +950,23 @@ def _is_within_root(root: Path, match: str, resolved_root: Path) -> bool:
     return resolved_match == resolved_root or resolved_root in resolved_match.parents
 
 
-def _build_env(env_tokens: tuple[str, ...]) -> dict[str, str] | None:
-    """Merge leading ``KEY=VALUE`` assignments onto ``os.environ``.
+#: Set to "1" for every approved gate unless the caller's environment already
+#: sets it (any value, including empty, is kept) or the gate's own
+#: ``KEY=VALUE`` prefix sets it. A Python gate (pytest, an import) otherwise
+#: writes `__pycache__/*.pyc` into a checkout that has no `.gitignore`, and the
+#: tree-integrity comparison -- which stays exactly as strict -- then reports
+#: the first run as "target tree changed during the run" (issue #687). It only
+#: stops CPython's implicit cache writes; anything a gate writes on purpose,
+#: including a `.pyc`, is still a change.
+BYTECODE_ENV_VAR = "PYTHONDONTWRITEBYTECODE"
 
-    An empty tuple means the gate did not use env-prefix syntax; returning
-    ``None`` keeps ``subprocess.run`` on its default inherit-parent path so
-    pre-existing behavior is byte-for-byte unchanged.
+
+def _build_env(env_tokens: tuple[str, ...]) -> dict[str, str] | None:
+    """The gate's environment: ``os.environ``, `BYTECODE_ENV_VAR`, then the
+    gate's leading ``KEY=VALUE`` assignments, in increasing precedence.
     """
-    if not env_tokens:
-        return None
     merged = dict(os.environ)
+    merged.setdefault(BYTECODE_ENV_VAR, "1")
     for token in env_tokens:
         key, _, value = token.partition("=")
         merged[key] = value
@@ -1048,6 +1055,102 @@ def _detect_pyproject_gates(root: Path) -> dict[str, dict[str, str]]:
     if "ruff" in lowered:
         detected["ruff"] = {"pillar": "beauty", "command": "ruff check", "source": "pyproject.toml"}
     return detected
+
+
+#: pytest's own configuration files and the section that makes each one a
+#: pytest declaration (None: the file itself is). These are what a project
+#: writes on purpose. `.pytest_cache/`, `__pycache__/` and `*.pyc` are left by
+#: a past run and prove nothing about what should run, so they are not read.
+_PYTEST_CONFIG_FILES: tuple[tuple[str, str | None], ...] = (
+    ("pytest.ini", None),
+    ("tox.ini", "[pytest]"),
+    ("setup.cfg", "[tool:pytest]"),
+)
+
+
+def _detect_pytest_config_gates(root: Path) -> dict[str, dict[str, str]]:
+    for name, section in _PYTEST_CONFIG_FILES:
+        path = root / name
+        if not path.is_file():
+            continue
+        if section is not None:
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not any(line.strip() == section for line in lines):
+                continue
+        return {"pytest": {"pillar": "truth", "command": "pytest -q", "source": name}}
+    return {}
+
+
+_PYTHON_TEST_DIRS = ("tests", "test")
+_PYTHON_TEST_SCAN_LIMIT = 2_000
+
+
+#: Commands that run a project's tests from the checkout root. A hint only, so
+#: this is deliberately generous: a false match merely hides the hint.
+_ROOT_TEST_RUNNER_RE = re.compile(
+    r"(?:^|[\s/])(?:py\.?test|tox|nox|unittest|make\s+(?:test|check)|hatch\s+test)(?:\s|$)"
+)
+#: Nested-project gates `cd` into a subdirectory first; they run that
+#: subproject's tests, not the root `tests/` directory.
+_NESTED_GATE_PREFIX = "bash -c 'cd "
+
+
+def gate_runs_root_tests(command: str) -> bool:
+    """Whether *command* looks like it runs the tests of the checkout root."""
+    if command.startswith(_NESTED_GATE_PREFIX):
+        return False
+    return bool(_ROOT_TEST_RUNNER_RE.search(command))
+
+
+def python_test_dirs(root: Path) -> list[str]:
+    """`tests/` and `test/` under *root* that hold a `test_*.py` or `*_test.py`.
+
+    Test files are a convention, not a declaration: they never become a gate
+    on their own. `init` and the sampled `check` use this only to say that
+    tests exist which no gate runs, instead of passing in silence.
+    """
+    found: list[str] = []
+    for name in _PYTHON_TEST_DIRS:
+        directory = root / name
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        try:
+            for seen, path in enumerate(directory.rglob("*.py")):
+                if seen >= _PYTHON_TEST_SCAN_LIMIT:
+                    break
+                if path.name.startswith("test_") or path.stem.endswith("_test"):
+                    found.append(name)
+                    break
+        except OSError:
+            continue
+    return found
+
+
+def unrun_python_tests(root: Path, commands: list[str]) -> list[str]:
+    """Test directories under *root* when none of *commands* runs root tests."""
+    if any(gate_runs_root_tests(command) for command in commands):
+        return []
+    return python_test_dirs(root)
+
+
+def unrun_tests_hint(directories: list[str], *, init_command: bool) -> str:
+    """One plain sentence naming *directories* and how to get them run."""
+    where = ", ".join(f"{name}/" for name in directories)
+    if init_command:
+        return (
+            f"Python tests found in {where} but no proposed gate runs them: HyoDo proposes "
+            "pytest only when the project declares it. To have them run, add a "
+            "[tool.pytest.ini_options] table to pyproject.toml (or a pytest.ini), then "
+            "re-run `hyodo init` (with --force if .hyodo/gates.toml exists), or add a "
+            "[gates.tests] command to .hyodo/gates.toml yourself."
+        )
+    return (
+        f"Python tests found in {where} were not run: no gates are configured, and the "
+        "sampled gates only check syntax. Run `hyodo init` to see how to set up a test gate."
+    )
 
 
 def _detect_package_json_gates(root: Path) -> dict[str, dict[str, str]]:
@@ -1401,7 +1504,8 @@ def detect_project_gates(root: Path) -> dict[str, dict[str, str]]:
     proposed it. An unrecognized/empty checkout returns an empty mapping --
     detection is honest about finding nothing rather than guessing.
 
-    Root-level tooling (this checkout's own ``pyproject.toml``,
+    Root-level tooling (this checkout's own ``pyproject.toml``, pytest's
+    ``pytest.ini`` / ``tox.ini [pytest]`` / ``setup.cfg [tool:pytest]``,
     ``package.json``, ``tsconfig.json``, ``go.mod``, ``Cargo.toml``,
     ``Makefile``) is detected first and always wins its existing gate names.
     Subdirectories are then scanned for the same markers (excluding
@@ -1410,6 +1514,7 @@ def detect_project_gates(root: Path) -> dict[str, dict[str, str]]:
     gets BYOG gates proposed instead of a silently empty ``gates.toml``.
     """
     detected: dict[str, dict[str, str]] = {}
+    detected.update(_detect_pytest_config_gates(root))
     detected.update(_detect_pyproject_gates(root))
     detected.update(_detect_package_json_gates(root))
     detected.update(_detect_tsconfig_gates(root))
