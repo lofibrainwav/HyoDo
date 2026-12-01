@@ -445,7 +445,7 @@ def _route_notice(plan: dict[str, Any]) -> str | None:
         elif reason == "no_developer_terms":
             why = (
                 "the Korean glossary recognized only general words in the task (such as "
-                "plan or confirm), none that marks it as a software task"
+                "plan or check), none that marks it as a software task"
             )
         else:
             why = (

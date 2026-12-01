@@ -363,3 +363,77 @@ def test_category_warning_renders_empty_and_list_values_cleanly(
     assert f"mod/alpha: frontmatter category {shown}" in err
     assert "'[]'" not in err
     assert "\"['" not in err
+
+
+# --- re-review of 6a78fde: collisions and ASCII evidence -------------------------
+
+KO_BLOCKED = {
+    "CRAFTSMAN_EXAM": "\uae30\ub2a5\uc0ac",
+    "FUNCTIONAL_COSMETIC": "\uae30\ub2a5\uc131",
+    "SHERIFF": "\ubcf4\uc548\uad00",
+    "SAFETY_GOGGLES": "\ubcf4\uc548\uacbd",
+    "BUILD_UP": "\ube4c\ub4dc\uc5c5",
+    "ROGUELIKE": "\ub85c\uadf8\ub77c\uc774\ud06c",
+    "DEVELOPMENT_RESTRICTED_ZONE": "\uac1c\ubc1c\uc81c\ud55c\uad6c\uc5ed",
+    "CORDLESS": "\ucf54\ub4dc\ub9ac\uc2a4",
+    "COMMITMENT": "\ucee4\ubc0b\uba3c\ud2b8",
+    "STATEMENT": "\uba85\uc138\uc11c",
+}
+KO_KEPT = {
+    "FEATURE_OBJ": ("\uae30\ub2a5\uc744", ["feature"]),
+    "SECURITY_SUBJ": ("\ubcf4\uc548\uc774", ["security"]),
+    "CODE_REVIEW": ("\ucf54\ub4dc\ub9ac\ubdf0", ["code", "review"]),
+    "INDEPENDENT_ADJ": ("\ub3c5\ub9bd\uc801\uc778", ["independent"]),
+    "FIX_AND": ("\uace0\uce58\uace0", ["fix"]),
+    "BUILD_WITH": ("\ube4c\ub4dc\uc640", ["build"]),
+    "TEST_PLURAL": ("\ud14c\uc2a4\ud2b8\ub4e4", ["test"]),
+}
+KO_PLAN_AND_RUN = (
+    " \ud64d\ubcf4 \uacc4\ud68d\uc744 \uc138\uc6b0\uace0 \uc2e4\ud589\ud574 \uc8fc\uc138\uc694"
+)
+KO_CONFIRM = "\ud655\uc778"
+KO_YEAR_SUFFIX = "\ub144"
+KO_NEW_SKILL = "\uc0c8 skill \ub9cc\ub4e4\uc5b4\uc918: changelog \uc791\uc131\uc6a9"
+
+
+@pytest.mark.parametrize("name", sorted(KO_BLOCKED))
+def test_a_key_followed_by_more_word_syllables_is_not_a_match(router: Any, name: str) -> None:
+    """Structural rule: a key of fewer than three syllables must be followed by a
+    particle or ending, another key, or the end of the word; "craftsman exam" does
+    not read as "feature", "sheriff" not as "security"."""
+    assert [eng for _, eng in router._glossary_matches(KO_BLOCKED[name])] == []
+
+
+@pytest.mark.parametrize("name", sorted(KO_KEPT))
+def test_a_key_followed_by_a_particle_or_another_key_still_matches(router: Any, name: str) -> None:
+    word, english = KO_KEPT[name]
+    assert [eng for _, eng in router._glossary_matches(word)] == english
+
+
+def test_confirm_word_reads_as_check(router: Any) -> None:
+    assert [eng for _, eng in router._glossary_matches(KO_CONFIRM)] == ["check"]
+
+
+@pytest.mark.parametrize("ascii_word", ["SNS", "KTX", "iPhone", "2025"])
+def test_an_unrelated_ascii_word_does_not_make_everyday_korean_measurable(
+    factory: Any, workspace: Path, ascii_word: str
+) -> None:
+    """An acronym, brand, or number is not software vocabulary of the catalog."""
+    plan = factory.route_skills_for_task(workspace, ascii_word + KO_PLAN_AND_RUN)
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+    assert plan["selected_skills"] == []
+
+
+def test_digits_attached_to_korean_are_not_ascii_evidence(factory: Any, workspace: Path) -> None:
+    plan = factory.route_skills_for_task(workspace, "2025" + KO_YEAR_SUFFIX + KO_PLAN_AND_RUN)
+    assert plan["relevance"]["state"] == "UNOBSERVED"
+
+
+def test_an_english_word_from_the_catalog_vocabulary_still_counts(
+    factory: Any, workspace: Path
+) -> None:
+    """Mixed task m07 (new skill for writing changelogs): "skill" is a word of the
+    catalog's own metadata, so the task is measured and selects writing-skills."""
+    plan = factory.route_skills_for_task(workspace, KO_NEW_SKILL)
+    assert plan["relevance"]["state"] == "OBSERVED"
+    assert plan["selected_skills"] == ["superpowers/writing-skills"]

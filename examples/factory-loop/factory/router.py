@@ -219,13 +219,17 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 # start unrelated words (a district name, "soon", resume "specs", quarantine).
 #
 # Matching (`_glossary_matches`): a key must start a Korean word, or follow another
-# key directly (compounds such as code + review). Whatever follows the last key --
-# particles and verb endings -- is ignored, so "test" + object particle still reads
-# as "test". A key never matches inside an unrelated word ("program" contains the
-# syllables of "log"), and `_KO_NOT_TERMS` lists words that start with a key but
-# mean something else. Keys are at least two syllables; a verb whose stem changes
-# when conjugated lists each stem form (fix: three forms). Keys are written as
-# escapes because this public file stays English.
+# key directly (compounds such as code + review). A key of fewer than three
+# syllables must then be followed by the end of the word, another key, or a
+# particle or ending (`_KO_CONTINUATIONS`: the object particle, "-hada" forms, ...),
+# so "test" + object particle still reads as "test" but "craftsman exam" does not
+# read as "feature" and "sheriff" does not read as "security". Verb stems
+# (`_KO_VERB_STEMS`) are exempt because their endings vary. A key never matches
+# inside an unrelated word ("program" contains the syllables of "log"), and
+# `_KO_NOT_TERMS` lists the few words that still pass these rules but mean something
+# else. Keys are at least two syllables; a verb whose stem changes when conjugated
+# lists each stem form (fix: three forms). Keys are written as escapes because this
+# public file stays English.
 _KO_GLOSSARY: dict[str, str] = {
     "\ud14c\uc2a4\ud2b8": "test",
     "\ubc84\uadf8": "bug",
@@ -243,13 +247,13 @@ _KO_GLOSSARY: dict[str, str] = {
     "\ub514\ubc84\uadf8": "debug",
     "\ub514\ubc84\uae45": "debug",
     "\ub9ac\ubdf0": "review",
+    "\ub9ac\ubdf0\uc5b4": "reviewer",
     "\uac80\ud1a0": "review",
     "\ucf54\ub4dc": "code",
     "\uc694\uccad": "request",
     "\ud53c\ub4dc\ubc31": "feedback",
     "\ucf54\uba58\ud2b8": "comment",
     "\ub313\uae00": "comment",
-    "\uc8fc\uc11d": "comment",
     "\uc81c\uc548": "suggestion",
     "\ubc18\uc601": "apply",
     "\uacc4\ud68d": "plan",
@@ -269,7 +273,7 @@ _KO_GLOSSARY: dict[str, str] = {
     "\ucee4\ubc0b": "commit",
     "\ubc30\ud3ec": "deploy",
     "\uac80\uc99d": "verify",
-    "\ud655\uc778": "confirm",
+    "\ud655\uc778": "check",
     "\uc644\ub8cc": "complete",
     "\ub05d\ub098": "finish",
     "\ub05d\ub0ac": "finish",
@@ -278,6 +282,7 @@ _KO_GLOSSARY: dict[str, str] = {
     "\ubcd1\ub82c": "parallel",
     "\ub3d9\uc2dc": "concurrent",
     "\ub3c5\ub9bd": "independent",
+    "\ub3c5\ub9bd\uc801": "independent",
     "\uc5d0\uc774\uc804\ud2b8": "agent",
     "\ub514\uc2a4\ud328\uce58": "dispatch",
     "\uc624\ucf00\uc2a4\ud2b8\ub808\uc774\uc158": "orchestration",
@@ -315,57 +320,79 @@ _KO_GLOSSARY: dict[str, str] = {
     "\uc0ac\uc6a9\uc790": "user",
 }
 _KO_GLOSSARY_KEYS = tuple(sorted(_KO_GLOSSARY, key=lambda k: (-len(k), k)))
-# Words that start with a glossary key but are not that term: "soon" starts with
-# the syllables of "merge".
-_KO_NOT_TERMS: tuple[str, ...] = ("\uba38\uc9c0\uc54a",)
-# English words of glossary terms that are developer-specific. A mostly Korean task
-# is measured only when the glossary recognizes at least one of them: "plan",
-# "execute", "confirm", "write", "request", "analyze", "cause", "complete" also
-# describe a trip, a contract, or a diet, so on their own they do not show that the
-# task is about software.
+_HANGUL_WORD_RE = re.compile("[\uac00-\ud7a3]+")
+# Words that pass the matching rules but are not the term: "soon" starts with the
+# syllables of "merge"; "developing country" is "development" + the particle "also"
+# + "country"; "roguelike" is "log" + the quotative ending.
+_KO_NOT_TERMS: tuple[str, ...] = (
+    "\ub85c\uadf8\ub77c\uc774",
+    "\uba38\uc9c0\uc54a",
+    "\uac1c\ubc1c\ub3c4\uc0c1\uad6d",
+)
+# Verb-stem keys whose endings vary too much to list (fix, finish, make, find).
+_KO_VERB_STEMS = frozenset(
+    {
+        "\uace0\uce58",
+        "\uace0\uccd0",
+        "\uace0\ucce4",
+        "\ub05d\ub098",
+        "\ub05d\ub0ac",
+        "\ub05d\ub0b4",
+        "\ub9cc\ub4e4",
+        "\ucc3e\uc544",
+        "\ucc3e\uae30",
+    }
+)
+# First syllables of particles and endings that may follow a short key: object,
+# subject, topic, locative, genitive, "also", instrumental, "and", "only", "from",
+# "until", "with", "like", "than", "or", quotative; "-hada"/"-doeda" verb forms; and
+# the noun suffixes "-jung" (in progress), "-yong" (for), "-deul" (plural), "-beop"
+# (method).
+_KO_CONTINUATIONS = frozenset(
+    "\uc744\ub97c\uc774\uac00\uc740\ub294\uc5d0\uc758\ub3c4\ub85c\uc73c\uc640\uacfc\ub9cc\ubd80\uae4c\ub791\uaed8\ucc98\ubcf4\ub098\ub77c\ub780\ud558\ud574\ud588\ud560\ud55c\ud568\ud569\ub410\ub418\ub41c\ub420\ub3fc\ub429\ub428\uc2dc\uc911\uc6a9\ub4e4\ubc95"
+)
+# English words of glossary terms that mark a task as software work. A mostly Korean
+# task is measured only when the glossary recognizes one of them (or the task has an
+# English word from the catalog's own metadata). Terms with a common everyday
+# meaning are left out even though they are glossary terms: "plan", "check",
+# "write", "analyze", "cause", "complete" (trips, contracts, diets), and "feature"
+# (motor function), "exception" ("exceptionally"), "deploy" (flyer distribution),
+# "session" (jazz), "security" (apartment security), "performance" (car),
+# "dependency", "repository" (storage), "worker", "brainstorm" (interior ideas).
+# "implement" stays: its everyday sense ("realize justice") is rare in requests.
 _KO_DEVELOPER_TERMS = frozenset(
     {
         "test",
         "bug",
         "error",
-        "exception",
         "debug",
         "review",
+        "reviewer",
         "code",
         "comment",
         "feedback",
         "implement",
-        "feature",
         "requirements",
         "spec",
         "branch",
         "merge",
         "commit",
-        "deploy",
         "verify",
         "agent",
         "subagent",
         "dispatch",
         "orchestration",
         "skill",
-        "worker",
         "worktree",
         "refactor",
-        "dependency",
         "function",
         "module",
-        "repository",
         "build",
         "log",
         "login",
         "development",
-        "brainstorm",
-        "security",
-        "performance",
-        "session",
     }
 )
-_HANGUL_WORD_RE = re.compile("[\uac00-\ud7a3]+")
 
 
 def _glossary_matches(text: str) -> list[tuple[str, str]]:
@@ -379,8 +406,17 @@ def _glossary_matches(text: str) -> list[tuple[str, str]]:
             key = next((k for k in _KO_GLOSSARY_KEYS if word.startswith(k, pos)), None)
             if key is None:
                 break
+            end = pos + len(key)
+            if not (
+                len(key) >= 3
+                or key in _KO_VERB_STEMS
+                or end == len(word)
+                or word[end] in _KO_CONTINUATIONS
+                or any(word.startswith(k, end) for k in _KO_GLOSSARY_KEYS)
+            ):
+                break
             found.append((key, _KO_GLOSSARY[key]))
-            pos += len(key)
+            pos = end
     return found
 
 
@@ -672,13 +708,30 @@ def _comparable_word_counts(prompt: str) -> tuple[int, int]:
     return comparable, len(words)
 
 
-def _relevance_unobserved_reason(prompt: str) -> str | None:
+_STANDALONE_ASCII_WORD_RE = re.compile(r"^[A-Za-z][A-Za-z-]*[A-Za-z]$")
+
+
+def _catalog_ascii_words(prompt: str, vocabulary: frozenset[str]) -> set[str]:
+    """Stemmed standalone alphabetic ASCII words of *prompt* that occur in *vocabulary*
+    (the stemmed terms of the catalog's skill names and metadata)."""
+    words = [w.strip(".,:;!?()[]{}'\"`") for w in prompt.split()]
+    standalone = " ".join(w for w in words if _STANDALONE_ASCII_WORD_RE.match(w))
+    return _relevance_terms(standalone) & vocabulary
+
+
+def _relevance_unobserved_reason(
+    prompt: str, vocabulary: frozenset[str] = frozenset()
+) -> str | None:
     """Why lexical relevance cannot be measured for *prompt*, or None when it can.
 
-    - ``no_content_words``: nothing but filler ("do it"), in any language.
-    - A prompt whose words are at least half ASCII is measured (unchanged for English).
+    - ``no_content_words``: nothing but filler ("do it").
+    - A prompt whose words are at least half ASCII is measured when it has any
+      comparable content word (an English word or a glossary term); for an
+      all-English prompt this is the rule that existed before the glossary.
     - A mostly non-ASCII prompt is measured only when the Korean glossary recognizes a
-      developer term (`_KO_DEVELOPER_TERMS`) and either half of its words are
+      developer term (`_KO_DEVELOPER_TERMS`) or the prompt has a standalone English
+      word from *vocabulary* (the catalog's own metadata terms; see
+      `_catalog_ascii_words`), and either half of its words are
       comparable (see `_comparable_word_counts`) or the glossary recognizes at least
       ``RELEVANCE_GLOSSARY_MIN_TERMS`` distinct terms. Korean sentences carry many
       particles and function words no glossary should list, so the share of
@@ -699,10 +752,11 @@ def _relevance_unobserved_reason(prompt: str) -> str | None:
     glossary_terms = {english for _, english in _glossary_matches(prompt)}
     if not glossary_terms:
         return "too_few_comparable_words"
-    # English words written into a Korean sentence ("skill", "PR", "changelog") are
-    # themselves the technical vocabulary, so they count like a developer term.
-    ascii_content = _relevance_terms(" ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9_.-]*", prompt)))
-    if not glossary_terms & _KO_DEVELOPER_TERMS and not ascii_content:
+    # An English word written into a Korean sentence counts like a developer term
+    # only when it stands alone (not "2025" glued to a Korean suffix), is alphabetic,
+    # and is a word of the catalog's own skill metadata ("skill"), so acronyms and
+    # brands ("SNS", "KTX", "iPhone") do not open the gate.
+    if not glossary_terms & _KO_DEVELOPER_TERMS and not _catalog_ascii_words(prompt, vocabulary):
         return "no_developer_terms"
     comparable, total = _comparable_word_counts(prompt)
     if comparable * 2 >= total or len(glossary_terms) >= RELEVANCE_GLOSSARY_MIN_TERMS:
@@ -710,9 +764,9 @@ def _relevance_unobserved_reason(prompt: str) -> str | None:
     return "too_few_comparable_words"
 
 
-def _relevance_observable(prompt: str) -> bool:
+def _relevance_observable(prompt: str, vocabulary: frozenset[str] = frozenset()) -> bool:
     """True when lexical relevance can be measured (see `_relevance_unobserved_reason`)."""
-    return _relevance_unobserved_reason(prompt) is None
+    return _relevance_unobserved_reason(prompt, vocabulary) is None
 
 
 def _unit_relevance_fields(unit: SkillUnitSpec) -> tuple[set[str], set[str]]:
@@ -1239,7 +1293,10 @@ def route_skills_for_task(
     for module_id in sorted(modules):
         relevance_text = re.sub(_mention_pattern(module_id), " ", relevance_text)
 
-    unobserved_reason = _relevance_unobserved_reason(relevance_text)
+    catalog_vocabulary = frozenset(
+        term for u in pool_units for field in _unit_relevance_fields(u) for term in field
+    )
+    unobserved_reason = _relevance_unobserved_reason(relevance_text, catalog_vocabulary)
     relevance_observed = unobserved_reason is None
     comparable_words, total_words = _comparable_word_counts(relevance_text)
     # Korean terms the glossary knows are compared through their English words; the

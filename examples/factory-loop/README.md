@@ -111,7 +111,12 @@ glossary of Korean developer terms (`_KO_GLOSSARY` in `factory/router.py`, for
 example test, bug, error, fix, cause, review, request, plan, branch, merge,
 verify, parallel, agent, skill). A Korean word that starts with a glossary term is
 compared through that term's English word; particles and verb endings after it
-are ignored. The task then goes through the same relevance check, thresholds,
+are ignored. A term of fewer than three syllables must be followed by the end of
+the word, another term, or a particle or ending, so a longer word that merely
+starts with it (a certificate exam starting with "feature", "sheriff" starting
+with "security") is not read as the term; a short list covers the few words that
+still slip through. Homonyms remain: the glossary cannot tell a piano chord from
+code or a movie review from a code review. The task then goes through the same relevance check, thresholds,
 and cap as an English task, and the plan lists the terms it used under
 `relevance.glossary_terms`. The glossary is fixed and is not a translator: words
 it does not list are not compared. It started as general developer vocabulary
@@ -119,15 +124,20 @@ and was then extended and pruned while looking at the Korean and mixed task sets
 under `tests/fixtures/factory_routing/`, so the numbers measured on those sets
 are in-sample, not evidence about Korean tasks in general.
 
-A word is comparable with the metadata when it is English (ASCII) or a Korean
-word that starts with a glossary term. A task whose words are at least half
-English is measured as before. A mostly Korean task is measured only when the
-glossary recognizes a developer term (such as test, bug, review, branch, merge,
-agent, skill; an English word written into the sentence also counts) and either
-half of its words are comparable or the glossary recognized at least two terms.
-General words such as plan, confirm, write, or analyze also describe trips,
-contracts, and diets, so they alone do not make a task measurable. Otherwise
-(including a task in another language, or only filler such as "do it"),
+A word is comparable with the metadata when it is ASCII (English words, but also
+numbers and acronyms) or a Korean word that starts with a glossary term. A task
+whose words are at least half ASCII is measured whenever it has a content word
+that can be compared, an English word or a glossary term; for an all-English task
+this is the same rule as before the glossary. A mostly Korean task is measured
+only when it shows it is software work: the glossary recognizes a developer term
+(such as test, bug, error, review, branch, merge, agent, skill), or the task
+contains a standalone English word that is part of the catalog's own skill
+metadata (acronyms, brands, and numbers such as SNS, KTX, 2025 do not count). It
+also needs half of its words comparable or at least two glossary terms. General
+words such as plan, check, write, or analyze, and homonyms such as feature,
+security, or deploy (distribution), also describe trips, contracts, and diets,
+so they alone do not make a task measurable. Otherwise (including a task in
+another language, or only filler such as "do it"),
 `relevance.state` is `UNOBSERVED` and `relevance.unobserved_reason` says why
 (`no_content_words`, `no_developer_terms`, `too_few_comparable_words`). Then
 `route` selects only pinned skills and skills whose author-declared category is
