@@ -51,7 +51,14 @@ Vercel project settings must still use the following build configuration:
 | Output Directory | `dist` |
 | Install Command | `npm ci` |
 
+`site/vercel.json` also sets `ignoreCommand`: Vercel builds when `site/`,
+`VERSION` or `ROADMAP.md` changed in the pushed commit and skips otherwise.
+The homepage reads the source version from `VERSION` and the published version
+from `ROADMAP.md`, so a release commit that touches only those two files must
+still rebuild the site.
+
 ## CI
 
 `.github/workflows/site.yml` runs `npm ci` and `npm run build` in this
-directory on any pull request or push that touches `site/**`.
+directory on any pull request or push that touches `site/**`, `VERSION` or
+`ROADMAP.md`.
