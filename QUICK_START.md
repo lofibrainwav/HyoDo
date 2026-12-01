@@ -60,7 +60,14 @@ there may be more and JSON adds `unrun_test_dirs_truncated: true`. Files are
 matched by name only. Neither runs anything undeclared.
 No detected tools means no invented passing gate; `check` exits **2** when no
 executable gates run, **1** when a gate fails, and **0** only when at least one
-gate ran and all passed. See the
+gate ran and all passed. A BYOG gate or the built-in pytest gate that hits its
+timeout did not report pass or fail: with no failed gate the run is
+`UNOBSERVED` and exits **2**, the message reads `timeout after Ns (result not
+observed)` with the end of the partial
+output, and JSON lists the gate under `timed_out`. A real failure still exits
+**1**. `init` writes `timeout = 600` for the pytest gates it proposes, and
+HyoDo's own checkout pytest gate also allows 600 seconds. The built-in ruff,
+pyright and sampled checks still report a timeout as a failure. See the
 [gate configuration reference](./docs/GATES_SYNTAX.md).
 
 For example, `init` on a project containing only `pyproject.toml` and a README

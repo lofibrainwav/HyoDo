@@ -139,13 +139,16 @@ from hyodo.eye import (
 )
 from hyodo.gates import (
     CHECKOUT_TRUST_IGNORED_NOTE,
+    GATE_REASON_TIMEOUT,
     GATES_CONFIG_RELATIVE_PATH,
     GATES_TRUST_ENV_VAR,
     GATES_TRUST_RELATIVE_PATH,
+    PYTEST_GATE_TIMEOUT_SECONDS,
     SCHEMA_ID,
     TRUST_PERSISTENCE_OBSERVED,
     GateProgress,
     GatesConfigError,
+    _timeout_message,
     approve_gate_trust,
     detect_project_gates,
     detect_project_markers,
@@ -352,6 +355,9 @@ class GateResult:
     status: GateStatus
     message: str
     execution_observed: bool = False
+    # `GATE_REASON_TIMEOUT` when the gate launched but its result was not
+    # observed before the timeout; None otherwise.
+    reason: str | None = None
 
     @classmethod
     def after_execution(cls, status: GateStatus, message: str) -> GateResult:
@@ -591,7 +597,13 @@ def run_pytest_check(root: Path | None, verbose: bool = False) -> GateResult:
 
     cmd = _tool_cmd("pytest", str(root / "tests"), "-q", "--tb=short", "-ra", isolated=False)
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=str(root))
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=PYTEST_GATE_TIMEOUT_SECONDS,
+            cwd=str(root),
+        )
         output = _combine_gate_streams(result.stdout, result.stderr)
         skipped = [
             line.strip()
@@ -620,8 +632,15 @@ def run_pytest_check(root: Path | None, verbose: bool = False) -> GateResult:
         return GateResult.after_execution(GateStatus.FAIL, f"exit code {result.returncode}")
     except FileNotFoundError:
         return _missing_tool_result("pytest", root)
-    except subprocess.TimeoutExpired:
-        return GateResult.after_execution(GateStatus.FAIL, "timeout (>300s)")
+    except subprocess.TimeoutExpired as exc:
+        # The suite ran out of time before it said pass or fail: the result is
+        # UNOBSERVED (SKIP with a timeout reason), never an observed FAIL.
+        return GateResult(
+            GateStatus.SKIP,
+            _timeout_message(exc.stdout, exc.stderr, PYTEST_GATE_TIMEOUT_SECONDS),
+            execution_observed=True,
+            reason=GATE_REASON_TIMEOUT,
+        )
     except Exception as e:
         return GateResult(GateStatus.FAIL, f"exception: {e}")
 
@@ -676,7 +695,9 @@ def run_sbom_check(root: Path | None, verbose: bool = False) -> GateResult:
 
 
 def _print_gate_result(result: GateResult) -> None:
-    if result.status is GateStatus.PASS:
+    if result.reason == GATE_REASON_TIMEOUT:
+        console.print(f"  [yellow]UNOBSERVED {result.message}[/yellow]")
+    elif result.status is GateStatus.PASS:
         console.print(f"  [green]PASS {result.message}[/green]")
     elif result.status is GateStatus.FAIL:
         console.print(f"  [red]FAIL {result.message}[/red]")
@@ -771,6 +792,19 @@ def _print_failure_guidance(failures: list[tuple[str, str]]) -> None:
     console.print("[yellow]Next action: fix the listed gate(s) and re-run hyodo check.[/yellow]")
 
 
+def _print_timeout_guidance(names: list[str]) -> None:
+    """Explain gates that hit their timeout: their result was not observed."""
+    console.print(
+        "[bold yellow]Some gates timed out — result not observed[/bold yellow] "
+        f"({', '.join(names)})"
+    )
+    console.print("[yellow]This is not a validation pass, and not a test failure.[/yellow]")
+    console.print(
+        "[yellow]Next action: re-run when the machine is less loaded, or raise the "
+        "gate's timeout.[/yellow]"
+    )
+
+
 LOOPBACK_HOST = "127.0.0.1"
 
 
@@ -822,7 +856,10 @@ def _collect_dashboard_evidence(
             dashboard_trust, user_gate_results = run_user_gates_with_trust(gates_config, root)
             gates = {
                 result.name: GateResult(
-                    GateStatus(result.status), result.message, result.execution_observed
+                    GateStatus(result.status),
+                    result.message,
+                    result.execution_observed,
+                    result.reason,
                 )
                 for result in user_gate_results
             }
@@ -2188,6 +2225,8 @@ def _verdict_output(
         detail = ", ".join(state.get("failed", [])) or (
             "all executed gates passed" if exit_code == 0 else "required gates UNOBSERVED"
         )
+        if not state.get("failed") and state.get("timed_out"):
+            detail = "timed out (result not observed): " + ", ".join(state["timed_out"])
     # Measurement provenance is a separate axis from policy: it does not ask
     # whether an actor was permitted to act, it asks whether this measurement
     # is valid at all. A MISMATCH means the gates that just ran came from a
@@ -2337,6 +2376,10 @@ def _verdict_output(
                 payload["test_integrity"] = state["test_integrity"]
             if "dx_signals" in state:
                 payload["dx_signals"] = state["dx_signals"]
+            if state.get("timed_out"):
+                # Additive: gates that hit their timeout, so a reader can tell
+                # "not observed in time" apart from an observed failure.
+                payload["timed_out"] = state["timed_out"]
             if state.get("unrun_test_dirs"):
                 payload["unrun_test_dirs"] = state["unrun_test_dirs"]
                 if state.get("unrun_test_dirs_truncated"):
@@ -2373,6 +2416,8 @@ def _verdict_output(
                         "status": row["status"],
                         "pillar": row["pillar"],
                         "message": row["message"],
+                        # Additive: present only when known (e.g. "timeout").
+                        **({"reason": row["reason"]} if row.get("reason") else {}),
                     }
                     for row in state["gate_rows"]
                 }
@@ -2592,6 +2637,7 @@ def check(
                 observed=sum(r.status in {"PASS", "FAIL"} for r in user_results),
                 expected=len(user_results),
                 failed=[r.name for r in user_results if r.status == "FAIL"],
+                timed_out=[r.name for r in user_results if r.reason == GATE_REASON_TIMEOUT],
                 trust={
                     "via": trust.via,
                     "persistence": trust.persistence,
@@ -2608,6 +2654,7 @@ def check(
                         "pillar": r.pillar,
                         "status": r.status,
                         "message": r.message,
+                        **({"reason": r.reason} if r.reason else {}),
                     }
                     for r in user_results
                 ],
@@ -2643,17 +2690,21 @@ def check(
             user_styles = {"PASS": "green", "FAIL": "red", "SKIP": "yellow"}
             for user_result in user_results:
                 style = user_styles.get(user_result.status, "yellow")
+                label = (
+                    "UNOBSERVED"
+                    if user_result.reason == GATE_REASON_TIMEOUT
+                    else user_result.status
+                )
                 console.print(
-                    f"  [{style}]{user_result.status}[/{style}] {user_result.name} "
+                    f"  [{style}]{label}[/{style}] {user_result.name} "
                     f"({_trilingual_pillar_label(user_result.pillar)}): {user_result.message}"
                 )
             user_failed = [r for r in user_results if r.status == "FAIL"]
             user_executed = [r for r in user_results if r.status in {"PASS", "FAIL"}]
+            user_timed_out = [r for r in user_results if r.reason == GATE_REASON_TIMEOUT]
             console.print("\n" + "=" * 50)
-            if not user_executed:
-                console.print("[bold yellow]No user gates were executed[/bold yellow]")
-                console.print("[yellow]This is not a validation pass.[/yellow]")
-                raise typer.Exit(2)
+            # A real FAIL takes precedence (exit 1); a timeout alone is
+            # UNOBSERVED (exit 2), never a pass and never a failure.
             if user_failed:
                 console.print(
                     f"[bold red]Some gates failed[/bold red] "
@@ -2661,6 +2712,13 @@ def check(
                 )
                 _print_failure_guidance([(r.name, r.message) for r in user_failed])
                 raise typer.Exit(1)
+            if user_timed_out:
+                _print_timeout_guidance([r.name for r in user_timed_out])
+                raise typer.Exit(2)
+            if not user_executed:
+                console.print("[bold yellow]No user gates were executed[/bold yellow]")
+                console.print("[yellow]This is not a validation pass.[/yellow]")
+                raise typer.Exit(2)
             console.print(
                 f"[bold green]All executed gates passed "
                 f"({len(user_executed)}/{len(user_results)} gates ran)[/bold green]"
@@ -2833,10 +2891,19 @@ def check(
                 )
                 if result.status is GateStatus.FAIL
             ],
+            timed_out=[
+                name
+                for name, result in zip(
+                    ("Truth (pyright)", "Beauty (ruff)", "Goodness (pytest)", "Eternity (SBOM)"),
+                    results,
+                    strict=True,
+                )
+                if result.reason == GATE_REASON_TIMEOUT
+            ],
         )
 
         console.print("\n" + "=" * 50)
-        if not executed:
+        if not executed and not verdict_state["timed_out"]:
             console.print("[bold yellow]No project gates were executed[/bold yellow]")
             console.print("[yellow]This is not a validation pass.[/yellow]")
             raise typer.Exit(2)
@@ -2857,6 +2924,10 @@ def check(
                 ]
             )
             raise typer.Exit(1)
+
+        if verdict_state["timed_out"]:
+            _print_timeout_guidance(verdict_state["timed_out"])
+            raise typer.Exit(2)
 
         console.print(
             f"[bold green]All executed gates passed ({ran}/{total} gates ran)[/bold green]"
