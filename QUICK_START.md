@@ -61,8 +61,9 @@ matched by name only. Neither runs anything undeclared.
 No detected tools means no invented passing gate; `check` exits **2** when no
 executable gates run, **1** when a gate fails, and **0** only when at least one
 gate ran and all passed. A BYOG gate or the built-in pytest gate that hits its
-timeout did not report pass or fail: with no failed gate the run is `UNOBSERVED` and exits **2**, the message
-reads `timeout after Ns (result not observed)` with the end of the partial
+timeout did not report pass or fail: with no failed gate the run is
+`UNOBSERVED` and exits **2**, the message reads `timeout after Ns (result not
+observed)` with the end of the partial
 output, and JSON lists the gate under `timed_out`. A real failure still exits
 **1**. `init` writes `timeout = 600` for the pytest gates it proposes, and
 HyoDo's own checkout pytest gate also allows 600 seconds. The built-in ruff,
@@ -131,7 +132,7 @@ streak. Lenses without relevant evidence remain `UNOBSERVED`, not zero.
 | --- | --- |
 | `safe` | `0` report · `1` strict high finding · `2` bad path |
 | `init` | `0` config written · `1` config exists without `--force` |
-| `check` | `0` executed gates passed · `1` gate failed · `2` none/malformed/timed out (BYOG or pytest gate) |
+| `check` | `0` executed gates passed · `1` gate failed · `2` none/malformed |
 | `event validate` | `0` valid · `1` invalid · `2` unreadable input |
 | Policy result | `0` ALLOW · `1` DENY · `2` UNOBSERVED · `3` ASK |
 | `schema check` | `0` valid · `1` validation error · `2` unobserved input |
