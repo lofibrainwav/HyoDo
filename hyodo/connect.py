@@ -27,6 +27,7 @@ it *would* have made — stamped ``policy.shadow: true`` — while always exitin
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,18 +122,14 @@ def _claude_code_hook_command(prefix: str, *, shadow: bool, extra: str = "") -> 
     return command
 
 
-def _is_owned_hook_entry(entry: Any, owned_prefix: str) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    inner = entry.get("hooks")
-    if not isinstance(inner, list):
-        return False
-    return any(
-        isinstance(item, dict)
-        and isinstance(item.get("command"), str)
-        and item["command"].startswith(owned_prefix)
-        for item in inner
-    )
+def _owned_hooks(entry: Any, owned_prefix: str) -> Iterator[dict[str, Any]]:
+    if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+        return
+    for item in entry["hooks"]:
+        if isinstance(item, dict):
+            command = item.get("command")
+            if isinstance(command, str) and command.startswith(owned_prefix):
+                yield item
 
 
 def _merge_hook_list(
@@ -146,7 +143,7 @@ def _merge_hook_list(
     # entry that lacks onFailure and a switch to shadow mode drops it.
     owned_entry = {"matcher": "*", "hooks": [hook]}
     for index, entry in enumerate(entries):
-        if _is_owned_hook_entry(entry, owned_prefix):
+        if any(_owned_hooks(entry, owned_prefix)):
             entries[index] = owned_entry
             return entries
     entries.append(owned_entry)
@@ -521,6 +518,27 @@ class DriftReport:
     path: str
     status: str  # "ok" | "UNOBSERVED"
     reason: str | None = None
+
+
+def check_claude_hook_shape(root: Path) -> list[str]:
+    """Report an installed enforce-mode PreToolUse hook missing its failure guard."""
+    try:
+        settings = _read_json(root / CLAUDE_SETTINGS_RELATIVE_PATH)
+    except UnicodeDecodeError:
+        return []
+    hooks = settings.get("hooks") if settings else None
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse"), list):
+        return []
+    for entry in hooks["PreToolUse"]:
+        for hook in _owned_hooks(entry, HOOK_PRE_COMMAND_PREFIX):
+            if "--shadow" in hook["command"].split():
+                continue
+            if hook.get("onFailure") != HOOK_ON_FAILURE_BLOCK:
+                return [
+                    "Warning: HyoDo PreToolUse hook lacks onFailure=block. "
+                    "Re-run hyodo connect claude-code --write."
+                ]
+    return []
 
 
 def check_status(root: Path) -> list[DriftReport]:

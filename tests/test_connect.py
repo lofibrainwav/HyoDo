@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from hyodo.cli.main import app
 from hyodo.connect import (
     CONNECT_RELATIVE_PATH,
+    check_claude_hook_shape,
     map_claude_code_hook_payload,
 )
 
@@ -211,7 +212,35 @@ def test_status_reports_no_drift_after_write(tmp_path: Path) -> None:
     assert status.exit_code == 0, status.output
     payload = json.loads(status.output)
     assert payload["drift"] is False
+    assert payload["claude_hook_warnings"] == []
     assert all(t["status"] == "ok" for t in payload["targets"])
+
+
+def test_status_warns_for_old_claude_hook_without_digest_drift(tmp_path: Path) -> None:
+    settings_path = _init_repo(tmp_path) / ".claude" / "settings.json"
+    hook = {"type": "command", "command": "hyodo policy check --stdin --hook claude-code"}
+    entry = {"matcher": "*", "hooks": [hook]}
+    settings_path.write_text(json.dumps({"hooks": {"PreToolUse": [entry]}}), encoding="utf-8")
+
+    args = ["connect", "--status", "--root", str(tmp_path)]
+    status = runner.invoke(app, [*args, "--json"])
+    assert status.exit_code == 0, status.output
+    payload = json.loads(status.output)
+    assert payload["drift"] is False
+    (warning,) = payload["claude_hook_warnings"]
+    assert "onFailure=block" in warning
+    assert "hyodo connect claude-code --write" in warning
+
+    plain = runner.invoke(app, args)
+    assert plain.exit_code == 0, plain.output
+    assert warning in " ".join(plain.output.split())
+
+
+def test_status_ignores_non_owned_hook_in_owned_entry(tmp_path: Path) -> None:
+    settings = _connect_claude_code(tmp_path)
+    settings["hooks"]["PreToolUse"][0]["hooks"].append({"type": "command", "command": "./audit"})
+    (tmp_path / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    assert check_claude_hook_shape(tmp_path) == []
 
 
 def test_status_reports_drift_as_unobserved(tmp_path: Path) -> None:
@@ -235,6 +264,7 @@ def test_status_with_nothing_connected_is_clean(tmp_path: Path) -> None:
     result = runner.invoke(app, ["connect", "--status", "--root", str(tmp_path), "--json"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
+    assert payload["claude_hook_warnings"] == []
     assert payload["targets"] == []
     assert payload["drift"] is False
 
@@ -290,6 +320,7 @@ def test_enforce_pre_tool_use_hook_fails_closed(tmp_path: Path) -> None:
 
 def test_shadow_pre_tool_use_hook_does_not_fail_closed(tmp_path: Path) -> None:
     settings = _connect_claude_code(tmp_path, "--shadow")
+    assert check_claude_hook_shape(tmp_path) == []
     assert "onFailure" not in _only_hook(settings, "PreToolUse")
     assert "onFailure" not in _only_hook(settings, "PostToolUse")
 
