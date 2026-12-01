@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -538,6 +540,76 @@ def discover_skill_files(module_root: Path) -> list[Path]:
     return candidates
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _skill_folder_fingerprint(
+    skill_file: Path,
+) -> tuple[str, int, int, tuple[tuple[str, str, int], ...]] | None:
+    """Fingerprint a skill: its own body and mode, its folder mode, and every other entry.
+
+    Every directory, file name, file digest and permission mode is part of the
+    fingerprint, including the skill file's own mode and the skill folder's mode. Returns None when the folder cannot be verified as plain files and
+    directories (a symlink, a special file, or anything unreadable), so the caller
+    treats the copy as different. Only the skill file itself is left out, matched by
+    its on-disk name ignoring case (`SKILL.md` and `skill.md` are one spelling, and
+    case-insensitive filesystems report either); links to it are still counted.
+    """
+    skill_dir = skill_file.parent
+    entries: list[tuple[str, str, int]] = []
+    try:
+        if skill_file.is_symlink():
+            return None
+        body = _file_sha256(skill_file)
+        skill_mode = stat.S_IMODE(skill_file.stat().st_mode)
+        dir_mode = stat.S_IMODE(skill_dir.stat().st_mode)
+        for current, dirnames, filenames in os.walk(
+            skill_dir, followlinks=False, onerror=_raise_walk_error
+        ):
+            current_path = Path(current)
+            for name in dirnames:
+                path = current_path / name
+                if path.is_symlink():
+                    return None
+                rel = path.relative_to(skill_dir).as_posix()
+                entries.append((rel + "/", "dir", stat.S_IMODE(path.stat().st_mode)))
+            for name in filenames:
+                path = current_path / name
+                if path.is_symlink() or not path.is_file():
+                    return None
+                if (
+                    current_path == skill_dir
+                    and name.casefold() == skill_file.name.casefold()
+                    and os.path.samefile(path, skill_file)
+                ):
+                    continue
+                entries.append(
+                    (
+                        path.relative_to(skill_dir).as_posix(),
+                        _file_sha256(path),
+                        stat.S_IMODE(path.stat().st_mode),
+                    )
+                )
+    except OSError:
+        return None
+    return body, skill_mode, dir_mode, tuple(sorted(entries))
+
+
+def _same_skill_copy(first: Path, second: Path) -> bool:
+    """True only when both skill folders hold byte-identical bodies and resources."""
+    left = _skill_folder_fingerprint(first)
+    return left is not None and left == _skill_folder_fingerprint(second)
+
+
 def load_agent_skills_module(
     source_path: Path,
     *,
@@ -558,6 +630,7 @@ def load_agent_skills_module(
     hosts = tuple(detect_repo_supported_hosts(root))
 
     skills: dict[str, SkillUnitSpec] = {}
+    skill_files_by_id: dict[str, Path] = {}
     tree_hasher = hashlib.sha256()
     for sfile in skill_files:
         unit = parse_skill_unit(
@@ -568,8 +641,14 @@ def load_agent_skills_module(
             supported_hosts=hosts,
         )
         if unit.skill_id in skills:
+            # One skill shipped twice (e.g. `skills/x/SKILL.md` and `x/skill.md`) is
+            # accepted only when both folders are byte-identical, resources included.
+            # Any difference, or anything unverifiable, stays a duplicate_skill_id conflict.
+            if _same_skill_copy(skill_files_by_id[unit.skill_id], sfile):
+                continue
             raise ValueError(f"duplicate_skill_id: {unit.skill_id}")
         skills[unit.skill_id] = unit
+        skill_files_by_id[unit.skill_id] = sfile
         tree_hasher.update(f"{unit.skill_id}:{unit.content_sha256}\n".encode())
 
     return ModuleRecord(
