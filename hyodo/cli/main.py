@@ -6024,7 +6024,8 @@ def connect(
     itself gets a ``.bak`` alongside it on its first write. Running
     ``--write`` twice with no other change makes no further edits.
 
-    Exit: dry run always 0. ``--write``: 0 on success (including "already up
+    Exit: dry run 0, except 2 for an unobserved target (``cursor``,
+    ``codex``) that writes nothing. ``--write``: 0 on success (including "already up
     to date"), 1 if a confirmation was declined without ``--yes``, 2 on an
     unknown/unsupported target or a write error. ``--status``: 0 in sync, 2
     when a written file has drifted from its recorded digest (UNOBSERVED).

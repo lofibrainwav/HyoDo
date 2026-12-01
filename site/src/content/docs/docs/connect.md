@@ -42,17 +42,23 @@ by hand.
 
 - Anything HyoDo does not own inside a target file — other hooks, other
   pre-commit repos, other keys are left untouched.
-- A silently-blocked decision: Claude Code's `PreToolUse` hook can only
-  express exit 0 or 2, so `ASK` and `UNOBSERVED` are enforced as a hard
+- A silently-blocked decision: HyoDo's Claude Code `PreToolUse` hook uses
+  only exit 0 or 2, so `ASK` and `UNOBSERVED` are enforced as a hard
   block the moment the hook is installed — a real behavior change, not a
-  report shown later. Shadow mode (`--shadow`) evaluates and records the
-  real decision but always exits 0, for a disturbance-free on-ramp.
+  report shown later. A hook that fails to run lets the tool run under
+  Claude Code's default `"onFailure": "continue"`; enforce-mode `connect`
+  writes `"onFailure": "block"` on the HyoDo entry (observed on Claude
+  Code 2.1.332; needs 2.1.295 or later per the host changelog; re-run
+  `connect` on existing installs). Shadow mode (`--shadow`) evaluates and
+  records the real decision but always exits 0, for a disturbance-free
+  on-ramp.
 
 ## Exit codes
 
 | Outcome | Exit |
 | --- | --- |
-| Dry run, or `<target>` preview | 0 |
+| Dry run, or `<target>` preview (`claude-code`, `pre-commit`, `github-actions`) | 0 |
+| `cursor` or `codex` (nothing written, `status: unobserved`) | 2 |
 | `--write` succeeded (including "already up to date") | 0 |
 | Confirmation declined without `--yes` | 1 |
 | Unknown/unsupported target, or a write error | 2 |

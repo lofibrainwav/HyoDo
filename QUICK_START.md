@@ -146,7 +146,12 @@ separate exit `3` for ASK).
 `UNOBSERVED` means there is not enough evidence to say whether a check passed
 or failed. It is neither a pass nor a failure.
 Policy results come from `event record --policy` and `policy check`; an invalid
-event can stop before policy evaluation.
+event can stop before policy evaluation. Host hook modes change the policy
+exit: `--hook claude-code` uses 0 (`ALLOW`) or 2 (anything else; `--shadow`
+always exits 0), and
+`--hook codex --native-response --json` exits 0 with the decision in the JSON.
+A host still decides what happens when a hook fails; see
+[docs/HOST_ADAPTERS.md](./docs/HOST_ADAPTERS.md#host-enforcement-limits).
 
 Missing or unmeasured evidence is never a healthy result. Scores are review
 signals, not approval. See the [product boundaries](./docs/PRODUCT_BOUNDARY.md)
