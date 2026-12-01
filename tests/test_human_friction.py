@@ -502,6 +502,29 @@ def test_real_receipt_shape_with_extra_keys_is_accepted(tmp_path: Path) -> None:
     assert _score(path, extra)["state"] == "FRICTION"
 
 
+def test_receipt_evidence_separates_integrity_authenticity_and_two_ages(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [_event("runtime_abandon")])
+    receipt = _receipt(path, cloud_window_end="2026-11-30T01:36:14Z")
+    result = _score(path, receipt)
+    # A fresh landing does not make the observation window fresh: the receipt
+    # passes its age check while the window it carries is weeks old.
+    assert result["state"] == "FRICTION"
+    assert result["receipt"] == {
+        "integrity": "MATCH",
+        "authenticity": "UNOBSERVED",
+        "landed_at": "2026-11-30T17:03:26.775Z",
+        "receipt_age_seconds": 393.225,
+        "window_end": "2026-10-21T23:59:59Z",
+        "window_age_seconds": 3431401.0,
+        "cloud_window_end": "2026-11-30T01:36:14Z",
+        "cloud_window_age_seconds": 56026.0,
+    }
+    tampered = _score(path, _receipt(path, target_sha256="0" * 64))
+    assert tampered["receipt"]["integrity"] == "MISMATCH"
+    assert tampered["receipt"]["authenticity"] == "UNOBSERVED"
+    assert "receipt" not in score_file(path)
+
+
 def test_receipt_event_count_must_be_a_true_integer(tmp_path: Path) -> None:
     path = _events_file(tmp_path, [_event("runtime_abandon")])
     result = _score(path, _receipt(path, event_count=True))

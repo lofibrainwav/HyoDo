@@ -327,6 +327,44 @@ def check_receipt(
     return None
 
 
+def _age_seconds(value: Any, clock: datetime) -> float | None:
+    moment = _parse_time(value)
+    return None if moment is None else round((clock - moment).total_seconds(), 3)
+
+
+def receipt_evidence(
+    data: bytes, envelope: Any, receipt: Any, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Report what a receipt shows, one question per field, without judging it.
+
+    ``integrity`` only says whether the receipt's digest names these bytes.
+    ``authenticity`` stays ``UNOBSERVED``: a land receipt carries no signature,
+    so nothing here shows who wrote it. ``receipt_age_seconds`` is the age of
+    the landing; ``window_age_seconds`` is the age of the observation window
+    the envelope reports, which can be much older than the landing.
+    """
+    clock = now or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
+    receipt = receipt if isinstance(receipt, dict) else {}
+    digest = receipt.get("target_sha256")
+    window = envelope if isinstance(envelope, dict) else {}
+    evidence: dict[str, Any] = {
+        "integrity": "MATCH"
+        if isinstance(digest, str) and digest == hashlib.sha256(data).hexdigest()
+        else "MISMATCH",
+        "authenticity": "UNOBSERVED",
+        "landed_at": receipt.get("at"),
+        "receipt_age_seconds": _age_seconds(receipt.get("at"), clock),
+        "window_end": window.get("window_end"),
+        "window_age_seconds": _age_seconds(window.get("window_end"), clock),
+    }
+    if "cloud_window_end" in receipt:
+        evidence["cloud_window_end"] = receipt["cloud_window_end"]
+        evidence["cloud_window_age_seconds"] = _age_seconds(receipt["cloud_window_end"], clock)
+    return evidence
+
+
 def score_file(
     path: Path,
     weights: dict[str, float] | None = None,
@@ -350,6 +388,7 @@ def score_file(
         if result["state"] == "CLEAN":
             result["state"] = "UNOBSERVED"
     if receipt is not None:
+        result["receipt"] = receipt_evidence(data, envelope, receipt, now=now)
         reason = check_receipt(data, events, receipt, now=now, max_age_seconds=max_age_seconds)
         if reason is not None:
             result["rejected"].append({"receipt": True, "reason": reason})

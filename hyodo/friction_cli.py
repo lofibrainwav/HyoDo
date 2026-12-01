@@ -303,7 +303,13 @@ def friction_score(
         help="KINGDOM land receipt (JSON, or JSONL: the last line is used) that must attest the file",
     ),
     max_age_seconds: int | None = typer.Option(
-        None, "--max-age-seconds", min=1, help="With --receipt: refuse a receipt older than this"
+        None,
+        "--max-age-seconds",
+        min=1,
+        help=(
+            "With --receipt: refuse a receipt whose landing is older than this. "
+            "The observation window's own age is reported separately and not checked here."
+        ),
     ),
 ) -> None:
     """Score human-side friction events. Exit 0 CLEAN, 1 FRICTION, 2 UNOBSERVED or unreadable."""
