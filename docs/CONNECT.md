@@ -5,6 +5,10 @@ Wire a coding harness to HyoDo's gates instead of copy-pasting config by hand.
 command that already ships in this package (`policy check`, `event record`,
 `check`, `safe`).
 
+> **The hook is a signal, not a sandbox.** HyoDo emits `ALLOW` / `DENY` / `ASK` /
+> `UNOBSERVED`; the host must enforce it. Overlap `permissions.deny` with
+> `.hyodo/policy.toml`. Details: [`HOST_CONTRACT.md`](./HOST_CONTRACT.md).
+
 Default is dry run. Nothing is written until you pass `--write`.
 
 ```text

@@ -79,6 +79,7 @@ from hyodo.cli.skills_cli import (
 )
 from hyodo.connect import (
     ALL_TARGETS,
+    HOOK_BOUNDARY_NOTICE,
     UNOBSERVED_MESSAGE,
     UNOBSERVED_TARGETS,
     WRITABLE_TARGETS,
@@ -5877,6 +5878,9 @@ def connect(
                 for line in f.content.splitlines():
                     console.print(f"  {line}", markup=False)
                 console.print("  ---")
+            if target == "claude-code":
+                for notice_line in HOOK_BOUNDARY_NOTICE:
+                    console.print(notice_line, markup=False, soft_wrap=True)
         raise typer.Exit(0)
 
     if not yes and plan.status == "would_write":
@@ -5933,6 +5937,9 @@ def connect(
         console.print(f"[green]{plan.status}[/green] {target}: {plan.message}")
         if shadow and plan.shadow_ignored:
             console.print("[dim]--shadow has no effect on this target (always enforced).[/dim]")
+        if target == "claude-code":
+            for notice_line in HOOK_BOUNDARY_NOTICE:
+                console.print(notice_line, markup=False, soft_wrap=True)
     raise typer.Exit(0)
 
 
