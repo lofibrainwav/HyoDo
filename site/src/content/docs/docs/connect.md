@@ -49,8 +49,9 @@ by hand.
   Claude Code's default `"onFailure": "continue"`; enforce-mode `connect`
   writes `"onFailure": "block"` on the HyoDo entry (observed on Claude
   Code 2.1.332; needs 2.1.295 or later per the host changelog; re-run
-  `connect` on existing installs). Shadow mode (`--shadow`) evaluates and records the
-  real decision but always exits 0, for a disturbance-free on-ramp.
+  `connect` on existing installs). Shadow mode (`--shadow`) evaluates and
+  records the real decision but always exits 0, for a disturbance-free
+  on-ramp.
 
 ## Exit codes
 
