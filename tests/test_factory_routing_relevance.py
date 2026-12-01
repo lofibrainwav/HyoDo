@@ -173,8 +173,9 @@ _KNOWN_PARAPHRASE_MISSES = {
     "r5": (
         "Known miss: 'verify the skills work' shares 'verify', 'skills' and 'work' "
         "with writing-skills' own description ('verifying skills work before "
-        "deployment'), so lexical overlap selects it. Recorded, not tuned: r1-r5 are "
-        "a held-out regression set. strict=True flags it if this starts passing."
+        "deployment'), so lexical overlap selects it. Recorded, not tuned away. r1-r5 "
+        "were visible while rounds 2-3 were tuned, so they are a regression set, not "
+        "a held-out one. strict=True flags it if this starts passing."
     )
 }
 
