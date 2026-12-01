@@ -74,7 +74,8 @@ Claude Code (2.1.332, observed):
 - The host default for a hook that fails to run is `"onFailure": "continue"`:
   the tool runs. `hyodo connect claude-code --write` in enforce mode sets
   `"onFailure": "block"` on the HyoDo `PreToolUse` entry; re-run it on
-  existing installs. Earlier host versions are unverified.
+  existing installs. Requires 2.1.295 or later per the host changelog; older
+  versions were not tested.
 - A shell command is not path-matched: a policy whose `blocked_path_globs`
   blocked `Read` of `secret.txt` still let `cat secret.txt` run through
   `Bash`. See [`HOST_CONTRACT.md`](./HOST_CONTRACT.md).

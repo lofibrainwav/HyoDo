@@ -136,7 +136,9 @@ a failed hook is `"onFailure": "continue"`: the tool runs. In enforce mode,
 `PreToolUse` entry, so a failed hook blocks the tool instead; shadow mode
 leaves it non-blocking. Installs written by an earlier HyoDo version do not
 have it: re-run `hyodo connect claude-code --write`. Both behaviours were
-observed on Claude Code 2.1.332; earlier versions are unverified.
+observed on Claude Code 2.1.332. The host changelog lists `onFailure: "block"`
+for command hooks from 2.1.295, so use 2.1.295 or later; how an older host
+treats the unknown key was not tested.
 
 The mapped event also carries `actor_id`, set to the hook payload's own
 `session_id` — the same value already used as `run_id`. `actor_id` is an
