@@ -136,15 +136,23 @@ def compute_metrics(
     }
 
 
-def evaluate(spec: dict[str, Any] | None = None) -> dict[str, Any]:
+def evaluate(spec: dict[str, Any] | None = None, fixture_dir: Path = FIXTURE_DIR) -> dict[str, Any]:
+    """Metrics for all tasks and for each split present (in first-seen order).
+
+    The catalog path in *spec* resolves against *fixture_dir* (the task file's
+    directory when run from the command line).
+    """
     spec = spec or load_eval()
-    selections = route_all(spec)
+    selections = route_all(spec, fixture_dir)
     tasks = spec["tasks"]
-    return {
-        "all": compute_metrics(tasks, selections),
-        "design": compute_metrics([t for t in tasks if t["split"] == "design"], selections),
-        "holdout": compute_metrics([t for t in tasks if t["split"] == "holdout"], selections),
-    }
+    splits = list(dict.fromkeys(str(t.get("split", "all")) for t in tasks))
+    result = {"all": compute_metrics(tasks, selections)}
+    for split in splits:
+        if split != "all":
+            result[split] = compute_metrics(
+                [t for t in tasks if str(t.get("split", "all")) == split], selections
+            )
+    return result
 
 
 def _fmt(value: Any) -> str:
@@ -160,8 +168,25 @@ def main(argv: list[str] | None = None) -> int:
         description="Measure Factory route precision and recall on the fixed fixture."
     )
     parser.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    parser.add_argument(
+        "--tasks",
+        type=Path,
+        default=EVAL_PATH,
+        help=(
+            "task file in the routing_eval.json format; its catalog.path resolves "
+            "against the file's directory unless --catalog-dir is given"
+        ),
+    )
+    parser.add_argument(
+        "--catalog-dir",
+        type=Path,
+        default=None,
+        help="directory that catalog.path resolves against (default: the task file's directory)",
+    )
     args = parser.parse_args(argv)
-    result = evaluate()
+    task_path = args.tasks.resolve()
+    spec = load_eval(task_path)
+    result = evaluate(spec, (args.catalog_dir or task_path.parent).resolve())
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
@@ -171,11 +196,11 @@ def main(argv: list[str] | None = None) -> int:
             f"irrelevant={row['irrelevant']} missed={row['missed']}"
         )
     keys = [k for k in result["all"] if k != "rows"]
+    splits = list(result)
     print()
-    print(f"{'metric':28} {'all':>8} {'design':>8} {'holdout':>8}")
+    print(f"{'metric':28} " + " ".join(f"{s:>10}" for s in splits))
     for key in keys:
-        cells = [_fmt(result[split][key]) for split in ("all", "design", "holdout")]
-        print(f"{key:28} {cells[0]:>8} {cells[1]:>8} {cells[2]:>8}")
+        print(f"{key:28} " + " ".join(f"{_fmt(result[s][key]):>10}" for s in splits))
     return 0
 
 

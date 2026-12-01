@@ -1,0 +1,54 @@
+{
+  "schema": "hyodo-factory-routing-eval-v1",
+  "purpose": "Separate regression set for issue #686: five paraphrases of the issue prompt supplied by an independent reviewer of 4df3f15. Labels are the reviewer's, recorded here before the follow-up router change. Not merged into routing_eval.json and not used for tuning.",
+  "catalog": {
+    "path": "catalog/superpowers",
+    "module_id": "superpowers",
+    "source": "Same catalog as routing_eval.json.",
+    "license": "MIT, Copyright (c) 2025 Jesse Vincent; see catalog/superpowers/LICENSE"
+  },
+  "labeling_rule": "Same rule as routing_eval.json.",
+  "split_rule": "All tasks are `regression`.",
+  "tasks": [
+    {
+      "id": "r1",
+      "split": "regression",
+      "kind": "issue-686-paraphrase",
+      "task": "write a failing test, then fix it and verify before saying it's done",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    },
+    {
+      "id": "r2",
+      "split": "regression",
+      "kind": "issue-686-paraphrase",
+      "task": "Write a failing test first, implement the fix, and verify before claiming it's done.",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    },
+    {
+      "id": "r3",
+      "split": "regression",
+      "kind": "issue-686-paraphrase",
+      "task": "start with a failing test, then implement the fix, then verify everything before claiming completion",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    },
+    {
+      "id": "r4",
+      "split": "regression",
+      "kind": "issue-686-paraphrase",
+      "task": "write failing tests first, then implement fixes and verify before claiming done",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    },
+    {
+      "id": "r5",
+      "split": "regression",
+      "kind": "issue-686-paraphrase",
+      "task": "write a failing test first, then implement the fix and verify the skills work before claiming done",
+      "expected": ["test-driven-development", "verification-before-completion"],
+      "acceptable": ["systematic-debugging"]
+    }
+  ]
+}
