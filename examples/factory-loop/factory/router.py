@@ -204,12 +204,144 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Korean developer vocabulary -> English (issue #686). Skill metadata is usually
+# English, so a Korean task shared no word with it and `route` selected nothing.
+# This glossary is the only place Korean is translated: a small, fixed list of
+# general developer terms, not tuned to any task or skill. It is not a translation
+# service; a word it does not list stays invisible to the relevance check, and the
+# plan reports which terms it used (`relevance.glossary_terms`).
+#
+# Matching (`_glossary_matches`): a key must start a Korean word, or follow another
+# key directly (compounds such as code + review). Whatever follows the last key --
+# particles and verb endings -- is ignored, so "test" + object particle still reads
+# as "test". A key never matches inside an unrelated word ("program" contains the
+# syllables of "log"). Keys are at least two syllables; a verb whose stem changes
+# when conjugated lists each stem form (fix: three forms). Keys are written as
+# escapes because this public file stays English.
+_KO_GLOSSARY: dict[str, str] = {
+    "\ud14c\uc2a4\ud2b8": "test",
+    "\ubc84\uadf8": "bug",
+    "\uc624\ub958": "error",
+    "\uc5d0\ub7ec": "error",
+    "\uc608\uc678": "exception",
+    "\uc2e4\ud328": "fail",
+    "\ud1b5\uacfc": "pass",
+    "\uace0\uce58": "fix",
+    "\uace0\uccd0": "fix",
+    "\uace0\ucce4": "fix",
+    "\uc218\uc815": "fix",
+    "\uc6d0\uc778": "cause",
+    "\uadfc\ubcf8": "root",
+    "\ub514\ubc84\uadf8": "debug",
+    "\ub514\ubc84\uae45": "debug",
+    "\ub3d9\uc791": "behavior",
+    "\ub9ac\ubdf0": "review",
+    "\uac80\ud1a0": "review",
+    "\ucf54\ub4dc": "code",
+    "\uc694\uccad": "request",
+    "\ud53c\ub4dc\ubc31": "feedback",
+    "\ucf54\uba58\ud2b8": "comment",
+    "\ub313\uae00": "comment",
+    "\uc8fc\uc11d": "comment",
+    "\uc81c\uc548": "suggestion",
+    "\ubc18\uc601": "apply",
+    "\uacc4\ud68d": "plan",
+    "\uae30\ud68d": "plan",
+    "\uc2e4\ud589": "execute",
+    "\uad6c\ud604": "implement",
+    "\uae30\ub2a5": "feature",
+    "\uc694\uad6c\uc0ac\ud56d": "requirements",
+    "\uba85\uc138": "spec",
+    "\uc2a4\ud399": "spec",
+    "\uc124\uacc4": "design",
+    "\ub514\uc790\uc778": "design",
+    "\uc544\uc774\ub514\uc5b4": "idea",
+    "\ube0c\ub808\uc778\uc2a4\ud1a0\ubc0d": "brainstorm",
+    "\ube0c\ub79c\uce58": "branch",
+    "\uba38\uc9c0": "merge",
+    "\ubcd1\ud569": "merge",
+    "\ucee4\ubc0b": "commit",
+    "\ubc30\ud3ec": "deploy",
+    "\uac80\uc99d": "verify",
+    "\ud655\uc778": "confirm",
+    "\uc644\ub8cc": "complete",
+    "\ub05d\ub098": "finish",
+    "\ub05d\ub0ac": "finish",
+    "\ub05d\ub0b4": "finish",
+    "\ub9c8\ubb34\ub9ac": "finish",
+    "\ubcd1\ub82c": "parallel",
+    "\ub3d9\uc2dc": "concurrent",
+    "\ub3c5\ub9bd": "independent",
+    "\uc5d0\uc774\uc804\ud2b8": "agent",
+    "\ub514\uc2a4\ud328\uce58": "dispatch",
+    "\uc624\ucf00\uc2a4\ud2b8\ub808\uc774\uc158": "orchestration",
+    "\uc11c\ube0c\uc5d0\uc774\uc804\ud2b8": "subagent",
+    "\uc2a4\ud0ac": "skill",
+    "\uc791\uc5c5": "task",
+    "\uc791\uc5c5\uc790": "worker",
+    "\uc6cc\ud06c\ud2b8\ub9ac": "worktree",
+    "\uaca9\ub9ac": "isolation",
+    "\ubb38\uc11c": "document",
+    "\uc791\uc131": "write",
+    "\ub9ac\ud329\ud130\ub9c1": "refactor",
+    "\ub9ac\ud329\ud1a0\ub9c1": "refactor",
+    "\uc131\ub2a5": "performance",
+    "\ubcf4\uc548": "security",
+    "\uc758\uc874\uc131": "dependency",
+    "\ud568\uc218": "function",
+    "\ubaa8\ub4c8": "module",
+    "\ud30c\uc77c": "file",
+    "\uc800\uc7a5\uc18c": "repository",
+    "\ube4c\ub4dc": "build",
+    "\ub85c\uadf8": "log",
+    "\ub85c\uadf8\uc778": "login",
+    "\uac1c\ubc1c": "development",
+    "\uc8fc\ub3c4": "driven",
+    "\uccb4\uacc4\uc801": "systematic",
+    "\ubd84\uc11d": "analyze",
+    "\uc870\uc0ac": "investigate",
+    "\ucc3e\uc544": "find",
+    "\ucc3e\uae30": "find",
+    "\ub9cc\ub4e4": "create",
+    "\uc0dd\uc131": "create",
+    "\uc0ad\uc81c": "delete",
+    "\uc815\ub9ac": "cleanup",
+    "\ud310\ub2e8": "decide",
+    "\uacb0\uc815": "decide",
+    "\ud1b5\ud569": "integrate",
+    "\uc138\uc158": "session",
+    "\uc0ac\uc6a9\uc790": "user",
+}
+_KO_GLOSSARY_KEYS = tuple(sorted(_KO_GLOSSARY, key=lambda k: (-len(k), k)))
+_HANGUL_WORD_RE = re.compile("[\uac00-\ud7a3]+")
+
+
+def _glossary_matches(text: str) -> list[tuple[str, str]]:
+    """``(Korean key, English)`` for each glossary term in *text*, in order (see above)."""
+    found: list[tuple[str, str]] = []
+    for word in _HANGUL_WORD_RE.findall(text):
+        pos = 0
+        while pos < len(word):
+            key = next((k for k in _KO_GLOSSARY_KEYS if word.startswith(k, pos)), None)
+            if key is None:
+                break
+            found.append((key, _KO_GLOSSARY[key]))
+            pos += len(key)
+    return found
+
+
+def _glossary_english(text: str) -> str:
+    """The English words of every glossary term in *text*, space-separated."""
+    return " ".join(english for _, english in _glossary_matches(text))
+
+
 # Per-skill relevance (issue #686). Category inference alone selects every skill
 # in a matched category, so `route` used to return skills whose own metadata has
 # nothing to do with the task. The relevance check below is deterministic and
 # metadata-only: it compares task terms with each skill's name, description and
 # author-declared capabilities. It never reads a skill body, model, or network.
-RELEVANCE_METHOD = "metadata-term-overlap-v3"
+# v4: Korean glossary terms are compared through their English words (`_KO_GLOSSARY`).
+RELEVANCE_METHOD = "metadata-term-overlap-v4"
 # A name term is the most specific signal a skill declares about itself.
 RELEVANCE_NAME_WEIGHT = 2.0
 # Minimum score: one name term unique to a skill (2.0), or several description
@@ -475,13 +607,28 @@ def _relevance_terms(text: str) -> set[str]:
     return terms
 
 
-def _relevance_observable(prompt: str) -> bool:
-    """Lexical relevance needs comparable words; mostly non-ASCII prompts are UNOBSERVED."""
+def _comparable_word_counts(prompt: str) -> tuple[int, int]:
+    """``(comparable words, words)``: a word is comparable with English metadata when it
+    is ASCII or starts with a Korean glossary term (`_KO_GLOSSARY`)."""
     words = prompt.split()
-    if not words or not _relevance_terms(prompt):
+    comparable = sum(1 for w in words if w.isascii() or _glossary_matches(w))
+    return comparable, len(words)
+
+
+def _relevance_observable(prompt: str) -> bool:
+    """Lexical relevance needs comparable words (see `_comparable_word_counts`).
+
+    A prompt is measured when at least half of its words are comparable, or when the
+    Korean glossary recognizes at least ``RELEVANCE_MIN_TERMS`` distinct terms: Korean
+    sentences carry many particles and function words that no glossary should list,
+    so the share of comparable words understates what can be compared. Anything
+    else, such as a mostly non-English prompt in another script, is UNOBSERVED.
+    """
+    comparable, total = _comparable_word_counts(prompt)
+    if not total or not _relevance_terms(f"{prompt} {_glossary_english(prompt)}"):
         return False
-    ascii_words = sum(1 for w in words if w.isascii())
-    return ascii_words * 2 >= len(words)
+    glossary_terms = {english for _, english in _glossary_matches(prompt)}
+    return comparable * 2 >= total or len(glossary_terms) >= RELEVANCE_MIN_TERMS
 
 
 def _unit_relevance_fields(unit: SkillUnitSpec) -> tuple[set[str], set[str]]:
@@ -1009,9 +1156,14 @@ def route_skills_for_task(
         relevance_text = re.sub(_mention_pattern(module_id), " ", relevance_text)
 
     relevance_observed = _relevance_observable(relevance_text)
+    comparable_words, total_words = _comparable_word_counts(relevance_text)
+    # Korean terms the glossary knows are compared through their English words; the
+    # Korean text stays, so Korean intent keywords still name declared categories.
+    glossary_terms = dict(_glossary_matches(relevance_text))
+    relevance_input = f"{relevance_text} {_glossary_english(relevance_text)}".strip()
     profile_cats = set(profile.active_categories) if profile is not None else set()
     relevance_ev = (
-        relevance_evidence(relevance_text, pool_units, profile_cats) if relevance_observed else {}
+        relevance_evidence(relevance_input, pool_units, profile_cats) if relevance_observed else {}
     )
     relevance_scores = {sid: ev[0] for sid, ev in relevance_ev.items()}
     relevance_skipped: list[str] = []
@@ -1140,7 +1292,7 @@ def route_skills_for_task(
         # as selected. Routed are explicit pins, plus skills whose *author-declared*
         # category the task names through an intent keyword (the keyword table
         # covers Korean). Adapter-guessed categories select nothing here.
-        category_hits = _prompt_category_hits(relevance_text) | profile_cats
+        category_hits = _prompt_category_hits(relevance_input) | profile_cats
         for u in pool_units:
             if _relevance_pinned(u):
                 candidates.append(u)
@@ -1215,16 +1367,18 @@ def route_skills_for_task(
         },
         "relevance": {
             # OBSERVED: every non-pinned selection passed the metadata relevance
-            # check. UNOBSERVED: the prompt had no content words comparable to the
-            # (English) skill metadata, so only explicitly pinned skills are routed.
+            # check. UNOBSERVED: too few of the task's words were comparable with the
+            # (English) skill metadata, so only pinned skills and declared categories
+            # the task names are routed.
             "state": "OBSERVED" if relevance_observed else "UNOBSERVED",
             "note": (
                 "Each selected skill either passed the metadata relevance check or "
                 "was pinned explicitly."
                 if relevance_observed
-                else "Relevance was not measured: the task has no words comparable to "
-                "the skill metadata (for example, it is mostly non-English or only "
-                "stop words). Only explicitly pinned skills and skills whose "
+                else "Relevance was not measured: too few of the task's words can be "
+                "compared with the skill metadata (English words, and Korean words that "
+                "start with a term from the router's Korean glossary; filler words do "
+                "not count). Only explicitly pinned skills and skills whose "
                 "author-declared category the task, or the --profile's "
                 "active_categories, names were selected."
             ),
@@ -1238,6 +1392,11 @@ def route_skills_for_task(
             # category is not used as evidence until `update <module>` records it.
             "category_declaration_unknown": category_unknown,
             "method": RELEVANCE_METHOD,
+            # Korean glossary terms compared through their English words, and how
+            # many words of the task could be compared with the metadata at all.
+            "glossary_terms": glossary_terms,
+            "comparable_words": comparable_words,
+            "total_words": total_words,
             # The thresholds apply only when relevance was measured.
             "threshold": RELEVANCE_THRESHOLD if relevance_observed else None,
             "min_terms": RELEVANCE_MIN_TERMS if relevance_observed else None,

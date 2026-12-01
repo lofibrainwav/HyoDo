@@ -129,17 +129,22 @@ def test_broad_task_selection_is_capped(factory: Any, workspace: Path) -> None:
     assert 0 < len(plan["selected_skills"]) <= plan["relevance"]["max_selected"]
 
 
-def _t29_prompt() -> str:
-    # Fixture task t29 is a Korean prompt (kept as JSON escapes so this public file
-    # stays English). The catalog metadata is English, so lexical relevance cannot
-    # be observed.
-    spec = json.loads((FIXTURE_DIR / "routing_eval.json").read_text(encoding="utf-8"))
-    prompt = next(t["task"] for t in spec["tasks"] if t["id"] == "t29")
+def _unglossed_korean_prompt() -> str:
+    # A Korean prompt with no term the router's Korean glossary knows (task k12 of the
+    # verifier's Korean set: summarize the meeting notes in three lines; read from the
+    # fixture so this public file stays English). The catalog metadata is English, so
+    # lexical relevance cannot be observed. Fixture task t29 itself used to play this
+    # role; the glossary now compares it (see test_factory_routing_korean.py).
+    path = FIXTURE_DIR / "routing_eval_korean_verifier.json"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    prompt = next(t["task"] for t in spec["tasks"] if t["id"] == "k12")
     assert not prompt.isascii()
     return prompt
 
 
-@pytest.mark.parametrize("prompt", [_t29_prompt(), "do it", "please just do this for me"])
+@pytest.mark.parametrize(
+    "prompt", [_unglossed_korean_prompt(), "do it", "please just do this for me"]
+)
 def test_unobserved_relevance_selects_nothing_unscored(
     factory: Any, workspace: Path, prompt: str
 ) -> None:
@@ -153,7 +158,7 @@ def test_unobserved_relevance_selects_nothing_unscored(
 def test_unobserved_relevance_still_honors_an_explicit_skill_id(
     factory: Any, workspace: Path
 ) -> None:
-    prompt = f"{_t29_prompt()} superpowers/test-driven-development"
+    prompt = f"{_unglossed_korean_prompt()} superpowers/test-driven-development"
     plan = factory.route_skills_for_task(workspace, prompt)
     assert plan["relevance"]["state"] == "UNOBSERVED"
     assert plan["selected_skills"] == ["superpowers/test-driven-development"]
@@ -162,7 +167,7 @@ def test_unobserved_relevance_still_honors_an_explicit_skill_id(
 def test_route_cli_says_plainly_when_relevance_was_not_measured(
     factory: Any, workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert factory.main(["--root", str(workspace), "route", _t29_prompt()]) == 0
+    assert factory.main(["--root", str(workspace), "route", _unglossed_korean_prompt()]) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out)["selected_skills"] == []
     assert "relevance was not measured" in captured.err
@@ -406,8 +411,9 @@ def test_seen_tasks_reach_recall_target_and_only_unreachable_tasks_are_empty(
     empty_with_expected = sorted(
         r["id"] for r in metrics["rows"] if not r["selected"] and r["expected"]
     )
-    # Each of these shares no metadata word with its expected skill (t29 is Korean).
-    assert empty_with_expected == ["f01", "f03", "t02", "t29"]
+    # Each of these shares no metadata word with its expected skill. t29 (Korean) left
+    # this list when the Korean glossary began comparing it.
+    assert empty_with_expected == ["f01", "f03", "t02"]
 
 
 @pytest.mark.xfail(
@@ -554,7 +560,7 @@ def test_declared_category_selected_lists_only_skills_actually_selected(
         "name: beta\ncategory: security\nconflicts_with: [mod/alpha]\ndescription: B.",
     )
     factory.add_module(repo, mod, module_id="mod")
-    plan = factory.route_skills_for_task(repo, _t29_prompt() + " \ubcf4\uc548")
+    plan = factory.route_skills_for_task(repo, _unglossed_korean_prompt() + " \ubcf4\uc548")
     assert plan["relevance"]["state"] == "UNOBSERVED"
     selected = set(plan["selected_skills"])
     reported = {e.split("(", 1)[0] for e in plan["relevance"]["declared_category_selected"]}

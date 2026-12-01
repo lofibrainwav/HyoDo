@@ -460,13 +460,36 @@ def test_gate_02_new_standard_skills_attach_with_zero_core_code_changes(tmp_path
         pkg = _write_skill_pkg(tmp_path / "catalog", mod_name, skills)
         factory.add_module(repo, pkg)
 
-    # Test Korean natural-language routing + Progressive Disclosure (0 bodies loaded during routing)
-    plan = factory.route_skills_for_task(
+    # Korean natural-language routing + Progressive Disclosure (0 bodies loaded during
+    # routing). The router's Korean glossary compares "analyze", "root", and "cause"
+    # with the skill metadata, so the task goes through the measured relevance check
+    # exactly like its English equivalent (#686). These fixture skills carry no
+    # descriptive words, so neither phrasing selects them by relevance.
+    korean = factory.route_skills_for_task(
         repo,
         "\uc774 \uc571 \uc804\uccb4\ub97c \ubd84\uc11d\ud574\uc11c \uadfc\ubcf8 \uc6d0\uc778\uc744 \uc7a1\uace0 UI\uae4c\uc9c0 \uac1c\uc120\ud574.",
         profile_name="design",
     )
+    english = factory.route_skills_for_task(
+        repo,
+        "analyze the whole app, fix the root cause and improve the UI",
+        profile_name="design",
+    )
+    assert korean["bodies_disclosed"] == 0
+    assert korean["relevance"]["state"] == "OBSERVED"
+    assert set(korean["relevance"]["glossary_terms"].values()) == {"analyze", "root", "cause"}
+    assert korean["selected_skills"] == english["selected_skills"]
+
+    # A Korean task with no comparable word (only Factory's Korean intent keywords for
+    # simplification, brand, animation, and quality) still routes by the categories the
+    # skills' authors declared, and the design pipeline is assembled.
+    plan = factory.route_skills_for_task(
+        repo,
+        "\ub2e8\uc21c\ud654 \ube0c\ub79c\ub4dc \uc560\ub2c8\uba54\uc774\uc158 \ud488\uc9c8",
+        profile_name="design",
+    )
     assert plan["bodies_disclosed"] == 0
+    assert plan["relevance"]["state"] == "UNOBSERVED"
     assert "pstack/correct" in plan["selected_skills"]
     assert plan["design_pipeline"] == {
         "architect": ["taste-skill/taste"],

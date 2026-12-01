@@ -76,9 +76,13 @@ What you should see:
 - `gaps` still lists the unregistered copy as `DIVERGENT`.
 
 A skill declares its category in its frontmatter (`category: quality` above).
-Without one, Factory guesses from the skill name and description and falls
-back to `engineering`. A guessed category is only a label: it never helps a
-skill get selected.
+Valid values are `engineering`, `orchestration`, `simplification`, `design`,
+`craft`, `quality`, `security`, `knowledge`, `research`, `office`, `creative`,
+and `evaluation`. Without one, Factory guesses from the skill name and
+description and falls back to `engineering`. A guessed category is only a
+label: it never helps a skill get selected. Any other value is ignored like a
+missing one; `add` and `update` print a warning on stderr naming the skill and
+the valid values.
 
 `route` selects a skill only when the skill's own metadata is relevant to the
 task. It compares the task's words with the skill's name, description, and
@@ -102,13 +106,32 @@ exact pin and module names are not relevance evidence either, so naming
 `superpowers/writing-plans` does not make "superpowers" select
 `using-superpowers`.
 
-When the task has no words comparable to the metadata (for example, it is
-mostly non-English, or only filler such as "do it"), `relevance.state` is
-`UNOBSERVED`. Then `route` selects only pinned skills and skills whose
-author-declared category is named by the task through Factory's intent
-keywords (which include Korean) or by the `--profile`'s `active_categories`.
-It never presents a skill it could not score as selected, says so on stderr,
+Korean tasks: skill metadata is usually English, so the router carries a small
+glossary of general Korean developer terms (`_KO_GLOSSARY` in
+`factory/router.py`, for example test, bug, error, fix, cause, review, request,
+plan, branch, merge, verify, parallel, agent, skill). A Korean word that starts
+with a glossary term is compared through that term's English word; particles
+and verb endings after it are ignored. The task then goes through the same
+relevance check, thresholds, and cap as an English task, and the plan lists the
+terms it used under `relevance.glossary_terms`. The glossary is fixed and is
+not a translator: words it does not list are not compared, and it is not tuned
+to any task or skill.
+
+A word is comparable with the metadata when it is English (ASCII) or a Korean
+word that starts with a glossary term. When fewer than half of the task's words
+are comparable and the glossary recognized fewer than two terms (for example,
+the task is in another language, or only filler such as "do it"),
+`relevance.state` is `UNOBSERVED`. Then `route` selects only pinned skills and
+skills whose author-declared category is named by the task through Factory's
+intent keywords (which include Korean) or by the `--profile`'s
+`active_categories`. It never presents a skill it could not score as selected,
 and reports the relevance thresholds as `null` because none were applied.
+
+`route` prints a notice on stderr whenever relevance was not measured or no
+skill was selected, with the reason (how many words were comparable, or that
+no skill passed the relevance check) and what you can do: name a skill id, or
+declare `category:` in the skill's frontmatter and name that category in the
+task or through `--profile`.
 
 Workspaces registered before `category_declared` was recorded in `lock.json`
 show those skills under `relevance.category_declaration_unknown`, and `doctor`

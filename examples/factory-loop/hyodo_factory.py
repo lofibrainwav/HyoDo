@@ -34,11 +34,17 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from adapters.agent_skills import invalid_category_declarations  # noqa: E402
 from adapters.external_evaluator import (  # noqa: E402
     evaluator_routing_to_hyodo_retrieval,
     record_evaluator_shadow_receipt,
 )
-from factory.contracts import recommend_skill_lifecycle_action, utc_now_iso  # noqa: E402
+from factory.contracts import (  # noqa: E402
+    SKILL_CATEGORIES,
+    ModuleRecord,
+    recommend_skill_lifecycle_action,
+    utc_now_iso,
+)
 from factory.lifecycle import (  # noqa: E402
     activate_selected_skills,
     add_module,
@@ -391,6 +397,51 @@ def run_unified_factory_pipeline(
     }
 
 
+def _warn_invalid_categories(record: ModuleRecord) -> None:
+    """Say on stderr which skills declare a `category:` Factory does not know."""
+    for skill_id, value in invalid_category_declarations(record):
+        print(
+            f"{skill_id}: frontmatter category {value!r} is not a known category, so it "
+            "was ignored and a guessed category (never relevance evidence) was used. "
+            f"Valid values: {', '.join(SKILL_CATEGORIES)}.",
+            file=sys.stderr,
+        )
+
+
+_ROUTE_HINT = (
+    "Skill metadata is usually English. To route anyway, name a skill id such as "
+    "module/skill, or declare `category:` in a skill's frontmatter: a declared "
+    "category counts as evidence when the task or the --profile's active_categories "
+    "names it."
+)
+
+
+def _route_notice(plan: dict[str, Any]) -> str | None:
+    """A plain stderr notice when `route` selected nothing or could not measure relevance."""
+    relevance = plan.get("relevance", {})
+    chosen = plan.get("selected_skills", [])
+    if relevance.get("state") == "UNOBSERVED":
+        outcome = (
+            "only explicitly pinned skills and skills whose author-declared category "
+            f"the task names were selected: {', '.join(chosen)}"
+            if chosen
+            else "no skill was selected"
+        )
+        return (
+            f"route: relevance was not measured: only {relevance.get('comparable_words', 0)} "
+            f"of {relevance.get('total_words', 0)} words in the task can be compared with "
+            "the skill metadata (English words, and Korean words that start with a term "
+            f"from Factory's Korean glossary), so {outcome}. {_ROUTE_HINT}"
+        )
+    if not chosen:
+        return (
+            "route: no skill was selected: no skill's name, description, or declared "
+            "capabilities passed the relevance check for this task (relevance.skipped "
+            f"lists the near misses). {_ROUTE_HINT}"
+        )
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for `hyodo-factory`."""
     parser = argparse.ArgumentParser(prog="hyodo-factory")
@@ -524,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             enable_all=not args.lazy,
         )
         print(json.dumps(rec.to_dict(), indent=2))
+        _warn_invalid_categories(rec)
     elif args.cmd == "list":
         mods = load_registry_state(root)
         print(json.dumps({k: v.to_dict() for k, v in mods.items()}, indent=2))
@@ -538,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
             root, args.module_id, new_source_path=args.path, new_version=args.version
         )
         print(json.dumps(rec.to_dict(), indent=2))
+        _warn_invalid_categories(rec)
     elif args.cmd == "rollback":
         rec = rollback_module(root, args.module_id)
         print(json.dumps(rec.to_dict(), indent=2))
@@ -564,22 +617,10 @@ def main(argv: list[str] | None = None) -> int:
             include_registered_inactive=args.selective,
         )
         print(json.dumps(plan, indent=2, ensure_ascii=False))
-        relevance = plan.get("relevance", {})
-        if relevance.get("state") == "UNOBSERVED":
-            # Say it plainly, outside the JSON, so a first-time user cannot miss it.
-            chosen = plan["selected_skills"]
-            outcome = (
-                "only explicitly pinned skills and skills whose author-declared "
-                f"category the task names were selected: {', '.join(chosen)}"
-                if chosen
-                else "no skill was selected"
-            )
-            print(
-                "route: relevance was not measured (the task has no words comparable to "
-                f"the skill metadata), so {outcome}. Rephrase the task in the metadata's "
-                "language, or name a skill id such as module/skill.",
-                file=sys.stderr,
-            )
+        # Say it plainly, outside the JSON, so a first-time user cannot miss it.
+        notice = _route_notice(plan)
+        if notice:
+            print(notice, file=sys.stderr)
     elif args.cmd == "discover":
         s_roots = args.search_root or [root.parent]
         found = discover_skills(s_roots, query=args.query)
