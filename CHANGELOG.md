@@ -5,6 +5,74 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.0] - 2026-12-01
+
+Host hooks that block when they should, checks that observe without touching
+the target, and timeouts that report UNOBSERVED instead of FAIL.
+
+### Fixed
+
+- `hyodo policy check --hook codex --native-response --json` exits 0 whenever
+  it writes a valid Codex envelope; the decision is in the JSON (`ALLOW` ->
+  `allow`, `DENY`/`ASK`/`UNOBSERVED` -> `deny`). It used to exit 1, 3, or 2
+  with empty stderr, which codex-cli treats as a hook failure and then runs
+  the tool: a DENY did not block. Observed on codex-cli 0.172.0 before and
+  after. Plain CLI exits and the Cursor native contract are unchanged (#703).
+- `hyodo connect claude-code --write` in enforce mode sets
+  `"onFailure": "block"` on the HyoDo `PreToolUse` hook, so a hook that cannot
+  run (hyodo missing, interpreter failure, timeout) blocks the tool instead of
+  letting it run. Shadow mode stays non-blocking. Requires Claude Code 2.1.295
+  or later (host changelog); verified on 2.1.332. **Existing installs stay
+  fail-open until you re-run `hyodo connect claude-code --write`;**
+  `connect --status` does not flag the old shape (#701).
+- A gate that hits its timeout is `UNOBSERVED` (exit 2, JSON `timed_out`,
+  gate row `reason: "timeout"`, with a bounded tail of partial output), never
+  `FAIL` or `PASS`; a real failure still exits 1. Applies to BYOG gates and the
+  built-in pytest gate, whose default is now 600 s; `hyodo init` writes
+  `timeout = 600` for the pytest gates it proposes. A `timeout` you set is used
+  as written and is not part of the approval fingerprint. The built-in ruff,
+  pyright and sampled checks still report a timeout as a failure (#700).
+- `hyodo check` observes the target without writing to it or running its code:
+  the sampled syntax gate no longer leaves `__pycache__` or imports a target
+  file that shadows a stdlib module; `score --from-check` runs ruff/pyright
+  isolated and without a cache; MCP runs HyoDo's own CLI, not a workspace copy
+  (#692).
+- The first approved pytest run is observable: approved gates run with
+  `PYTHONDONTWRITEBYTECODE=1` unless already set, an UNOBSERVED verdict names
+  the changed paths (`target_changes`), and `check` says why tests are not run
+  when pytest is installed but not declared (#690).
+- `hyodo init` detects only readable declarations: no crash on non-UTF-8
+  files, no pytest/mypy/pyright/ruff gate from a substring or comment, nested
+  `pytest.ini` / `tox.ini [pytest]` / `setup.cfg [tool:pytest]` detected, and
+  hints say exactly what was checked (#693).
+- Release preparation never calls an unpublished target "published"; ROADMAP
+  "published" claims require an observed release receipt (#684).
+
+### Documentation
+
+- Host enforcement limits are stated per host, labelled observed / read from
+  host code / unobserved: on Codex a hook that fails to run (missing binary,
+  crash, timeout, untrusted hook) still lets the tool run; Claude Code's
+  default `onFailure` is `continue`; Cursor (3.28.7, code reading only) needs
+  `failClosed: true`. A shell command such as `cat secret.txt` is not
+  path-matched by `blocked_path_globs`. Connect preview exit codes corrected
+  (`connect cursor` / `connect codex` exit 2) (#702).
+
+### Factory Developer Preview (source checkout only, not in the package)
+
+- `route` selects skills by per-skill relevance measured on a fixed labelled
+  task set instead of returning whole categories (#691), and routes Korean
+  tasks through the same check (#694). Known limits, recorded as strict
+  xfails: recall on unseen Korean tasks is 0.333 (mixed Korean+English 0.25),
+  and the Korean precision target (0.70) is not met. #686 stays open.
+
+### Known gaps (not fixed in this release)
+
+- Codex: malformed JSON on stdin still exits 2 with no stderr reason; heredoc
+  `apply_patch` paths are not extracted. Blocked attempts are not recorded in
+  the ledger, and a failed-open DENY is not flagged. Tracked in #543.
+- Cursor host enforcement is unobserved.
+
 ## [4.23.0] - 2026-11-30
 
 ### Added
