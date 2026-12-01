@@ -276,6 +276,18 @@ RECEIPT_KEYS = frozenset(
     {"at", "mode", "state", "sources", "event_count", "target_sha256", "readback"}
 )
 RECEIPT_CLOCK_SKEW_SECONDS = 5
+# The land producer names both sources on every receipt; the cloud window is
+# the only one that scans project chat, so a receipt without it is not scope.
+RECEIPT_REQUIRED_SOURCES = frozenset({"cloud", "local"})
+
+
+def _check_max_age(max_age_seconds: Any) -> None:
+    if max_age_seconds is not None and (
+        isinstance(max_age_seconds, bool)
+        or not isinstance(max_age_seconds, int)
+        or max_age_seconds < 1
+    ):
+        raise ValueError("max_age_seconds must be a positive integer number of seconds")
 
 
 def check_receipt(
@@ -293,6 +305,7 @@ def check_receipt(
     existing land receipt; only fields it already carries are read. A naive
     *now* is taken as UTC.
     """
+    _check_max_age(max_age_seconds)
     if not isinstance(receipt, dict) or not set(receipt) >= RECEIPT_KEYS:
         return "receipt_invalid"
     if receipt["mode"] != "live":
@@ -302,7 +315,7 @@ def check_receipt(
     sources = receipt["sources"]
     if (
         not isinstance(sources, dict)
-        or not sources
+        or not set(sources) >= RECEIPT_REQUIRED_SOURCES
         or any(value != "FRESH" for value in sources.values())
     ):
         return "receipt_source_not_fresh"
@@ -379,6 +392,9 @@ def score_file(
     miss reports ``UNOBSERVED`` whatever the score, because events from an
     unattested, wrong or expired file are not evidence.
     """
+    _check_max_age(max_age_seconds)
+    if max_age_seconds is not None and receipt is None:
+        raise ValueError("max_age_seconds needs a receipt: nothing else has an age")
     data = path.read_bytes()
     events, envelope, unreadable = parse_events_text(data.decode("utf-8"))
     result = score_events(events, weights, envelope)

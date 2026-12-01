@@ -525,6 +525,28 @@ def test_receipt_evidence_separates_integrity_authenticity_and_two_ages(tmp_path
     assert "receipt" not in score_file(path)
 
 
+def test_receipt_must_name_both_producer_sources(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [])
+    for sources in ({"local": "FRESH"}, {"cloud": "FRESH"}):
+        result = _score(path, _receipt(path, sources=sources, state="CLEAN_CANDIDATE"))
+        assert result["state"] == "UNOBSERVED"
+        assert {"receipt": True, "reason": "receipt_source_not_fresh"} in result["rejected"]
+    assert _score(path, _receipt(path, state="CLEAN_CANDIDATE"))["state"] == "CLEAN"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0, -1, True, "900", 1.5])
+def test_direct_max_age_must_be_a_positive_integer(tmp_path: Path, bad: object) -> None:
+    path = _events_file(tmp_path, [])
+    with pytest.raises(ValueError, match="positive integer"):
+        score_file(path, receipt=_receipt(path), now=NOW, max_age_seconds=bad)  # type: ignore[arg-type]
+
+
+def test_direct_max_age_without_receipt_is_refused(tmp_path: Path) -> None:
+    path = _events_file(tmp_path, [])
+    with pytest.raises(ValueError, match="needs a receipt"):
+        score_file(path, max_age_seconds=900)
+
+
 def test_receipt_event_count_must_be_a_true_integer(tmp_path: Path) -> None:
     path = _events_file(tmp_path, [_event("runtime_abandon")])
     result = _score(path, _receipt(path, event_count=True))
