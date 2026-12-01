@@ -5,19 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.22.10 is the latest published release (2026-11-29 UTC). All nine
+HyoDo 4.23.0 is the latest published release (2026-12-01 UTC). All nine
 release-chain steps were observed, including PyPI provenance and install
-readback; see the [4.22.10 receipt](docs/releases/4.22.10.md). The official
+readback; see the [4.23.0 receipt](docs/releases/4.23.0.md). The official
 4.22.9 readback failed on a description link and remains recorded in the
 [4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.22.10 is the latest published release.
-HyoDo 4.23.0 is the current release target recorded by VERSION, not yet
-published. See the [previous release receipt](docs/releases/4.22.10.md) for
-publication evidence and the [candidate notes](docs/releases/4.23.0.md) for
-the new target.
+HyoDo 4.23.0 is the latest published release.
+HyoDo 4.23.0 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/4.23.0.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -49,10 +47,12 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 4.23.0 (release candidate)
+### 4.23.0 (released 2026-12-01 UTC)
 
 Bind a human-friction reading to its land receipt and report receipt
-integrity, authenticity and the two ages separately. Not yet published.
+integrity, authenticity and the two ages separately. `hyodo connect
+claude-code` says that the hook is a signal, not a sandbox. All nine
+release-chain steps were observed.
 
 ### 4.22.10 (released 2026-11-29 UTC)
 

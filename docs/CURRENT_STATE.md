@@ -8,13 +8,13 @@ revision identity belongs in the signed release, CI receipt, or runtime identity
 receipt rather than in this self-referential page.
 
 - Canonical source branch: `main`
-- Latest public package on PyPI: HyoDo `4.22.10` (verified 2026-12-01 UTC).
-- Recorded closed release chain: HyoDo `4.22.10` (9/9 observed).
+- Latest public package on PyPI: HyoDo `4.23.0` (verified 2026-12-01 UTC).
+- Recorded closed release chain: HyoDo `4.23.0` (9/9 observed).
 - Public release chain: CLOSED — signed tag, GitHub Release + SBOM, PyPI OIDC
   provenance, and install smoke verified in
-  [`releases/4.22.10.md`](./releases/4.22.10.md).
+  [`releases/4.23.0.md`](./releases/4.23.0.md).
 - Phase 0: CLOSED; Evidence Pack v1 remains sealed with named residuals.
-- HyoDo product status: the recorded 4.22.10 release is closed. Research and
+- HyoDo product status: the recorded 4.23.0 release is closed. Research and
   integration have separate evidence and promotion criteria; they do not
   silently reopen the sealed public artifact. Live-host and orchestration
   experiments remain downstream integration/research work.
@@ -24,12 +24,13 @@ The public-product/consumer ownership and status-separation contract is in
 branches, approval services, and worktrees do not become HyoDo product
 status. HyoDo does not approve a consumer's merges or deployments.
 
-## 4.22.x releases
+## 4.22.x and 4.23.x releases
 
 Each line points to the repository release note, which owns the receipt.
 
 | Release | Summary | Release-chain receipt |
 | --- | --- | --- |
+| 4.23.0 | `friction score --receipt` binds a human-friction reading to its land receipt; `connect claude-code` states the hook is a signal, not a sandbox; dependency refresh | 9/9 OBSERVED, [`releases/4.23.0.md`](./releases/4.23.0.md) |
 | 4.22.10 | Factory quickstart link pinned to the release tag in package metadata; description-link check on both built archives before upload. No runtime change from 4.22.9 | 9/9 OBSERVED, [`releases/4.22.10.md`](./releases/4.22.10.md) |
 | 4.22.9 | Eternity receipt bound to the JSONL row of the current run | Published; post-publish readback FAILED, chain not closed, [`releases/4.22.9.md`](./releases/4.22.9.md) |
 | 4.22.8 | ANSI-free `--json`, bounded gate failure evidence, descriptor-pinned MCP `runtime_commit` | 9/9 OBSERVED, [`releases/4.22.8.md`](./releases/4.22.8.md) |
