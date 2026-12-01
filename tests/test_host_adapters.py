@@ -263,6 +263,31 @@ def _run_policy_check(tmp_path: Path, decision: str, payload: dict[str, object],
     )
 
 
+def test_codex_native_unreadable_json_emits_block_reason(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from hyodo.cli.main import app
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "policy",
+            "check",
+            "--stdin",
+            "--hook",
+            "codex",
+            "--native-response",
+            "--json",
+            "--root",
+            str(tmp_path),
+        ],
+        input="{",
+    )
+    assert result.exit_code == 2
+    assert "invalid_json" in result.stderr
+    assert json.loads(result.stdout)["decision"] == "UNOBSERVED"
+
+
 @pytest.mark.parametrize(
     ("decision", "permission"),
     [("ALLOW", "allow"), ("DENY", "deny"), ("ASK", "deny"), ("UNOBSERVED", "deny")],

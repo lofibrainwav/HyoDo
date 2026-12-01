@@ -5,6 +5,21 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.1] - 2026-12-01
+
+### Fixed
+
+- Codex native policy checks include a blocking reason on stderr when hook
+  input cannot be loaded. Malformed JSON reports `UNOBSERVED` and exits 2 (#543).
+- `hyodo connect --status` warns when an enforced Claude Code hook needs
+  `hyodo connect claude-code --write` to install its failure guard (#707).
+
+### Evidence
+
+- The [Cursor desktop receipt](docs/research/CURSOR_LIVE_CANARY_2026-12-01.md)
+  records a file read. The [host contract](docs/HOST_CONTRACT.md) documents
+  the Codex shell heredoc path limitation (#707).
+
 ## [4.24.0] - 2026-12-01
 
 Host hooks that block when they should, checks that observe without touching
