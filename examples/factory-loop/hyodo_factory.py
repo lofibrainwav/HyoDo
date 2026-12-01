@@ -564,6 +564,22 @@ def main(argv: list[str] | None = None) -> int:
             include_registered_inactive=args.selective,
         )
         print(json.dumps(plan, indent=2, ensure_ascii=False))
+        relevance = plan.get("relevance", {})
+        if relevance.get("state") == "UNOBSERVED":
+            # Say it plainly, outside the JSON, so a first-time user cannot miss it.
+            chosen = plan["selected_skills"]
+            outcome = (
+                "only explicitly pinned skills and skills whose author-declared "
+                f"category the task names were selected: {', '.join(chosen)}"
+                if chosen
+                else "no skill was selected"
+            )
+            print(
+                "route: relevance was not measured (the task has no words comparable to "
+                f"the skill metadata), so {outcome}. Rephrase the task in the metadata's "
+                "language, or name a skill id such as module/skill.",
+                file=sys.stderr,
+            )
     elif args.cmd == "discover":
         s_roots = args.search_root or [root.parent]
         found = discover_skills(s_roots, query=args.query)

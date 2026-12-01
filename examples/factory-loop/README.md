@@ -77,8 +77,51 @@ What you should see:
 
 A skill declares its category in its frontmatter (`category: quality` above).
 Without one, Factory guesses from the skill name and description and falls
-back to `engineering`. That guess can miss, in which case `route` selects
-nothing and `gaps` shows why.
+back to `engineering`. A guessed category is only a label: it never helps a
+skill get selected.
+
+`route` selects a skill only when the skill's own metadata is relevant to the
+task. It compares the task's words with the skill's name, description, and
+declared capabilities, deterministically and without reading the skill body.
+A selected skill needs a minimum score and at least two pieces of evidence: two
+shared words, or one shared word plus a category the skill's author declared
+and the task (or the `--profile`'s `active_categories`) names. One shared word
+is enough only when it is distinctive: it appears in at most two skills of the
+catalog and sits in the skill's own name or its "Use when ..." clause (for
+example "branch" for `finishing-a-development-branch`). Very common filler words
+("new", "add", "start", ...) never count. The plan's `relevance` field
+lists each score, the cutoff, the pinned skills, and every skill it dropped
+with the reason; `gaps` repeats that reason per skill as `route_reason`.
+
+A skill is pinned (selected regardless of relevance) only by an evaluator
+recommendation, a profile's `preferred_skills`, a host taste preference, or by
+naming it exactly in the task: its full id (`superpowers/writing-plans`) or its
+full multi-word name (`writing-plans`). A one-word name such as `review` is an
+ordinary word and pins nothing, and neither does a module name. The text of an
+exact pin and module names are not relevance evidence either, so naming
+`superpowers/writing-plans` does not make "superpowers" select
+`using-superpowers`.
+
+When the task has no words comparable to the metadata (for example, it is
+mostly non-English, or only filler such as "do it"), `relevance.state` is
+`UNOBSERVED`. Then `route` selects only pinned skills and skills whose
+author-declared category is named by the task through Factory's intent
+keywords (which include Korean) or by the `--profile`'s `active_categories`.
+It never presents a skill it could not score as selected, says so on stderr,
+and reports the relevance thresholds as `null` because none were applied.
+
+Workspaces registered before `category_declared` was recorded in `lock.json`
+show those skills under `relevance.category_declaration_unknown`, and `doctor`
+warns `category_declaration_unobserved:<skill>`. Until you re-read the module
+with `hyodo_factory --root <ws> update <module>`, their declared categories do
+not count as evidence.
+
+Lexical overlap is a review signal, not an understanding of the task: a
+paraphrase that happens to share words with another skill's description can
+still pull that skill in. To measure routing on a fixed, labeled task set, run
+`python examples/factory-loop/routing_eval.py`; to measure your own task file
+in the same format, add `--tasks PATH` (its `catalog.path` resolves against that
+file's directory, or against `--catalog-dir`).
 
 What this preview does and does not establish:
 
