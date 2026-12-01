@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -147,7 +148,7 @@ def test_prepare_release_updates_target_but_preserves_public_baseline(tmp_path: 
     assert "HyoDo 4.11.0 is the latest published release" in roadmap
     assert (
         "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published."
-        in roadmap
+        in " ".join(roadmap.split())
     )
 
 
@@ -172,7 +173,7 @@ def test_prepare_release_never_calls_the_new_target_published(tmp_path: Path) ->
     # target's own (unmeasured) receipt, not at the previous release's.
     assert (
         "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published. "
-        "See the [release receipt](docs/releases/4.12.0.md)." in roadmap
+        "See the [release receipt](docs/releases/4.12.0.md)." in " ".join(roadmap.split())
     )
     assert "docs/releases/4.11.0.md" not in roadmap
     assert "HyoDo 4.11.0 is the latest published release" in roadmap
@@ -303,3 +304,80 @@ def test_prepare_release_refuses_stale_roadmap_target(tmp_path: Path) -> None:
 
     with pytest.raises(ReleasePrepError, match=r"release target is 4\.10\.0"):
         prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_MARKDOWNLINT_CONFIGS = (".markdownlint.json", ".markdownlint.jsonc")
+
+
+def markdown_line_limit() -> int:
+    """MD013's line length: the repo's markdownlint config if it sets one, else 80.
+
+    80 is markdownlint's default, and CI lints ROADMAP.md with it.
+    """
+    for name in _MARKDOWNLINT_CONFIGS:
+        path = REPO_ROOT / name
+        if path.is_file():
+            config = json.loads(path.read_text(encoding="utf-8"))
+            rule = config.get("MD013", config.get("line-length"))
+            if isinstance(rule, dict) and isinstance(rule.get("line_length"), int):
+                return rule["line_length"]
+            if rule is False:
+                return 10**6
+    return 80
+
+
+def test_prepared_real_roadmap_keeps_markdown_line_length(tmp_path: Path) -> None:
+    from scripts.release.check_roadmap_sync import target_version
+    from scripts.release.prepare_release import _update_roadmap_target
+
+    real = (REPO_ROOT / "ROADMAP.md").read_text()
+    roadmap = tmp_path / "ROADMAP.md"
+    roadmap.write_text(real)
+    current = target_version(real)
+    major, minor, patch = current.split(".")
+    _update_roadmap_target(
+        tmp_path, old_version=current, new_version=f"{major}.{minor}.{int(patch) + 1}"
+    )
+
+    limit = markdown_line_limit()
+    too_long = [line for line in roadmap.read_text().splitlines() if len(line) > limit]
+    already_long = [line for line in real.splitlines() if len(line) > limit]
+    assert too_long == already_long
+
+
+def test_prepare_refuses_a_target_sentence_without_an_end(tmp_path: Path) -> None:
+    # The sentence end used to be searched for anywhere after the target, so a
+    # missing period deleted text up to the next ". " in another section.
+    write_minimal_repo(tmp_path)
+    roadmap_path = tmp_path / "ROADMAP.md"
+    original = roadmap_path.read_text().replace(
+        "HyoDo 4.11.0 is the current release target.",
+        "HyoDo 4.11.0 is the current release target\n\n## Note\n\nFoo bar. Baz.",
+    )
+    roadmap_path.write_text(original)
+
+    with pytest.raises(ReleasePrepError, match="no sentence end"):
+        prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+    assert roadmap_path.read_text() == original
+    assert (tmp_path / "VERSION").read_text() == "4.11.0\n"
+
+
+def test_prepare_rewrites_the_whole_sentence_past_an_abbreviation(tmp_path: Path) -> None:
+    write_minimal_repo(tmp_path)
+    roadmap_path = tmp_path / "ROADMAP.md"
+    roadmap_path.write_text(
+        roadmap_path.read_text().replace(
+            "HyoDo 4.11.0 is the current release target.",
+            "HyoDo 4.11.0 is the current release target (e.g. the sealed one) and has been "
+            "published.",
+        )
+    )
+
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+
+    roadmap = " ".join(roadmap_path.read_text().split())
+    assert "has been published" not in roadmap
+    assert re.search(
+        r"4\.12\.0 is the current release target recorded by VERSION, not yet", roadmap
+    )

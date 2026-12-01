@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -136,12 +137,11 @@ def test_plan_blocks_a_target_worded_as_published_without_a_sealed_receipt(
     prepare_release(tmp_path, "4.12.0", today="2026-09-05")
     roadmap = tmp_path / "ROADMAP.md"
     roadmap.write_text(
-        roadmap.read_text()
-        .replace(
-            "HyoDo 4.12.0 is the current release target recorded by VERSION, not yet published.",
-            "HyoDo 4.12.0 is the current release target recorded by VERSION and has been published.",
-        )
-        .replace("## Next candidates", "### 4.12.0\n\n- Candidate.\n\n## Next candidates")
+        re.sub(
+            r"recorded by VERSION,\s+not\s+yet\s+published\.",
+            "recorded by VERSION and has been published.",
+            roadmap.read_text(),
+        ).replace("## Next candidates", "### 4.12.0\n\n- Candidate.\n\n## Next candidates")
     )
     init_checkout(tmp_path, "release/4.12.0")
 

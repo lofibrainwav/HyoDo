@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
+import textwrap
 from datetime import date
 from pathlib import Path
 
 try:
+    from scripts.release.check_roadmap_sync import RoadmapSyncError, sentence_end
     from scripts.release.verify_release_chain import CHAIN_STEPS, ChainStep, render_receipt
     from scripts.release.version_sources import (
         VersionSourceUpdateError,
@@ -14,6 +16,7 @@ try:
         update_version_sources,
     )
 except ModuleNotFoundError:  # pragma: no cover - direct script execution path
+    from check_roadmap_sync import RoadmapSyncError, sentence_end
     from verify_release_chain import CHAIN_STEPS, ChainStep, render_receipt
     from version_sources import (
         VersionSourceUpdateError,
@@ -25,7 +28,12 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 ROADMAP_TARGET_RE = re.compile(
     r"(?m)^HyoDo (?P<version>\d+\.\d+\.\d+) is the current release target\b"
 )
-SENTENCE_END_RE = re.compile(r"\.(?=\s|$)")
+#: A "See the [release receipt](...)." sentence right after the target sentence,
+#: on the same line or the next one (never across a blank line).
+LINK_SENTENCE_RE = re.compile(r"(?:[ \t]+|[ \t]*\n[ \t]*)See the \[release receipt\]\([^)\n]*\)\.")
+#: markdownlint's default MD013 line length; the repository has no override and
+#: CI lints ROADMAP.md with it.
+MARKDOWN_LINE_LIMIT = 80
 CHANGELOG_HEADER_END = (
     "and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n"
 )
@@ -121,9 +129,12 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
     # Rewrite the whole target sentence, not only its version number: after a
     # release is sealed the sentence says the target "has been published", and
     # swapping in the new version would claim the same for an unpublished one.
-    end = SENTENCE_END_RE.search(text, match.end())
-    if not end:
-        raise ReleasePrepError("ROADMAP.md: current release target sentence has no end")
+    # The sentence end is searched for only within its paragraph; without one
+    # the roadmap is refused rather than cut at another section's period.
+    try:
+        end = sentence_end(text, match.end())
+    except RoadmapSyncError as exc:
+        raise ReleasePrepError(str(exc)) from exc
     sentence = (
         f"HyoDo {new_version} is the current release target recorded by VERSION, not yet published."
     )
@@ -131,13 +142,22 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
     # release's receipt; beside the new target it would read as the target's own.
     # Point it at the release note this preparation creates, whose chain is
     # UNOBSERVED until verify_release_chain measures it.
-    rest = text[end.end() :]
+    rest = text[end:]
     old_link = f"(docs/releases/{old_version}.md)"
-    link_sentence = re.match(r"\s+See the \[release receipt\]\([^)]*\)\.", rest)
+    link_sentence = LINK_SENTENCE_RE.match(rest)
     if link_sentence and old_link in link_sentence.group():
-        linked = link_sentence.group().replace(old_link, f"(docs/releases/{new_version}.md)")
-        rest = linked + rest[link_sentence.end() :]
-    roadmap.write_text(text[: match.start()] + sentence + rest, encoding="utf-8")
+        linked = (
+            link_sentence.group().strip().replace(old_link, f"(docs/releases/{new_version}.md)")
+        )
+        rest = " " + linked + rest[link_sentence.end() :]
+    # Re-wrap the rewritten line(s) so ROADMAP.md stays within markdownlint's
+    # MD013 limit, which CI enforces on it.
+    line_rest, newline, after = rest.partition("\n")
+    chunk = f"{sentence} {line_rest.strip()}" if line_rest.strip() else sentence
+    wrapped = textwrap.fill(
+        chunk, width=MARKDOWN_LINE_LIMIT, break_long_words=False, break_on_hyphens=False
+    )
+    roadmap.write_text(text[: match.start()] + wrapped + newline + after, encoding="utf-8")
 
 
 def prepare_release(root: Path, version: str, *, today: str | None = None) -> None:

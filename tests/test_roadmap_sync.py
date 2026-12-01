@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -273,6 +274,19 @@ def test_an_observed_line_without_evidence_is_not_publication_evidence(tmp_path:
             True,
         ),
         ("HyoDo 1.2.3 is the current release target and was published today.", True),
+        ("HyoDo 1.2.3 is the current release target and has not been published.", False),
+        ("HyoDo 1.2.3 is the current release target and has not yet been published.", False),
+        ("HyoDo 1.2.3 is the current release target and was never published.", False),
+        ("HyoDo 1.2.3 is the current release target and isn't published.", False),
+        ("HyoDo 1.2.3 is the current release target and Has Been Published.", True),
+        (
+            "HyoDo 1.2.3 is the current release target (e.g. a patch) and has been published.",
+            True,
+        ),
+        (
+            "HyoDo 1.2.3 is the current release target (i.e. VERSION) and was published.",
+            True,
+        ),
     ],
 )
 def test_target_claims_published_reads_the_whole_sentence(sentence: str, claims: bool) -> None:
@@ -288,19 +302,72 @@ def test_claimed_versions_are_every_baseline_and_a_published_target() -> None:
     assert versions_claimed_published(text) == ["1.0.0", "1.0.1", "1.1.0"]
 
 
+def test_claimed_versions_are_listed_once_and_matched_case_insensitively() -> None:
+    text = (
+        "HyoDo 1.0.0 is the latest published release.\n"
+        "HyoDo 1.0.0 is the Latest Published Release.\n"
+        "HyoDo 1.0.0 is the current release target and has been published.\n"
+    )
+    assert versions_claimed_published(text) == ["1.0.0"]
+    mixed_case = (
+        "HyoDo 2.0.0 is the Latest Published Release.\nHyoDo 2.0.1 is the current release target.\n"
+    )
+    assert versions_claimed_published(mixed_case) == ["2.0.0"]
+
+
+def test_a_repeated_claim_is_reported_once(tmp_path: Path, capsys) -> None:
+    write_repo(tmp_path, version="4.20.0", baseline="4.19.2", target="4.20.0", entry="4.20.0")
+    roadmap = tmp_path / "ROADMAP.md"
+    roadmap.write_text(
+        roadmap.read_text().replace(
+            "## Current release target\n",
+            "## Current release target\n\nHyoDo 4.19.2 is the latest published release.\n",
+        )
+    )
+    (tmp_path / "docs" / "releases" / "4.19.2.md").unlink()
+
+    assert main(argv=[], root=tmp_path) == 1
+    assert capsys.readouterr().err.count("calls 4.19.2 published") == 1
+
+
+def test_a_target_sentence_without_an_end_fails_closed(tmp_path: Path, capsys) -> None:
+    # Searching past the paragraph would borrow the end of an unrelated
+    # sentence; a missing period is a malformed roadmap, not a pass.
+    text = "HyoDo 1.2.3 is the current release target\n\n## Next\n\nFoo was published. Bar.\n"
+    with pytest.raises(RoadmapSyncError, match="no sentence end"):
+        target_claims_published(text)
+
+    write_repo(tmp_path, version="4.20.0", baseline="4.19.2", target="4.20.0", entry="4.20.0")
+    roadmap = tmp_path / "ROADMAP.md"
+    roadmap.write_text(
+        roadmap.read_text().replace(
+            "HyoDo 4.20.0 is the current release target.",
+            "HyoDo 4.20.0 is the current release target",
+        )
+    )
+    assert main(argv=[], root=tmp_path) == 1
+    assert "no sentence end" in capsys.readouterr().err
+
+
 def _next_patch(version: str) -> str:
     major, minor, patch = version.split(".")
     return f"{major}.{minor}.{int(patch) + 1}"
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _simulate_prepared_next_release(tmp_path: Path) -> tuple[str, Path]:
     """Prepare the next patch on a copy of the real ROADMAP with the real helper.
 
-    Only the files the roadmap check reads are copied: ROADMAP.md, VERSION and
-    the current sealed receipt. The candidate entry is added by hand, as the
-    release checklist asks.
+    Nothing here assumes VERSION is already published: between preparation
+    and the receipt seal, the target is ahead of the public baseline. The
+    receipts copied are those of every version the real roadmap calls
+    published, which is exactly what the check needs. The candidate entry is
+    added by hand, as the release checklist asks.
     """
-    current = (REPO_ROOT / "VERSION").read_text().strip()
+    current = target_version((REPO_ROOT / "ROADMAP.md").read_text())
     nxt = _next_patch(current)
     roadmap = tmp_path / "ROADMAP.md"
     roadmap.write_text((REPO_ROOT / "ROADMAP.md").read_text())
@@ -313,9 +380,12 @@ def _simulate_prepared_next_release(tmp_path: Path) -> tuple[str, Path]:
         + text[first_entry:]
     )
     (tmp_path / "VERSION").write_text(f"{nxt}\n")
-    write_receipt(
-        tmp_path, current, (REPO_ROOT / "docs" / "releases" / f"{current}.md").read_text()
-    )
+    for published in versions_claimed_published(roadmap.read_text()):
+        write_receipt(
+            tmp_path,
+            published,
+            (REPO_ROOT / "docs" / "releases" / f"{published}.md").read_text(),
+        )
     write_receipt(tmp_path, nxt, _release_notes(nxt))
     return nxt, roadmap
 
@@ -323,21 +393,23 @@ def _simulate_prepared_next_release(tmp_path: Path) -> tuple[str, Path]:
 def test_a_prepared_next_release_passes_the_real_roadmap_check(tmp_path: Path) -> None:
     nxt, roadmap = _simulate_prepared_next_release(tmp_path)
 
-    assert f"HyoDo {nxt} is the current release target recorded by VERSION, not yet published." in (
-        roadmap.read_text()
+    assert (
+        f"HyoDo {nxt} is the current release target recorded by VERSION, not yet published."
+        in _flat(roadmap.read_text())
     )
     assert main(argv=[], root=tmp_path) == 0
 
 
 def test_a_prepared_next_release_worded_as_published_is_rejected(tmp_path: Path, capsys) -> None:
     nxt, roadmap = _simulate_prepared_next_release(tmp_path)
-    roadmap.write_text(
-        roadmap.read_text().replace(
-            f"HyoDo {nxt} is the current release target recorded by VERSION, not yet published.",
-            f"HyoDo {nxt} is the current release target recorded by VERSION and has\n"
-            "been published.",
-        )
+    reworded = re.sub(
+        r"recorded by VERSION,\s+not\s+yet\s+published\.",
+        "recorded by VERSION and has\nbeen published.",
+        roadmap.read_text(),
+        count=1,
     )
+    assert "has\nbeen published" in reworded
+    roadmap.write_text(reworded)
 
     code = main(argv=[], root=tmp_path)
 
@@ -349,13 +421,12 @@ def test_a_prepared_next_release_worded_as_published_is_rejected(tmp_path: Path,
 def test_a_prepared_next_release_claimed_as_the_baseline_is_rejected(
     tmp_path: Path, capsys
 ) -> None:
-    current = (REPO_ROOT / "VERSION").read_text().strip()
     nxt, roadmap = _simulate_prepared_next_release(tmp_path)
-    # Only the second baseline sentence changes; the first one still names the
+    # Only the last baseline sentence changes; the first one still names the
     # sealed release, so a check that reads only the first match passes this.
     text = roadmap.read_text()
-    second = text.index(f"HyoDo {current} is the latest published release.")
-    roadmap.write_text(text[:second] + text[second:].replace(current, nxt, 1))
+    last = list(re.finditer(r"(\d+\.\d+\.\d+)\s+is the latest published release", text))[-1]
+    roadmap.write_text(text[: last.start(1)] + nxt + text[last.end(1) :])
 
     code = main(argv=[], root=tmp_path)
 

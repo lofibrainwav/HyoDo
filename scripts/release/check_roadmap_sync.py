@@ -44,11 +44,19 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-BASELINE_RE = re.compile(r"(\d+\.\d+\.\d+)\s+is the latest published release")
+BASELINE_RE = re.compile(r"(\d+\.\d+\.\d+)\s+is the latest published release", re.IGNORECASE)
 TARGET_RE = re.compile(r"(\d+\.\d+\.\d+)\s+is the current release target")
-SENTENCE_END_RE = re.compile(r"\.(?=\s|$)")
-NEGATED_PUBLISHED_RE = re.compile(r"\bnot\s+(?:yet\s+)?published\b")
-PUBLISHED_WORD_RE = re.compile(r"\bpublished\b")
+# A period followed by whitespace or the end of the text ends a sentence,
+# except after the abbreviations "e.g." and "i.e.".
+SENTENCE_END_RE = re.compile(r"(?<!\be\.g)(?<!\bi\.e)\.(?=\s|$)", re.IGNORECASE)
+PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\n")
+# Honest negatives are statements that the version is *not* published:
+# "not published", "not yet published", "has not been published",
+# "has not yet been published", "never published", "isn't published".
+NEGATED_PUBLISHED_RE = re.compile(
+    r"(?:\bnot|\bnever|n't)(?:\s+yet)?(?:\s+been)?\s+published\b", re.IGNORECASE
+)
+PUBLISHED_WORD_RE = re.compile(r"\bpublished\b", re.IGNORECASE)
 
 #: Receipt steps that must be OBSERVED before prose may call a version
 #: published: the GitHub Release left draft, and PyPI accepted the upload.
@@ -94,6 +102,24 @@ def target_version(text: str) -> str:
     return _matched_version(text, TARGET_RE, "release target")
 
 
+def sentence_end(text: str, start: int) -> int:
+    """Index just past the sentence that runs from *start*, within its paragraph.
+
+    The search stops at the first blank line: a sentence that has no period
+    before its paragraph ends is malformed, and borrowing the next period from
+    another section would misread (or, for a writer, delete) unrelated text.
+    """
+    paragraph = PARAGRAPH_END_RE.search(text, start)
+    limit = paragraph.start() if paragraph else len(text)
+    end = SENTENCE_END_RE.search(text, start, limit)
+    if not end:
+        raise RoadmapSyncError(
+            "ROADMAP.md: the current release target sentence has no sentence end "
+            "(a period) before its paragraph ends"
+        )
+    return end.end()
+
+
 def target_sentence(text: str) -> str:
     """The whole current-release-target sentence, which may wrap across lines."""
     match = TARGET_RE.search(text)
@@ -102,31 +128,30 @@ def target_sentence(text: str) -> str:
             f"ROADMAP.md states no release target: expected a sentence matching "
             f"{TARGET_RE.pattern!r}"
         )
-    end = SENTENCE_END_RE.search(text, match.end())
-    return text[match.start() : end.end() if end else len(text)]
+    return text[match.start() : sentence_end(text, match.end())]
 
 
 def target_claims_published(text: str) -> bool:
-    """True when the target sentence says the target has been published.
+    """True when the target sentence uses the word "published" (any case).
 
-    "not published" and "not yet published" are statements that it has not.
+    Only honest negatives are exempt: "not published", "not yet published",
+    "has not (yet) been published", "never published", "isn't published".
+    Every other use of the word counts as a claim, so the check stays strict.
     """
     sentence = NEGATED_PUBLISHED_RE.sub("", " ".join(target_sentence(text).split()))
     return PUBLISHED_WORD_RE.search(sentence) is not None
 
 
 def versions_claimed_published(text: str) -> list[str]:
-    """Every version ROADMAP.md calls published, in order of appearance.
+    """Every version ROADMAP.md calls published, once each, in order of appearance.
 
     Each baseline sentence is a claim, not only the first one: a second copy
     further down the page is read by people just the same.
     """
     claimed = [match.group(1) for match in BASELINE_RE.finditer(text)]
     if target_claims_published(text):
-        target = target_version(text)
-        if target not in claimed:
-            claimed.append(target)
-    return claimed
+        claimed.append(target_version(text))
+    return list(dict.fromkeys(claimed))
 
 
 def publication_evidence_gap(root: Path, version: str) -> str | None:
