@@ -206,8 +206,9 @@ than "a check never runs target code": see HyoDo checkout mode below.
   commands write is theirs, and tree-integrity reporting is unchanged.
 
 HyoDo checkout mode applies when the target, or a parent found by walking up
-from it, contains both `pyproject.toml` and `hyodo/`. In that mode the
-following is existing behavior, documented here rather than changed:
+from it, contains both `pyproject.toml` and a `hyodo` entry (file or
+directory). In that mode the following is existing behavior, documented here
+rather than changed:
 
 - The `pytest` gate keeps `python -m pytest`. Running the tests executes the
   target's code (test modules, `conftest.py`) by design, test imports rely on
@@ -254,8 +255,11 @@ hyodo` dependency set does not include the MCP SDK.
   workspace that ships its own `hyodo/` package cannot answer in HyoDo's place.
   The rest of the server's own absolute `sys.path` entries outside the
   workspace are passed on, so dependencies supplied through `PYTHONPATH` or a
-  user site still load. A child that cannot import the CLI returns exit `2`
-  (unobserved), not a verdict exit.
+  user site still load. A child that cannot import the CLI prints the
+  traceback and returns exit `2` (unobserved), not a verdict exit. Known
+  limit: entries are compared by resolved path, so on a case-insensitive
+  filesystem a server entry that reaches into the workspace under different
+  letter case is not filtered.
 - `safe`, `check`, `event record`, and `policy check` retain their CLI exit
   contracts; a policy that cannot be observed remains exit `2`.
 - No public `0.0.0.0` listener is supported. A Vercel gate executor remains

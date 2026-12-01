@@ -55,7 +55,13 @@ def _child_sys_path(root: Path) -> list[str]:
 
     Dropped: the empty entry and other relative entries (the child runs with
     the workspace as working directory, so they would resolve inside it), and
-    the workspace itself or anything under it.
+    the workspace itself or anything under it. An entry that cannot be
+    resolved (``OSError``, or ``RuntimeError`` for a symlink loop on Python
+    3.10-3.12) is dropped rather than failing the tool call.
+
+    Known limit: the comparison is by resolved path text, so on a
+    case-insensitive filesystem a server entry that reaches into the
+    workspace under different letter case is not filtered.
     """
     kept: list[str] = []
     for entry in sys.path:
@@ -65,7 +71,7 @@ def _child_sys_path(root: Path) -> list[str]:
             Path(entry).resolve().relative_to(root)
         except ValueError:
             kept.append(entry)
-        except OSError:
+        except (OSError, RuntimeError):
             continue
     return kept
 
@@ -91,11 +97,12 @@ def _run_cli(
     source_root = str(Path(__file__).resolve().parent.parent)
     child_path = [source_root, *_child_sys_path(root.resolve())]
     bootstrap = (
-        "import runpy, sys\n"
+        "import runpy, sys, traceback\n"
         f"sys.path[0:0] = {child_path!r}\n"
         "try:\n"
         "    runpy.run_module('hyodo.cli.main', run_name='__main__', alter_sys=True)\n"
         "except ImportError as exc:\n"
+        "    traceback.print_exc()\n"
         "    sys.stderr.write(f'hyodo_cli_unavailable: {exc!r}\\n')\n"
         f"    sys.exit({_CLI_UNAVAILABLE_EXIT})\n"
     )

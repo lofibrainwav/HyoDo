@@ -367,6 +367,69 @@ def test_mcp_cli_import_failure_is_unobserved_not_deny(
 
     assert result["exit_code"] == 2, result
     assert "hyodo_cli_unavailable" in result["stderr"]
+    # The import crash stays loud: the full traceback reaches stderr.
+    assert "Traceback (most recent call last)" in result["stderr"]
+    assert "ModuleNotFoundError" in result["stderr"]
+
+
+def test_mcp_child_path_survives_a_symlink_loop_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 3.10-3.12 raise RuntimeError from resolve() on a loop."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    loop_a, loop_b = tmp_path / "loop_a", tmp_path / "loop_b"
+    try:
+        loop_a.symlink_to(loop_b)
+        loop_b.symlink_to(loop_a)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    outside = tmp_path / "deps"
+    outside.mkdir()
+    monkeypatch.setattr(sys, "path", [str(loop_a), str(outside)])
+
+    kept = mcp_server._child_sys_path(workspace.resolve())
+
+    assert str(outside) in kept
+    assert kept in ([str(outside)], [str(loop_a), str(outside)])
+
+
+def test_mcp_child_path_drops_an_entry_whose_resolve_raises_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bad, good = tmp_path / "bad", tmp_path / "good"
+    real_resolve = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if self == bad:
+            raise RuntimeError("Symlink loop from 'bad'")
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(sys, "path", [str(bad), str(good)])
+
+    assert mcp_server._child_sys_path(workspace) == [str(good)]
+
+
+def test_compiled_ruff_probe_runs_once_per_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hyodo import skills
+
+    skills._ruff_module_available.cache_clear()
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def counting_run(cmd, *args, **kwargs):
+        calls.append(list(cmd))
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(skills.subprocess, "run", counting_run)
+    first = skills._ruff_command()
+    second = skills._ruff_command()
+
+    assert first == second
+    assert len(calls) == 1
 
 
 def test_mcp_cli_runs_hyodo_not_a_workspace_copy(tmp_path: Path) -> None:

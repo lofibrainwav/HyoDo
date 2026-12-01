@@ -15,6 +15,7 @@ Proposal (opt-in only): ``.hyodo/skills/proposed.md``
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -650,10 +651,18 @@ def _ruff_command() -> list[str]:
     runs the same way, so the module form is chosen only when the isolated
     interpreter can actually import ruff.
     """
+    if _ruff_module_available(sys.executable):
+        return [sys.executable, "-I", "-m", "ruff"]
+    return ["ruff"]
+
+
+@functools.cache
+def _ruff_module_available(python: str) -> bool:
+    """Whether *python* run with ``-I`` can import ruff (probed once per interpreter)."""
     try:
         probe = subprocess.run(
             [
-                sys.executable,
+                python,
                 "-I",
                 "-c",
                 "import importlib.util, sys; "
@@ -664,10 +673,8 @@ def _ruff_command() -> list[str]:
             check=False,
         )
     except (subprocess.TimeoutExpired, OSError):
-        return ["ruff"]
-    if probe.returncode == 0:
-        return [sys.executable, "-I", "-m", "ruff"]
-    return ["ruff"]
+        return False
+    return probe.returncode == 0
 
 
 def evaluate_compiled_rule(rule: Rule, root: Path) -> RuleStatus:
