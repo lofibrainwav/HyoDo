@@ -49,7 +49,7 @@ if (!/<a\b[^>]*class="[^"]*\bquickstart-link\b[^"]*"[^>]*href="\/docs\/quickstar
 	homepageMissing.push('hero quickstart link');
 }
 
-const navLinks = homepage.match(/<div class="nav-links[^\"]*">([\s\S]*?)<\/div>/);
+const navLinks = homepage.match(/<div\b(?=[^>]*\bclass="nav-links(?:\s[^"]*)?")[^>]*>([\s\S]*?)<\/div>/);
 const navHrefs = [...(navLinks?.[1] ?? '').matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((match) => match[1]);
 const expectedNavHrefs = [
 	'/docs/quickstart/',
@@ -92,8 +92,8 @@ if (!homepageCss) heroMissing.push('no built homepage stylesheet found');
 
 // The homepage hero is the one that reserves a full viewport; other pages
 // define their own .hero with a different scope hash.
-const heroRule = homepageCss.match(/\.hero:where\([^)]*\)\{([^}]*min-height:100svh[^}]*)\}/);
-const contentRules = [...homepageCss.matchAll(/\.hero-content:where\([^)]*\)\{([^}]*)\}/g)];
+const heroRule = homepageCss.match(/\.hero(?::where\([^)]*\)|\[[^\]]+\])\{([^}]*min-height:100svh[^}]*)\}/);
+const contentRules = [...homepageCss.matchAll(/\.hero-content(?::where\([^)]*\)|\[[^\]]+\])\{([^}]*)\}/g)];
 
 if (!heroRule) {
 	heroMissing.push('no .hero rule reserving min-height:100svh');
