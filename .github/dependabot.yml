@@ -71,6 +71,11 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      codeql-workflow:
+        patterns:
+          - "github/codeql-action/init"
+          - "github/codeql-action/analyze"
     commit-message:
       prefix: "ci"
       include: "scope"
