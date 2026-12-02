@@ -25,3 +25,10 @@ def test_codeql_workflow_is_pinned_python_sast() -> None:
     action_lines = [line.strip() for line in text.splitlines() if "uses:" in line]
     assert action_lines, "CodeQL workflow must declare pinned actions"
     assert all(PINNED_ACTION.fullmatch(line) for line in action_lines)
+
+    codeql_versions = re.findall(
+        r"uses:\s+github/codeql-action/(?:init|analyze)@([0-9a-f]{40})",
+        text,
+    )
+    assert len(codeql_versions) == 2
+    assert len(set(codeql_versions)) == 1

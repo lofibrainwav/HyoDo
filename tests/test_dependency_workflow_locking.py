@@ -118,6 +118,24 @@ def test_dependabot_keeps_mcp_v1_lock_on_compatible_major() -> None:
     assert entries[0]["versioning-strategy"] == "lockfile-only"
 
 
+def test_dependabot_groups_codeql_workflow_actions_together() -> None:
+    config = yaml.load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    entries = [
+        entry
+        for entry in config["updates"]
+        if entry.get("package-ecosystem") == "github-actions" and entry.get("directory") == "/"
+    ]
+    assert len(entries) == 1
+    patterns = entries[0].get("groups", {}).get("codeql-workflow", {}).get("patterns", [])
+    assert set(patterns) == {
+        "github/codeql-action/init",
+        "github/codeql-action/analyze",
+    }
+
+
 def test_workflow_checkouts_do_not_persist_github_credentials() -> None:
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
