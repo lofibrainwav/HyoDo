@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -346,7 +345,7 @@ def test_gate_cannot_rebind_history_to_another_checkout_at_the_same_commit(
         ),
     )
     replacement = tmp_path / "replacement"
-    shutil.copytree(root, replacement)
+    _git(tmp_path, "clone", "--local", "--no-hardlinks", "--quiet", str(root), str(replacement))
     monkeypatch.setenv("HYODO_GATES_TRUST_ALL", "1")
     if not history_available:
         monkeypatch.setattr("hyodo.workspace_io._SUPPORTED", False)
