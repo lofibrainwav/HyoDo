@@ -21,4 +21,4 @@ tomli==2.5.0 ; python_full_version < '3.11'
 typer==0.29.1 ; python_full_version < '3.11'
 typer==0.29.3 ; python_full_version >= '3.11'
 typing-extensions==4.16.0
-typing-inspection==0.4.4
+typing-inspection==0.4.5
