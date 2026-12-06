@@ -5,17 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.24.1 is the latest published release (2026-12-01 UTC). All nine
+HyoDo 4.24.2 is the latest published release (2026-12-06 UTC). All nine
 release-chain steps were observed, including PyPI provenance and install
-readback; see the [4.24.1 receipt](docs/releases/4.24.1.md). The official
+readback; see the [4.24.2 receipt](docs/releases/4.24.2.md). The official
 4.22.9 readback failed on a description link and remains recorded in the
 [4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.24.1 is the latest published release.
-HyoDo 4.24.2 is the current release target recorded by VERSION, not yet
-published. See the [release receipt](docs/releases/4.24.2.md).
+HyoDo 4.24.2 is the latest published release.
+HyoDo 4.24.2 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/4.24.2.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -47,7 +47,7 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 4.24.2 (release target)
+### 4.24.2 (released 2026-12-06 UTC)
 
 Maintenance patch release on top of the frozen 4.24.1 baseline: clears the
 CodeQL CORS header taint alert and adds a repository advisory link to
