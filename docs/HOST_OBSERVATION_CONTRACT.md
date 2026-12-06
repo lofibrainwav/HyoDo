@@ -161,6 +161,15 @@ require parsing patch text, it waits for a separate derived-evidence contract.
 Neither branch can be chosen from a shape nobody has seen. One captured
 `PreToolUse` payload for an `apply_patch` call settles it.
 
+Update (2026-12-06): OpenAI Codex CLI 0.172.0 source and hook docs, backed
+by an isolated Linux `PreToolUse` capture, confirm that `apply_patch` emits
+`tool_input.command` carrying the raw patch text rather than a structured
+`file_path` field (Mac native hook receipt and `PostToolUse` remain
+`UNOBSERVED`). Under the boundary above, `hyodo/host_adapters/_common.py`
+remains unchanged; any future path extraction from patch headers must land
+under a separate derived-evidence contract (`derived_paths`) rather than
+being mixed into directly observed `tool.paths`.
+
 ## Boundaries this work does not cross
 
 These are constraints on any repair, not open questions.
