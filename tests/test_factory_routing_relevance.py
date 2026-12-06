@@ -416,15 +416,6 @@ def test_seen_tasks_reach_recall_target_and_only_unreachable_tasks_are_empty(
     assert empty_with_expected == ["f01", "f03", "t02"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Round 3 target not met: seen-union micro precision is 0.725, not >= 0.75. "
-        "Remaining irrelevant picks come from words shared lexically but not "
-        "semantically (e.g. 'agents' -> dispatching-parallel-agents, 'test' -> "
-        "test-driven-development)."
-    ),
-)
 def test_seen_tasks_meet_precision_target(routing_eval: Any) -> None:
     assert _seen_metrics(routing_eval)["micro_precision"] >= 0.75
 

@@ -92,3 +92,15 @@ def test_join_only_cycle_tarjan_catches() -> None:
     result = tarjan_scc(["A", "J"], [("J", "A"), ("A", "J")])
     assert any(cycle["reason"] == "join_cycle" for cycle in result.cycles)
     assert has_directed_cycle(["A", "J"], [("J", "A"), ("A", "J")]) is True
+
+
+def test_self_loop_inside_larger_component_is_a_join_cycle_edge_not_a_self_cycle() -> None:
+    result = tarjan_scc(["A", "B", "C"], [("A", "A"), ("A", "B"), ("B", "A"), ("C", "C")])
+    assert result.components == [["A", "B"], ["C"]]
+    assert result.cycles == [
+        {"reason": "join_cycle", "component": ["A", "B"]},
+        {"reason": "join_cycle_edge", "component": ["A", "B"], "edge": ["A", "A"]},
+        {"reason": "join_cycle_edge", "component": ["A", "B"], "edge": ["A", "B"]},
+        {"reason": "join_cycle_edge", "component": ["A", "B"], "edge": ["B", "A"]},
+        {"reason": "self_cycle", "component": ["C"], "edge": ["C", "C"]},
+    ]

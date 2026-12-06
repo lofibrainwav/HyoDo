@@ -111,34 +111,39 @@ def tarjan_scc(nodes: Iterable[object], edges: Iterable[object]) -> SCCResult:
                 lowlinks[parent] = min(lowlinks[parent], lowlinks[node])
 
     components.sort()
-    component_by_node = {node: component for component in components for node in component}
+    comp_id_by_node: dict[Node, int] = {}
+    for comp_idx, component in enumerate(components):
+        for node in component:
+            comp_id_by_node[node] = comp_idx
+
+    self_loop_nodes: set[Node] = set()
+    internal_edges_by_comp: dict[int, list[list[Node]]] = {}
+    for child, parent in ordered_edges:
+        if child == parent:
+            self_loop_nodes.add(child)
+        c_idx = comp_id_by_node[child]
+        if c_idx == comp_id_by_node[parent] and len(components[c_idx]) > 1:
+            internal_edges_by_comp.setdefault(c_idx, []).append([child, parent])
+
     cycles: list[dict[str, Any]] = []
-    for component in components:
+    for comp_idx, component in enumerate(components):
         if len(component) == 1:
             node = component[0]
-            if (node, node) in ordered_edges:
+            if node in self_loop_nodes:
                 cycles.append(
                     {"reason": "self_cycle", "component": component, "edge": [node, node]}
                 )
             continue
 
         cycles.append({"reason": "join_cycle", "component": component})
-        internal_edges = [
-            [child, parent]
-            for child, parent in ordered_edges
-            if child in component_by_node
-            and parent in component_by_node
-            and component_by_node[child] == component
-            and component_by_node[parent] == component
-        ]
-        cycles.extend(
-            {
-                "reason": "join_cycle_edge",
-                "component": component,
-                "edge": edge,
-            }
-            for edge in internal_edges
-        )
+        for edge in internal_edges_by_comp.get(comp_idx, ()):
+            cycles.append(
+                {
+                    "reason": "join_cycle_edge",
+                    "component": component,
+                    "edge": edge,
+                }
+            )
 
     return SCCResult(acyclic=not cycles, components=components, cycles=cycles)
 
