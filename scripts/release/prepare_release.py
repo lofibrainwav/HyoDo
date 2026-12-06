@@ -161,10 +161,7 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
     focus_marker = "## Current focus\n\n"
     focus_heading = f"### {new_version} ("
     if focus_marker in updated and focus_heading not in updated:
-        stub = (
-            f"### {new_version} (release target)\n\n"
-            "TODO: summarize release focus.\n\n"
-        )
+        stub = f"### {new_version} (release target)\n\nTODO: summarize release focus.\n\n"
         updated = updated.replace(focus_marker, focus_marker + stub, 1)
     roadmap.write_text(updated, encoding="utf-8")
 
