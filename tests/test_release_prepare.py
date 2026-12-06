@@ -381,3 +381,36 @@ def test_prepare_rewrites_the_whole_sentence_past_an_abbreviation(tmp_path: Path
     assert re.search(
         r"4\.12\.0 is the current release target recorded by VERSION, not yet", roadmap
     )
+
+
+def test_prepare_release_inserts_roadmap_focus_entry(tmp_path: Path) -> None:
+    write_minimal_repo(tmp_path)
+    roadmap_path = tmp_path / "ROADMAP.md"
+    roadmap_text = roadmap_path.read_text(encoding="utf-8")
+    if "## Current focus" not in roadmap_text:
+        roadmap_path.write_text(
+            roadmap_text + "\n## Current focus\n\n### 4.11.0 (released 2026-09-03 UTC)\n",
+            encoding="utf-8",
+        )
+
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+
+    updated = roadmap_path.read_text(encoding="utf-8")
+    assert check_roadmap_sync.has_release_entry(updated, "4.12.0")
+    assert "### 4.12.0 (release target)" in updated
+
+
+def test_prepare_release_syncs_uv_lock_hyodo_version(tmp_path: Path) -> None:
+    write_minimal_repo(tmp_path)
+    uv_lock = tmp_path / "uv.lock"
+    uv_lock.write_text(
+        '[[package]]\nname = "hyodo"\nversion = "4.11.0"\n\n'
+        '[[package]]\nname = "other"\nversion = "4.11.0"\n',
+        encoding="utf-8",
+    )
+
+    prepare_release(tmp_path, "4.12.0", today="2026-09-05")
+
+    updated = uv_lock.read_text(encoding="utf-8")
+    assert 'name = "hyodo"\nversion = "4.12.0"' in updated
+    assert 'name = "other"\nversion = "4.11.0"' in updated

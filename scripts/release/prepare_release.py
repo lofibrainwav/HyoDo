@@ -157,7 +157,13 @@ def _update_roadmap_target(root: Path, *, old_version: str, new_version: str) ->
     wrapped = textwrap.fill(
         chunk, width=MARKDOWN_LINE_LIMIT, break_long_words=False, break_on_hyphens=False
     )
-    roadmap.write_text(text[: match.start()] + wrapped + newline + after, encoding="utf-8")
+    updated = text[: match.start()] + wrapped + newline + after
+    focus_marker = "## Current focus\n\n"
+    focus_heading = f"### {new_version} ("
+    if focus_marker in updated and focus_heading not in updated:
+        stub = f"### {new_version} (release target)\n\nTODO: summarize release focus.\n\n"
+        updated = updated.replace(focus_marker, focus_marker + stub, 1)
+    roadmap.write_text(updated, encoding="utf-8")
 
 
 def prepare_release(root: Path, version: str, *, today: str | None = None) -> None:
@@ -196,6 +202,14 @@ def prepare_release(root: Path, version: str, *, today: str | None = None) -> No
         update_version_sources(root, version)
     except VersionSourceUpdateError as exc:
         raise ReleasePrepError(str(exc)) from exc
+    uv_lock = root / "uv.lock"
+    if uv_lock.is_file():
+        lock_text = uv_lock.read_text(encoding="utf-8")
+        old_pkg = f'name = "hyodo"\nversion = "{old_version}"'
+        new_pkg = f'name = "hyodo"\nversion = "{version}"'
+        if old_pkg in lock_text:
+            uv_lock.write_text(lock_text.replace(old_pkg, new_pkg, 1), encoding="utf-8")
+
     changelog.write_text(
         changelog_text.replace(
             CHANGELOG_HEADER_END, CHANGELOG_HEADER_END + _release_section(version, release_date), 1
