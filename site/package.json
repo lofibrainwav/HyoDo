@@ -22,7 +22,7 @@
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@types/three": "0.187.0",
-    "markdownlint-cli": "0.50.0",
+    "markdownlint-cli": "0.50.1",
     "typescript": "6.0.3"
   },
   "overrides": {
