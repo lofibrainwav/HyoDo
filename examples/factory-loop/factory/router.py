@@ -449,6 +449,9 @@ RELEVANCE_DISTINCT_DF = 2
 # Absolute floor for the one-distinctive-word path (a word shared by two skills'
 # trigger clauses scores 0.5).
 RELEVANCE_DISTINCT_FLOOR = 0.5
+# When a skill already meets RELEVANCE_THRESHOLD, a single-term distinctive
+# hit must reach at least this share of the top score to avoid dominated noise.
+RELEVANCE_DISTINCT_RELATIVE_RATIO = 0.20
 # A category the skill's author declared, and the prompt names, is supporting
 # evidence; it never suffices on its own. Adapter-guessed categories add nothing.
 RELEVANCE_CATEGORY_WEIGHT = 1.0
@@ -1413,12 +1416,17 @@ def route_skills_for_task(
         # Each skill must be relevant on its own metadata; a category match alone
         # never selects it. Pinned skills bypass the check.
         pinned_set = set(pinned_ids)
+        max_score = max((ev[0] for ev in relevance_ev.values()), default=0.0)
+        distinct_floor = max(
+            RELEVANCE_DISTINCT_FLOOR,
+            max_score * RELEVANCE_DISTINCT_RELATIVE_RATIO if max_score >= relevance_cutoff else 0.0,
+        )
         for u in pool_units:
             score, matched, distinctive = relevance_ev[u.skill_id]
             # Two pieces of evidence, or one distinctive trigger word (see
-            # `relevance_evidence`), above the absolute floor.
+            # `relevance_evidence`), above both absolute and relative floors.
             passes = (score >= relevance_cutoff and matched >= RELEVANCE_MIN_TERMS) or (
-                distinctive and score >= RELEVANCE_DISTINCT_FLOOR
+                distinctive and score >= distinct_floor
             )
             if u.skill_id in pinned_set or passes:
                 candidates.append(u)
