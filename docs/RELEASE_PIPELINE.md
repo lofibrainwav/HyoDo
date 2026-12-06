@@ -75,8 +75,12 @@ authorization.
 
 ## Publication
 
-Merging the release candidate ends at `MERGED`. Everything after it is also
-owned by the pipeline, never by hand:
+Merging the release candidate ends at `MERGED`. Before running publication,
+sync the worktree `HEAD` to the merged `origin/main` commit
+(`git fetch origin main && git checkout --detach origin/main`) so the local
+SSOT `pre-push` guard does not block pushing the signed tag or leave an
+unpushed local tag behind. Everything after merge is owned by the pipeline,
+never by hand:
 
 ```bash
 # Rehearsal: reads GitHub for real, plans every mutation, changes nothing.
