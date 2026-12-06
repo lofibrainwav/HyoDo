@@ -13,6 +13,13 @@ updates:
     labels:
       - "dependencies"
       - "public-surface"
+    # Pydantic pins pydantic-core exactly; keep the runtime stack together.
+    groups:
+      pydantic-runtime:
+        patterns:
+          - "pydantic"
+          - "pydantic-core"
+          - "typing-inspection"
     commit-message:
       prefix: "deps"
       include: "scope"

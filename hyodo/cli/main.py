@@ -1340,9 +1340,12 @@ def make_dashboard_handler(
             if self._path() not in _CORS_ELIGIBLE_PATHS or not allowed_origins:
                 return []
             origin = self.headers.get("Origin")
-            if not origin or not _header_safe_value(origin) or origin not in allowed_origins:
+            if not origin or not _header_safe_value(origin):
                 return []
-            return [("Access-Control-Allow-Origin", origin), ("Vary", "Origin")]
+            matched = next((allowed for allowed in allowed_origins if allowed == origin), None)
+            if matched is None:
+                return []
+            return [("Access-Control-Allow-Origin", matched), ("Vary", "Origin")]
 
         def _send_headers(self, body: bytes, content_type: str, status: int = 200) -> None:
             self.send_response(status)
