@@ -118,6 +118,21 @@ def test_dependabot_keeps_mcp_v1_lock_on_compatible_major() -> None:
     assert entries[0]["versioning-strategy"] == "lockfile-only"
 
 
+def test_dependabot_groups_pydantic_runtime_dependencies_together() -> None:
+    config = yaml.load(
+        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    entries = [
+        entry
+        for entry in config["updates"]
+        if entry.get("package-ecosystem") == "pip" and entry.get("directory") == "/"
+    ]
+    assert len(entries) == 1
+    patterns = entries[0].get("groups", {}).get("pydantic-runtime", {}).get("patterns", [])
+    assert set(patterns) == {"pydantic", "pydantic-core", "typing-inspection"}
+
+
 def test_dependabot_groups_codeql_workflow_actions_together() -> None:
     config = yaml.load(
         (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"),
