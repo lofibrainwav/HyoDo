@@ -5,6 +5,28 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.2] - 2026-12-06
+
+Maintenance patch release on top of the frozen 4.24.1 baseline.
+
+### Security
+
+- Clear CodeQL CORS header taint in the local dashboard server and add the
+  GitHub repository advisory link to `SECURITY.md` (#728).
+- Upgrade `filelock` to `>=4.3.0` (`4.3.3`) in `uv.lock` to resolve 30
+  upstream vulnerability advisories in audit checks (#726).
+
+### Changed
+
+- Build `tarjan_scc` strongly connected component cycle findings in linear time
+  with identical output parity (#725).
+
+### Fixed
+
+- Add a relative score floor (`0.20`) for single-term skill matches in Factory
+  routing, lifting benchmark micro-precision to `0.805` (`0.800` holdout)
+  without reducing recall (#727).
+
 ## [4.24.1] - 2026-12-01
 
 ### Fixed

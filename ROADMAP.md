@@ -14,8 +14,8 @@ readback; see the [4.24.1 receipt](docs/releases/4.24.1.md). The official
 ## Current release
 
 HyoDo 4.24.1 is the latest published release.
-HyoDo 4.24.1 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.24.1.md).
+HyoDo 4.24.2 is the current release target recorded by VERSION, not yet
+published. See the [release receipt](docs/releases/4.24.2.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +46,14 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.24.2 (release target)
+
+Maintenance patch release on top of the frozen 4.24.1 baseline: clears the
+CodeQL CORS header taint alert and adds a repository advisory link to
+`SECURITY.md` (#728), builds `tarjan_scc` cycle findings in linear time (#725),
+adds a relative score floor to Factory single-term skill routing (#727), and
+upgrades `filelock` in `uv.lock` to clear 30 upstream CVEs (#726).
 
 ### 4.24.1 (released 2026-12-01 UTC)
 
