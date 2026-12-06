@@ -73,7 +73,7 @@ run; never on a job that runs untrusted pull-request code.
 
 ### Preferred Reporting Method
 
-1. Use GitHub Private Vulnerability Reporting if available.
+1. Use [GitHub Private Vulnerability Reporting](https://github.com/lofibrainwav/HyoDo/security/advisories/new) (preferred).
 2. If private reporting is unavailable, open a minimal public issue without exploit details.
 3. Do not publish credentials, tokens, real `.env` contents, or weaponized reproduction payloads publicly.
 
