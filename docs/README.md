@@ -34,6 +34,8 @@ limits are in [Current State](./CURRENT_STATE.md).
 - [Host adapters](./HOST_ADAPTERS.md) — native adapter and live-canary boundary.
 - [Host observation contract](./HOST_OBSERVATION_CONTRACT.md) — what the
   adapters record, what they leave unrecorded, and which gaps are closable.
+- [Merge receipts](./MERGE_RECEIPT.md) — commit-id merge receipts and the
+  read-only parallel / batch-check / serial planner.
 - [MCP design](./HYODO_MCP_CONNECTOR_DESIGN.md) — local connector and remote contract.
 - [MCP reader cutover](./MCP_READER_CUTOVER.md) — reader self-registration,
   stale-pin refusal, and the promotion census.

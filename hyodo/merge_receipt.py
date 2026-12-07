@@ -1,0 +1,709 @@
+"""Sidecar merge receipts and a read-only "may these merge together?" planner.
+
+A merge receipt records that a pull request (or a batch of them) was checked at
+one exact commit, against one exact base commit, with named check runs and
+their conclusions. It is a sidecar record, like
+``hyodo.orchestration-observation/v1``: it lives in its own ledger beside the
+agent ledger and never inside ``hyodo.agent-event/v1``, so a merge claim cannot
+be mistaken for an agent step.
+
+Two things HyoDo does here, and one it does not:
+
+* :func:`validate_merge_receipt` -- strict shape check, nothing rides along.
+* :func:`plan_merge` -- compares the touched paths and base commits of several
+  requests and answers ``parallel`` / ``batch-check`` / ``serial`` with the
+  reason. Read-only, deterministic, fail-closed: any doubt is ``serial``.
+* HyoDo does **not** run checks, classify a request as notes or code, or merge
+  anything. ``lane`` is declared by the caller. A receipt written by the same
+  account that merges is a record, not an authenticated attestation.
+
+Schema: ``hyodo.merge-receipt/v1``
+Ledger: ``.hyodo/merge-receipts.jsonl``
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import unicodedata
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+MERGE_RECEIPT_SCHEMA_VERSION = "hyodo.merge-receipt/v1"
+MERGE_PLAN_SCHEMA_VERSION = "hyodo.merge-plan/v1"
+MERGE_RECEIPTS_RELATIVE_PATH = Path(".hyodo") / "merge-receipts.jsonl"
+
+RECEIPT_KINDS = frozenset({"single", "batch"})
+LANES = frozenset({"notes", "code"})
+ACTORS = frozenset({"agent", "human", "hyodo"})
+#: GitHub check-run conclusions. Only ``success`` counts as passed.
+CHECK_CONCLUSIONS = frozenset(
+    {
+        "success",
+        "failure",
+        "neutral",
+        "cancelled",
+        "skipped",
+        "timed_out",
+        "action_required",
+        "stale",
+        "startup_failure",
+    }
+)
+
+VERDICT_PARALLEL = "parallel"
+VERDICT_BATCH_CHECK = "batch-check"
+VERDICT_SERIAL = "serial"
+
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_ACTOR_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,64}$")
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+_SINGLE_FIELDS = frozenset(
+    {
+        "schema",
+        "receipt_id",
+        "receipt_kind",
+        "repo",
+        "request",
+        "head_sha",
+        "base_sha",
+        "lane",
+        "paths",
+        "paths_digest",
+        "checks",
+        "ts",
+        "actor",
+        "actor_id",
+    }
+)
+_BATCH_FIELDS = frozenset(
+    {
+        "schema",
+        "receipt_id",
+        "receipt_kind",
+        "repo",
+        "members",
+        "combined_sha",
+        "base_sha",
+        "lane",
+        "checks",
+        "ts",
+        "actor",
+        "actor_id",
+    }
+)
+_MEMBER_FIELDS = frozenset({"request", "head_sha", "paths", "paths_digest"})
+
+
+def _is_int(value: object, *, minimum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+
+def _is_sha(value: object) -> bool:
+    return isinstance(value, str) and _SHA_RE.fullmatch(value) is not None
+
+
+def normalize_path(value: object) -> str | None:
+    """Return a repo-relative POSIX path, or ``None`` when it is not safe to compare.
+
+    Refusing is deliberate: a path that cannot be compared exactly is a doubt,
+    and doubt means ``serial``. Absolute paths, ``.``/``..`` segments, empty
+    segments, backslashes and control characters are all refused.
+    """
+    if not isinstance(value, str) or not value or _CONTROL_RE.search(value):
+        return None
+    if value.startswith("/") or value.endswith("/") or "\\" in value:
+        return None
+    segments = value.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        return None
+    return value
+
+
+def paths_digest(paths: Iterable[str]) -> str:
+    """Digest of a path set: sha256 over the sorted unique paths joined by LF."""
+    body = "\n".join(sorted(set(paths)))
+    return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _paths_block(
+    raw: Mapping[str, Any], prefix: str, reasons: list[str]
+) -> tuple[list[str] | None, str | None]:
+    """Validate the ``paths`` / ``paths_digest`` pair. At least one is required."""
+    raw_paths = raw.get("paths")
+    raw_digest = raw.get("paths_digest")
+    paths_out: list[str] | None = None
+    digest_out: str | None = None
+    if raw_paths is None and raw_digest is None:
+        reasons.append(f"missing_field:{prefix}paths")
+        return None, None
+    if raw_paths is not None:
+        if not isinstance(raw_paths, list) or not raw_paths:
+            reasons.append(f"invalid_field:{prefix}paths")
+        else:
+            cleaned = [normalize_path(p) for p in raw_paths]
+            if any(p is None for p in cleaned):
+                reasons.append(f"invalid_field:{prefix}paths")
+            else:
+                paths_out = sorted({p for p in cleaned if p is not None})
+    if raw_digest is not None:
+        if not (isinstance(raw_digest, str) and _DIGEST_RE.fullmatch(raw_digest)):
+            reasons.append(f"invalid_field:{prefix}paths_digest")
+        else:
+            digest_out = raw_digest
+    if paths_out is not None:
+        computed = paths_digest(paths_out)
+        if digest_out is not None and digest_out != computed:
+            reasons.append(f"digest_mismatch:{prefix}paths_digest")
+        digest_out = computed
+    return paths_out, digest_out
+
+
+def _parse_ts(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
+
+
+def _checks_block(raw: object, reasons: list[str]) -> list[dict[str, Any]] | None:
+    if raw is None:
+        reasons.append("missing_field:checks")
+        return None
+    if not isinstance(raw, list) or not raw:
+        reasons.append("invalid_field:checks")
+        return None
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    ok = True
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) - {"name", "run_id", "conclusion"}:
+            ok = False
+            continue
+        name = entry.get("name")
+        run_id = entry.get("run_id")
+        conclusion = entry.get("conclusion")
+        if isinstance(run_id, str) and run_id.isdigit():
+            run_id = int(run_id)
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not _is_int(run_id, minimum=1)
+            or conclusion not in CHECK_CONCLUSIONS
+        ):
+            ok = False
+            continue
+        name = name.strip()
+        if name in seen:
+            reasons.append(f"duplicate_check_name:{name}")
+            ok = False
+            continue
+        seen.add(name)
+        out.append({"name": name, "run_id": run_id, "conclusion": conclusion})
+    if not ok:
+        reasons.append("invalid_field:checks")
+        return None
+    return sorted(out, key=lambda c: c["name"])
+
+
+def receipt_id_for(normalized: Mapping[str, Any]) -> str:
+    """Content-derived receipt id: sha256 of the canonical body without the id."""
+    body = {k: v for k, v in normalized.items() if k != "receipt_id"}
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return "mr-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def validate_merge_receipt(raw: Any) -> tuple[bool, list[str], dict[str, Any] | None]:
+    """Validate and normalize one merge receipt.
+
+    Returns ``(ok, reasons, normalized_or_none)`` with stable reason codes, the
+    same convention as ``validate_event``. Unknown fields are refused so nothing
+    unvalidated is stored. ``receipt_id`` is always recomputed from content; a
+    supplied one must match.
+    """
+    if not isinstance(raw, dict):
+        return False, ["not_an_object"], None
+
+    reasons: list[str] = []
+    if raw.get("schema") != MERGE_RECEIPT_SCHEMA_VERSION:
+        reasons.append("unsupported_schema")
+    kind = raw.get("receipt_kind")
+    if kind not in RECEIPT_KINDS:
+        reasons.append("invalid_field:receipt_kind")
+    allowed = _BATCH_FIELDS if kind == "batch" else _SINGLE_FIELDS
+    reasons.extend(f"unsupported_field:{key}" for key in sorted(set(raw) - allowed))
+
+    for field in ("base_sha",) + (("combined_sha",) if kind == "batch" else ("head_sha",)):
+        if field not in raw:
+            reasons.append(f"missing_field:{field}")
+        elif not _is_sha(raw[field]):
+            reasons.append(f"invalid_field:{field}")
+
+    lane = raw.get("lane")
+    if "lane" not in raw:
+        reasons.append("missing_field:lane")
+    elif lane not in LANES:
+        reasons.append("invalid_field:lane")
+    elif kind == "batch" and lane != "code":
+        # Notes never get a batch check; a batch receipt is a code-lane object.
+        reasons.append("invalid_field:lane")
+
+    if "ts" not in raw:
+        reasons.append("missing_field:ts")
+    elif not _parse_ts(raw["ts"]):
+        reasons.append("invalid_field:ts")
+
+    actor = raw.get("actor")
+    if "actor" not in raw:
+        reasons.append("missing_field:actor")
+    elif actor not in ACTORS:
+        reasons.append("invalid_field:actor")
+    actor_id = raw.get("actor_id")
+    if actor_id is not None and not (
+        isinstance(actor_id, str) and _ACTOR_ID_RE.fullmatch(actor_id)
+    ):
+        reasons.append("invalid_field:actor_id")
+    repo = raw.get("repo")
+    if repo is not None and not (isinstance(repo, str) and _REPO_RE.fullmatch(repo)):
+        reasons.append("invalid_field:repo")
+
+    checks = _checks_block(raw.get("checks"), reasons)
+
+    normalized: dict[str, Any] = {
+        "schema": MERGE_RECEIPT_SCHEMA_VERSION,
+        "receipt_kind": kind,
+        "base_sha": raw.get("base_sha"),
+        "lane": lane,
+        "checks": checks,
+        "ts": raw["ts"].strip() if isinstance(raw.get("ts"), str) else None,
+        "actor": actor,
+        "actor_id": actor_id,
+        "repo": repo,
+    }
+
+    if kind == "batch":
+        normalized["combined_sha"] = raw.get("combined_sha")
+        members_raw = raw.get("members")
+        members: list[dict[str, Any]] = []
+        if not isinstance(members_raw, list) or len(members_raw) < 2:
+            reasons.append("invalid_field:members")
+        else:
+            for index, member in enumerate(members_raw):
+                prefix = f"members[{index}]."
+                if not isinstance(member, dict):
+                    reasons.append("invalid_field:members")
+                    continue
+                reasons.extend(
+                    f"unsupported_field:{prefix}{key}"
+                    for key in sorted(set(member) - _MEMBER_FIELDS)
+                )
+                if not _is_int(member.get("request"), minimum=1):
+                    reasons.append(f"invalid_field:{prefix}request")
+                if not _is_sha(member.get("head_sha")):
+                    reasons.append(f"invalid_field:{prefix}head_sha")
+                paths_out, digest_out = _paths_block(member, prefix, reasons)
+                entry: dict[str, Any] = {
+                    "request": member.get("request"),
+                    "head_sha": member.get("head_sha"),
+                    "paths": paths_out,
+                    "paths_digest": digest_out,
+                }
+                members.append(entry)
+            requests = [m["request"] for m in members]
+            heads = [m["head_sha"] for m in members]
+            if len(set(map(repr, requests))) != len(requests):
+                reasons.append("duplicate_member:request")
+            if len(set(map(repr, heads))) != len(heads):
+                reasons.append("duplicate_member:head_sha")
+            members.sort(key=lambda m: m["request"] if isinstance(m["request"], int) else 0)
+        normalized["members"] = members
+    else:
+        if not _is_int(raw.get("request"), minimum=1):
+            reasons.append(
+                "missing_field:request" if "request" not in raw else "invalid_field:request"
+            )
+        normalized["request"] = raw.get("request")
+        normalized["head_sha"] = raw.get("head_sha")
+        paths_out, digest_out = _paths_block(raw, "", reasons)
+        normalized["paths"] = paths_out
+        normalized["paths_digest"] = digest_out
+
+    if reasons:
+        return False, reasons, None
+
+    # Optional keys that were absent stay absent, so a replay round-trips.
+    normalized = {k: v for k, v in normalized.items() if v is not None}
+    supplied_id = raw.get("receipt_id")
+    computed_id = receipt_id_for(normalized)
+    if supplied_id is not None and supplied_id != computed_id:
+        return False, ["receipt_id_mismatch"], None
+    normalized["receipt_id"] = computed_id
+    return True, [], normalized
+
+
+def receipt_passed(normalized: Mapping[str, Any]) -> bool:
+    """True only when every recorded check concluded ``success``."""
+    checks = normalized.get("checks")
+    return (
+        isinstance(checks, list)
+        and bool(checks)
+        and all(isinstance(c, dict) and c.get("conclusion") == "success" for c in checks)
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Planner
+# --------------------------------------------------------------------------- #
+
+
+def _serial(reason: str, detail: str, requests: list[Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "schema": MERGE_PLAN_SCHEMA_VERSION,
+        "verdict": VERDICT_SERIAL,
+        "reason": reason,
+        "detail": detail,
+        "requests": requests,
+        "recheck": None,
+        "shared_paths": extra.get("shared_paths", []),
+        "on_failure": None,
+        "failure_split": None,
+    }
+
+
+def _path_key(path: str) -> str:
+    # macOS file systems fold case and normalize Unicode; treat those as the
+    # same path rather than trust that the two spellings stay apart.
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def shared_paths(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Paths touched by more than one request, counting a directory and anything under it.
+
+    ``a/b`` and ``a/b/c`` overlap (one is a file where the other needs a
+    directory), and case/Unicode spellings of one path overlap.
+    """
+    owners: dict[str, dict[str, Any]] = {}
+    for cand in candidates:
+        for path in cand["paths"]:
+            slot = owners.setdefault(_path_key(path), {"path": path, "requests": set()})
+            slot["requests"].add(cand["request"])
+    found: dict[str, dict[str, Any]] = {}
+    for key, slot in owners.items():
+        reqs = set(slot["requests"])
+        parts = key.split("/")
+        for depth in range(1, len(parts)):
+            parent = owners.get("/".join(parts[:depth]))
+            if parent is not None:
+                reqs |= parent["requests"]
+        if len(reqs) > 1:
+            found[key] = {"path": slot["path"], "requests": sorted(reqs)}
+    return sorted(found.values(), key=lambda s: s["path"])
+
+
+def _candidate(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Normalize one planner input: a candidate or a full single receipt."""
+    if not isinstance(raw, dict):
+        return None, "not_an_object"
+    if raw.get("schema") == MERGE_RECEIPT_SCHEMA_VERSION:
+        ok, reasons, normalized = validate_merge_receipt(raw)
+        if not ok or normalized is None:
+            return None, reasons[0]
+        if normalized["receipt_kind"] != "single":
+            return None, "batch_receipt_is_not_a_candidate"
+        if normalized.get("paths") is None:
+            return None, "paths_not_listed"
+        passed = receipt_passed(normalized)
+        return {
+            "request": normalized["request"],
+            "head_sha": normalized["head_sha"],
+            "base_sha": normalized["base_sha"],
+            "lane": normalized["lane"],
+            "paths": normalized["paths"],
+            "checks_passed": passed,
+        }, None
+    if not _is_int(raw.get("request"), minimum=1):
+        return None, "invalid_field:request"
+    if not _is_sha(raw.get("head_sha")):
+        return None, "invalid_field:head_sha"
+    if raw.get("lane") not in LANES:
+        return None, "invalid_field:lane"
+    base = raw.get("base_sha")
+    if base is not None and not _is_sha(base):
+        return None, "invalid_field:base_sha"
+    if raw["lane"] == "code" and base is None:
+        return None, "missing_field:base_sha"
+    paths = raw.get("paths")
+    if not isinstance(paths, list) or not paths:
+        return None, "paths_not_listed"
+    cleaned = [normalize_path(p) for p in paths]
+    if any(p is None for p in cleaned):
+        return None, "invalid_field:paths"
+    return {
+        "request": raw["request"],
+        "head_sha": raw["head_sha"],
+        "base_sha": base,
+        "lane": raw["lane"],
+        "paths": sorted({p for p in cleaned if p is not None}),
+        "checks_passed": True,
+    }, None
+
+
+def plan_merge(raw_candidates: Any, *, main_sha: str | None = None) -> dict[str, Any]:
+    """Answer ``parallel`` / ``batch-check`` / ``serial`` for a set of requests.
+
+    Pure and read-only: it compares declared touched paths and base commits and
+    nothing else. Rules, in this order of precedence:
+
+    * fewer than two requests, an unreadable input, a missing or unsafe path
+      list, a duplicate request or head commit, a failed check, mixed lanes,
+      or any shared path -> ``serial``;
+    * all ``notes`` with no shared path -> ``parallel`` (no re-check);
+    * all ``code`` with no shared path -> ``batch-check``: one combined check,
+      one receipt for the combined commit id, and on failure split the members
+      in half to find the cause. Disjoint files do not prove that code is
+      independent, so code is never ``parallel``;
+    * code must share one base commit (or equal ``main_sha`` when given),
+      otherwise ``serial``: update the request, re-check, ask again. Notes are
+      exempt from the base rule.
+
+    Any doubt is ``serial``.
+    """
+    if main_sha is not None and not _is_sha(main_sha):
+        return _serial("invalid_main_sha", "main_sha must be 40 lowercase hex characters", [])
+    if not isinstance(raw_candidates, list):
+        return _serial("not_a_list", "candidates must be a JSON list", [])
+
+    candidates: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_candidates):
+        cand, err = _candidate(raw)
+        if cand is None:
+            label = raw.get("request") if isinstance(raw, dict) else index
+            return _serial(f"invalid_candidate:{label}", str(err), [])
+        candidates.append(cand)
+    candidates.sort(key=lambda c: c["request"])
+    requests = [c["request"] for c in candidates]
+
+    if len(candidates) < 2:
+        return _serial("fewer_than_two_requests", "nothing to merge in parallel", requests)
+    if len(set(requests)) != len(requests):
+        return _serial("duplicate_request", "the same request is listed twice", requests)
+    if len({c["head_sha"] for c in candidates}) != len(candidates):
+        return _serial("duplicate_head_sha", "two requests share one head commit", requests)
+    failed = [c["request"] for c in candidates if not c["checks_passed"]]
+    if failed:
+        return _serial(
+            "checks_not_passed", f"requests with a non-success check: {failed}", requests
+        )
+    lanes = {c["lane"] for c in candidates}
+    if len(lanes) != 1:
+        return _serial(
+            "mixed_lanes", "notes and code in one set; ask for each lane separately", requests
+        )
+    lane = next(iter(lanes))
+
+    shared = shared_paths(candidates)
+    if shared:
+        return _serial(
+            "shared_paths",
+            f"{len(shared)} path(s) touched by more than one request",
+            requests,
+            shared_paths=shared,
+        )
+
+    if lane == "notes":
+        return {
+            "schema": MERGE_PLAN_SCHEMA_VERSION,
+            "verdict": VERDICT_PARALLEL,
+            "reason": "notes_disjoint",
+            "detail": "notes lane, no shared paths: merge without a re-check",
+            "requests": requests,
+            "recheck": False,
+            "shared_paths": [],
+            "on_failure": None,
+            "failure_split": None,
+        }
+
+    bases = {c["base_sha"] for c in candidates}
+    if main_sha is not None:
+        stale = [c["request"] for c in candidates if c["base_sha"] != main_sha]
+        if stale:
+            return _serial(
+                "code_not_up_to_date",
+                f"code requests not based on current main: {stale}; update, re-check, ask again",
+                requests,
+            )
+    elif len(bases) != 1:
+        return _serial(
+            "base_differs",
+            "code requests were checked against different base commits",
+            requests,
+        )
+
+    middle = (len(requests) + 1) // 2
+    return {
+        "schema": MERGE_PLAN_SCHEMA_VERSION,
+        "verdict": VERDICT_BATCH_CHECK,
+        "reason": "code_disjoint",
+        "detail": (
+            "code lane, no shared paths: run one combined check and record one "
+            "batch receipt for the combined commit id before merging"
+        ),
+        "requests": requests,
+        "recheck": True,
+        "shared_paths": [],
+        "on_failure": "split_in_half",
+        "failure_split": [requests[:middle], requests[middle:]],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Ledger
+# --------------------------------------------------------------------------- #
+
+RECEIPT_NEW = "new"
+RECEIPT_DUPLICATE = "duplicate"  # same id, same payload -> already recorded
+RECEIPT_CONFLICT = "conflict"  # same id, different payload -> refuse
+RECEIPT_UNOBSERVED = "unobserved"  # ledger unreadable -> cannot tell
+
+
+def check_receipt_id(root: Path, normalized: Mapping[str, Any]) -> str:
+    """Classify *normalized* against stored rows sharing its ``receipt_id``.
+
+    Same attitude as the observation ledger: a row that cannot be read may be
+    this receipt, so uniqueness is unproven and the answer is ``unobserved``.
+    """
+    path = root / MERGE_RECEIPTS_RELATIVE_PATH
+    if not path.exists():
+        return RECEIPT_NEW
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return RECEIPT_UNOBSERVED
+    wanted = normalized.get("receipt_id")
+    match: dict[str, Any] | None = None
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            return RECEIPT_UNOBSERVED
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("receipt_id"), str):
+            return RECEIPT_UNOBSERVED
+        if match is None and parsed["receipt_id"] == wanted:
+            match = parsed
+    if match is None:
+        return RECEIPT_NEW
+    same = json.dumps(match, sort_keys=True, ensure_ascii=False) == json.dumps(
+        normalized, sort_keys=True, ensure_ascii=False
+    )
+    return RECEIPT_DUPLICATE if same else RECEIPT_CONFLICT
+
+
+def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
+    """Validate and append one receipt. Returns ``(recorded, receipt_id_or_reason)``.
+
+    The normalized form is stored. Replaying a receipt is a no-op that reports
+    success. File mode is pinned to ``0o600``. Never raises.
+    """
+    ok, reasons, normalized = validate_merge_receipt(raw)
+    if not ok or normalized is None:
+        return False, ",".join(reasons)
+    path = root / MERGE_RECEIPTS_RELATIVE_PATH
+    verdict = check_receipt_id(root, normalized)
+    if verdict == RECEIPT_DUPLICATE:
+        return True, normalized["receipt_id"]
+    if verdict != RECEIPT_NEW:
+        return False, f"ledger_{verdict}"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(normalized, sort_keys=True, ensure_ascii=False) + "\n")
+        if stat.S_IMODE(path.stat().st_mode) != 0o600:
+            os.chmod(path, 0o600)
+    except OSError:
+        return False, "ledger_unwritable"
+    return True, normalized["receipt_id"]
+
+
+def read_merge_receipts(root: Path) -> list[dict[str, Any]]:
+    """Read stored receipts, re-validating each row and skipping any that fail.
+
+    A row that no longer validates is not evidence, so it is dropped rather
+    than trusted because it happens to be in the file.
+    """
+    path = root / MERGE_RECEIPTS_RELATIVE_PATH
+    rows: list[dict[str, Any]] = []
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                ok, _reasons, normalized = validate_merge_receipt(parsed)
+                if ok and normalized is not None:
+                    rows.append(normalized)
+    except (OSError, UnicodeDecodeError):
+        return rows
+    return rows
+
+
+def latest_single_receipts(
+    root: Path, requests: Iterable[int]
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """Latest single receipt per request number (by ``ts``), plus requests with none."""
+    rows = [r for r in read_merge_receipts(root) if r["receipt_kind"] == "single"]
+    found: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        best = found.get(row["request"])
+        if best is None or _ts_key(row["ts"]) >= _ts_key(best["ts"]):
+            found[row["request"]] = row
+    wanted = list(requests)
+    return [found[n] for n in wanted if n in found], [n for n in wanted if n not in found]
+
+
+def _ts_key(ts: str) -> datetime:
+    text = ts[:-1] + "+00:00" if ts.endswith(("Z", "z")) else ts
+    return datetime.fromisoformat(text)
+
+
+__all__ = [
+    "ACTORS",
+    "CHECK_CONCLUSIONS",
+    "LANES",
+    "MERGE_PLAN_SCHEMA_VERSION",
+    "MERGE_RECEIPTS_RELATIVE_PATH",
+    "MERGE_RECEIPT_SCHEMA_VERSION",
+    "VERDICT_BATCH_CHECK",
+    "VERDICT_PARALLEL",
+    "VERDICT_SERIAL",
+    "append_merge_receipt",
+    "latest_single_receipts",
+    "normalize_path",
+    "paths_digest",
+    "plan_merge",
+    "read_merge_receipts",
+    "receipt_id_for",
+    "receipt_passed",
+    "shared_paths",
+    "validate_merge_receipt",
+]
