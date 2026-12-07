@@ -14,8 +14,8 @@ readback; see the [4.24.2 receipt](docs/releases/4.24.2.md). The official
 ## Current release
 
 HyoDo 4.24.2 is the latest published release.
-HyoDo 4.24.2 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.24.2.md).
+HyoDo 4.24.3 is the current release target recorded by VERSION, not yet
+published. See the [release receipt](docs/releases/4.24.3.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +46,11 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.24.3 (release target)
+
+Tighten how Skill Eval v1 reads runtime-ownership evidence without changing
+Factory's passing receipt digests or their replay protection.
 
 ### 4.24.2 (released 2026-12-06 UTC)
 

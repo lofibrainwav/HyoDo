@@ -5,6 +5,22 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.3] - 2026-12-06
+
+Maintenance patch for the runtime-ownership evidence oracle.
+
+### Fixed
+
+- Report missing, stale, or mismatched observations without granting execution
+  authority. Correlated owner, effect, and authority conflicts cannot pass (#734).
+- Keep Factory independent-verifier results separate from runtime ownership while
+  preserving passing receipt digests and their existing replay protection (#734).
+
+### Evidence
+
+- See [the release receipt](docs/releases/4.24.3.md) for measured publication
+  and install evidence.
+
 ## [4.24.2] - 2026-12-06
 
 Maintenance patch release on top of the frozen 4.24.1 baseline.
