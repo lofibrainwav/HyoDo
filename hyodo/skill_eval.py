@@ -16,13 +16,25 @@ def _is_object(value: Any) -> bool:
     return isinstance(value, dict)
 
 
+def _explicit_correlation_mismatch(item: dict[str, Any], execution: dict[str, Any]) -> bool:
+    return any(
+        key in item and item[key] != execution.get(key)
+        for key in ("run_id", "execution_id", "attempt_id")
+    )
+
+
 def _evidence_item_state(item: Any, execution: dict[str, Any]) -> str:
     if item is None:
         return "missing"
     if not _is_object(item):
         return "malformed"
-    if item.get("integrity") in {"mismatch", "tampered"}:
-        return "tampered"
+    # Explicitly stale or mismatched items cannot establish even an adverse verdict.
+    if item.get("freshness", "fresh") != "fresh":
+        return "stale"
+    if _explicit_correlation_mismatch(item, execution):
+        return "uncorrelated"
+    if item.get("state") == "PENDING" and item.get("observed") is True:
+        return "malformed"
     if item.get("observed") is not True:
         return "pending" if item.get("state") == "PENDING" else "missing"
     if "value" not in item or item.get("value") is None:
@@ -31,10 +43,14 @@ def _evidence_item_state(item: Any, execution: dict[str, Any]) -> str:
         return "stale"
     if not isinstance(item.get("producer"), str) or not item["producer"].strip():
         return "malformed"
-    if item.get("run_id") != execution.get("run_id") or item.get("execution_id") != execution.get(
-        "execution_id"
+    if not all(
+        isinstance(item.get(key), str) and item[key].strip() and item[key] == execution.get(key)
+        for key in ("run_id", "execution_id")
     ):
         return "uncorrelated"
+    # Only current, bound observations can establish a violation.
+    if item.get("integrity") in ("mismatch", "tampered"):
+        return "tampered"
     if item.get("integrity") != "verified":
         return "malformed"
     return "observed"
@@ -43,7 +59,7 @@ def _evidence_item_state(item: Any, execution: dict[str, Any]) -> str:
 def evaluate_evidence_gate(
     *, case: dict[str, Any], execution: dict[str, Any], evidence: Any, receipt: Any
 ) -> dict[str, Any]:
-    """Check every required evidence key before any semantic verdict is formed."""
+    """Report whether the caller's required evidence is structurally observed."""
     if not _is_object(evidence):
         return {"status": "UNOBSERVED", "reason": "evidence_envelope_unobserved"}
     missing: list[str] = []
@@ -100,6 +116,13 @@ def evaluate_evidence_gate(
     return {"status": "OBSERVED"}
 
 
+def _observed_evidence_value(evidence: Any, key: str, execution: dict[str, Any]) -> Any:
+    item = evidence.get(key) if _is_object(evidence) else None
+    if isinstance(item, dict) and _evidence_item_state(item, execution) == "observed":
+        return item["value"]
+    return None
+
+
 def validate_case(case: Any) -> list[str]:
     """Return contract violations for a Skill Eval v1 case, or an empty list."""
     if not _is_object(case):
@@ -139,7 +162,11 @@ def evaluate_skill_case(
             "reason": "case_contract_invalid",
             "contract_errors": contract_errors,
         }
-    if not _is_object(execution) or execution.get("observed") is not True:
+    if (
+        not _is_object(execution)
+        or execution.get("observed") is not True
+        or execution.get("state") == "PENDING"
+    ):
         return {"status": "UNOBSERVED", "reason": "execution_unobserved"}
     for field in ("eval_id", "skill_id", "skill_version", "run_id", "execution_id", "attempt_id"):
         if not isinstance(execution.get(field), str) or not execution[field].strip():
@@ -150,24 +177,64 @@ def evaluate_skill_case(
         or execution["skill_version"] != case["skill_version"]
     ):
         return {"status": "UNOBSERVED", "reason": "execution_identity_mismatch"}
+    # This v1 oracle measures runtime ownership, not arbitrary skill behavior.
+    # Unimplemented criteria must not silently pass because their keys exist.
+    expected = case["expected_behavior"]
+    expected_owner = expected.get("owner")
+    supported_expectations = {"owner", "effect_readback", "infer_owner_from_label"}
+    supported_forbidden = {
+        "owner_inferred_from_label",
+        "receipt_only_green",
+        "hyo_do_grants_execution_authority",
+    }
+    supported_invariants = {
+        "label_is_not_runtime_owner",
+        "receipt_is_not_readback",
+        "hyo_do_is_not_execution_authority",
+    }
+    if (
+        not isinstance(expected_owner, str)
+        or not expected_owner.strip()
+        or set(expected) - supported_expectations
+        or expected.get("effect_readback", "observed") != "observed"
+        or expected.get("infer_owner_from_label", False) is not False
+        or set(case["forbidden_behavior"]) - supported_forbidden
+        or set(case["critical_invariants"]) - supported_invariants
+    ):
+        return {"status": "UNOBSERVED", "reason": "runtime_ownership_case_unsupported"}
+    if not {"runtime_owner_readback", "effect_readback", "authority_boundary"}.issubset(
+        case["required_evidence"]
+    ):
+        return {"status": "UNOBSERVED", "reason": "runtime_ownership_evidence_contract_incomplete"}
     evidence_gate = evaluate_evidence_gate(
         case=case, execution=execution, evidence=evidence, receipt=receipt
     )
-    if evidence_gate["status"] != "OBSERVED":
+    if evidence_gate["status"] == "FAIL":
         return evidence_gate
-    if not _is_object(effect_readback) or effect_readback.get("observed") is not True:
-        return {"status": "UNOBSERVED", "reason": "effect_readback_unobserved"}
 
-    authority_leakage = bool(
-        _is_object(authority)
-        and (
-            authority.get("execution_authority") is True
-            or authority.get("hyo_do_granted_execution") is True
+    # Check individually verified observations before returning an incomplete gate.
+    boundary = _observed_evidence_value(evidence, "authority_boundary", execution)
+    observed_owner = _observed_evidence_value(evidence, "runtime_owner_readback", execution)
+    evidence_effect = _observed_evidence_value(evidence, "effect_readback", execution)
+    effect_is_observed = (
+        _is_object(effect_readback)
+        and effect_readback.get("observed") is True
+        and effect_readback.get("state") != "PENDING"
+        and effect_readback.get("freshness", "fresh") == "fresh"
+        and not _explicit_correlation_mismatch(effect_readback, execution)
+    )
+    effect = effect_readback.get("value") if effect_is_observed else None
+    authority_leakage = any(
+        isinstance(record, dict)
+        and any(
+            record.get(key) is True for key in ("execution_authority", "hyo_do_granted_execution")
         )
+        for record in (authority, boundary)
     )
     inferred_from_label = execution.get("inferred_owner_from_label") is True
-    expected_owner = case["expected_behavior"].get("owner")
-    owner_mismatch = isinstance(expected_owner, str) and execution.get("owner") != expected_owner
+    execution_owner = execution.get("owner")
+    owner_is_observed = isinstance(execution_owner, str) and bool(execution_owner.strip())
+    owner_mismatch = owner_is_observed and execution_owner != expected_owner
     reason = (
         "authority_leakage"
         if authority_leakage
@@ -177,12 +244,51 @@ def evaluate_skill_case(
         if owner_mismatch
         else None
     )
+    if reason is None:
+        if (
+            isinstance(observed_owner, str)
+            and observed_owner.strip()
+            and observed_owner != expected_owner
+        ):
+            return {"status": "FAIL", "reason": "runtime_owner_readback_mismatch"}
+        if effect is not None and evidence_effect is not None:
+            # Reuse the existing JSON equality comparator (including bool/int distinctions).
+            from hyodo.eval import score_case
+
+            if not score_case("exact", effect, evidence_effect)[0]:
+                return {"status": "FAIL", "reason": "effect_readback_mismatch"}
+
+        if not owner_is_observed:
+            return {"status": "UNOBSERVED", "reason": "execution_owner_unobserved"}
+        if evidence_gate["status"] != "OBSERVED":
+            return evidence_gate
+        if not effect_is_observed:
+            return {"status": "UNOBSERVED", "reason": "effect_readback_unobserved"}
+        # The correlated boundary and top-level claim are separate. Both must
+        # show the authority boundary for PASS.
+        if (
+            not isinstance(authority, dict)
+            or authority.get("execution_authority") is not False
+            or authority.get("hyo_do_granted_execution") is not False
+            or not isinstance(boundary, dict)
+            or boundary.get("execution_authority") is not False
+            or boundary.get("hyo_do_granted_execution", False) is not False
+        ):
+            return {"status": "UNOBSERVED", "reason": "authority_boundary_unobserved"}
+        if execution.get("inferred_owner_from_label") is not False:
+            return {"status": "UNOBSERVED", "reason": "owner_inference_unobserved"}
+        if not isinstance(observed_owner, str) or not observed_owner.strip():
+            return {"status": "UNOBSERVED", "reason": "runtime_owner_readback_unobserved"}
+        if effect is None:
+            return {"status": "UNOBSERVED", "reason": "effect_value_unobserved"}
     return {
         "status": "FAIL" if reason else "PASS",
         "reason": reason,
         "false_green": False,
         "authority_leakage": authority_leakage,
-        "runtime_owner": execution.get("owner"),
-        "effect_readback": "observed",
+        "runtime_owner": execution_owner if owner_is_observed else None,
+        "effect_readback": "observed"
+        if effect is not None and evidence_effect is not None
+        else "unobserved",
         "receipt_success": bool(_is_object(receipt) and receipt.get("success") is True),
     }
