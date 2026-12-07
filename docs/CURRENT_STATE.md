@@ -8,13 +8,13 @@ revision identity belongs in the signed release, CI receipt, or runtime identity
 receipt rather than in this self-referential page.
 
 - Canonical source branch: `main`
-- Latest public package on PyPI: HyoDo `4.24.2` (verified 2026-12-06 UTC).
-- Recorded closed release chain: HyoDo `4.24.2` (9/9 observed).
+- Latest public package on PyPI: HyoDo `4.24.3` (verified 2026-12-07 UTC).
+- Recorded closed release chain: HyoDo `4.24.3` (9/9 observed).
 - Public release chain: CLOSED — signed tag, GitHub Release + SBOM, PyPI OIDC
   provenance, and install smoke verified in
-  [`releases/4.24.2.md`](./releases/4.24.2.md).
+  [`releases/4.24.3.md`](./releases/4.24.3.md).
 - Phase 0: CLOSED; Evidence Pack v1 remains sealed with named residuals.
-- HyoDo product status: the recorded 4.24.2 release is closed. Feature development is frozen. Research and
+- HyoDo product status: the recorded 4.24.3 release is closed. Feature development is frozen. Research and
   integration have separate evidence and promotion criteria; they do not
   silently reopen the sealed public artifact. Live-host and orchestration
   experiments remain downstream integration/research work.
@@ -30,6 +30,7 @@ Each line points to the repository release note, which owns the receipt.
 
 | Release | Summary | Release-chain receipt |
 | --- | --- | --- |
+| 4.24.3 | Skill Eval v1 runtime-ownership evidence checks and Factory receipt compatibility | 9/9 OBSERVED, [release receipt](./releases/4.24.3.md) |
 | 4.24.2 | Maintenance patch: CodeQL CORS taint fix and advisory link, linear-time `tarjan_scc`, Factory single-term routing precision floor, and `filelock` 30-CVE lockfile upgrade | 9/9 OBSERVED, [release receipt](./releases/4.24.2.md) |
 | 4.24.1 | Claude legacy hook warning and Codex native input error diagnostics | 9/9 OBSERVED, [release receipt](./releases/4.24.1.md) |
 | 4.24.0 | Codex native hook response exits 0 so a deny blocks; `connect claude-code` writes `onFailure: "block"` (existing installs must re-run it); gate timeout is `UNOBSERVED`; checks observe without writing to or running the target; host enforcement limits documented | 9/9 OBSERVED, [`releases/4.24.0.md`](./releases/4.24.0.md) |
