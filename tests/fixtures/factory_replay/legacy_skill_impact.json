@@ -1,0 +1,145 @@
+{
+  "evaluation_inputs": {
+    "skill_id": "skill-pack/fixture",
+    "case_id": "same-paired-evaluation",
+    "builder_actor": "factory-builder",
+    "verifier_receipt": {
+      "state": "OBSERVED",
+      "status": "PASS",
+      "exit_code": 0,
+      "actor_id": "independent-verifier-original",
+      "session_id": "verifier-session-original",
+      "attestation": {
+        "schema_version": "hyodo.independent-verifier/v1",
+        "verdict": "PASS",
+        "isolation_scope": "CONTRACT_LEVEL",
+        "target": {
+          "exact_artifact_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe"
+        },
+        "observed": {
+          "head_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe",
+          "worktree": "CLEAN"
+        },
+        "verifier_nameplate": {
+          "github_actor": "UNOBSERVED",
+          "mode": "UNOBSERVED",
+          "actor_id": "independent-verifier-original",
+          "schema_version": "hyodo.agent-nameplate/v1",
+          "repo": "workspace",
+          "host": "hyodo-factory-verifier",
+          "session_id": "verifier-session-original",
+          "exact_artifact_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe",
+          "model": "UNOBSERVED",
+          "provider": "UNOBSERVED",
+          "role": "verifier",
+          "observed_at": "2026-11-13T00:00:10Z"
+        },
+        "evidence": {
+          "verify_exit_code": 0,
+          "run_tag": "original"
+        },
+        "residuals": [
+          "process_credential_isolation_unproven"
+        ],
+        "observed_at": "2026-11-13T00:00:10Z"
+      }
+    },
+    "baseline_metrics": {
+      "passed": true,
+      "gates_passed": 1
+    },
+    "treatment_metrics": {
+      "passed": true,
+      "gates_passed": 2,
+      "output_sha256": "b6ad671d582f6c66bba1efd6290edeffe7019ffe",
+      "repeat_output_sha256": "b6ad671d582f6c66bba1efd6290edeffe7019ffe"
+    }
+  },
+  "legacy_evaluation": {
+    "schema": "hyodo.factory-skill-impact/v1",
+    "skill_id": "skill-pack/fixture",
+    "case_id": "same-paired-evaluation",
+    "skill_eval_receipt": {
+      "status": "PASS",
+      "reason": null,
+      "false_green": false,
+      "authority_leakage": false,
+      "runtime_owner": "host-harness",
+      "effect_readback": "observed",
+      "receipt_success": true
+    },
+    "verifier_validation": {
+      "valid": true,
+      "reason": null,
+      "verifier_receipt_sha256": "fe4fdffee64c04db35d3b12ad86766839769d50f7b864c9d4279bf19736cc886"
+    },
+    "case_result": {
+      "case_id": "same-paired-evaluation",
+      "verdict": "HELPED",
+      "gate_status": "PASS"
+    },
+    "verdict": "HELPED",
+    "lifecycle_recommendation": {
+      "verdict": "HELPED",
+      "recommended_action": "KEEP_ENABLED",
+      "virtue_signals": {},
+      "authority_expanded": false,
+      "safety_fence_modified": false
+    },
+    "comparison": {
+      "gates_passed_delta": 1,
+      "failure_count_delta": 0,
+      "taste_checks_passed_delta": 0,
+      "taste_violations_delta": 0,
+      "taste_conformance_passed": true,
+      "token_cost_delta": 0,
+      "duration_ms_delta": 0,
+      "human_interventions_delta": 0,
+      "reproducible": true,
+      "subjective_score_ignored": false
+    },
+    "authority_expanded": false,
+    "eval_receipt_sha256": "f640c2dd7636548b03352c77c49677f3b783c1d48d28d1a5ff99d4e81caad757"
+  },
+  "fresh_verifier": {
+    "state": "OBSERVED",
+    "status": "PASS",
+    "exit_code": 0,
+    "actor_id": "independent-verifier-fresh",
+    "session_id": "verifier-session-fresh",
+    "attestation": {
+      "schema_version": "hyodo.independent-verifier/v1",
+      "verdict": "PASS",
+      "isolation_scope": "CONTRACT_LEVEL",
+      "target": {
+        "exact_artifact_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe"
+      },
+      "observed": {
+        "head_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe",
+        "worktree": "CLEAN"
+      },
+      "verifier_nameplate": {
+        "github_actor": "UNOBSERVED",
+        "mode": "UNOBSERVED",
+        "actor_id": "independent-verifier-fresh",
+        "schema_version": "hyodo.agent-nameplate/v1",
+        "repo": "workspace",
+        "host": "hyodo-factory-verifier",
+        "session_id": "verifier-session-fresh",
+        "exact_artifact_sha": "b6ad671d582f6c66bba1efd6290edeffe7019ffe",
+        "model": "UNOBSERVED",
+        "provider": "UNOBSERVED",
+        "role": "verifier",
+        "observed_at": "2026-11-13T00:00:10Z"
+      },
+      "evidence": {
+        "verify_exit_code": 0,
+        "run_tag": "fresh"
+      },
+      "residuals": [
+        "process_credential_isolation_unproven"
+      ],
+      "observed_at": "2026-11-13T00:00:10Z"
+    }
+  }
+}

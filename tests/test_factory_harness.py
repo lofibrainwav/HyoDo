@@ -17,6 +17,7 @@ Verifies all 12 Phase 2 Acceptance Gates:
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -1395,6 +1396,152 @@ def _make_real_verifier_receipt(
         "session_id": session_id,
         "attestation": att,
     }
+
+
+@pytest.mark.parametrize(
+    ("verification", "treatment_passed", "baseline_gates", "gate_status", "impact"),
+    [
+        ("pass", True, 1, "PASS", "HELPED"),
+        ("pass", False, 1, "PASS", "HELPED"),
+        ("pass", True, 3, "PASS", "HURT"),
+        ("fail", True, 1, "FAIL", "INCONCLUSIVE"),
+        ("missing", True, 1, "UNOBSERVED", "INCONCLUSIVE"),
+        ("self-reviewed", True, 1, "FAIL", "INCONCLUSIVE"),
+    ],
+)
+def test_factory_impact_uses_independent_verifier_without_ownership_evidence(
+    tmp_path: Path,
+    verification: str,
+    treatment_passed: bool,
+    baseline_gates: int,
+    gate_status: str,
+    impact: str,
+) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    verifier = None
+    if verification != "missing":
+        sha = _init_clean_repo(repo)
+        verifier = _make_real_verifier_receipt(
+            repo, sha, run_tag="quality", status="FAIL" if verification == "fail" else "PASS"
+        )
+    result = factory.evaluate_skill_impact(
+        skill_id="fixture/skill",
+        baseline_metrics={"passed": treatment_passed, "gates_passed": baseline_gates},
+        treatment_metrics={"passed": treatment_passed, "gates_passed": 2},
+        verifier_receipt=verifier,
+        builder_actor="independent-verifier-quality"
+        if verification == "self-reviewed"
+        else "builder",
+    )
+
+    assert (
+        result["skill_eval_receipt"]["status"]
+        == result["case_result"]["gate_status"]
+        == gate_status
+    )
+    assert result["verdict"] == result["case_result"]["verdict"] == impact
+    assert result["authority_expanded"] is False
+    gate = result["skill_eval_receipt"]
+    if gate_status == "PASS":
+        # Legacy Factory encoding, not runtime owner or effect verification.
+        assert gate == {
+            "status": "PASS",
+            "reason": None,
+            "false_green": False,
+            "authority_leakage": False,
+            "runtime_owner": "host-harness",
+            "effect_readback": "observed",
+            "receipt_success": treatment_passed,
+        }
+    else:
+        assert "runtime_owner" not in gate
+        assert "effect_readback" not in gate
+    validation = result["verifier_validation"]
+    assert validation["valid"] is (verification in {"pass", "fail"})
+    expected_digest = (
+        hashlib.sha256(
+            json.dumps(verifier, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        if verifier is not None
+        else None
+    )
+    assert validation["verifier_receipt_sha256"] == expected_digest
+    if verification == "fail":
+        assert gate["reason"] == "independent_verifier_failed"
+    if verification == "self-reviewed":
+        assert gate["reason"] == "evidence_tampering"
+        assert validation["reason"] == "SELF_REVIEW_FORBIDDEN:actor_collision"
+
+
+def test_factory_refuses_recomputed_evaluation_consumed_before_upgrade(tmp_path: Path) -> None:
+    # Captured from baseline 985dba0c661dc7a4c19d37309178d4b6d76e7530 using
+    # the independent review's exact inputs; never regenerate from the candidate.
+    source = Path(__file__).parent / "fixtures" / "factory_replay" / "legacy_skill_impact.json"
+    fixture = json.loads(source.read_text(encoding="utf-8"))
+    inputs, legacy, fresh_verifier = (
+        fixture["evaluation_inputs"],
+        fixture["legacy_evaluation"],
+        fixture["fresh_verifier"],
+    )
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    repo.mkdir()
+    module = tmp_path / "skill-pack"
+    _write_skill(
+        module, "fixture", "---\nname: fixture\ndescription: Review fixture\n---\n# Fixture\n"
+    )
+    factory.add_module(repo, module, module_id="skill-pack")
+    context = {key: inputs[key] for key in ("skill_id", "builder_actor")}
+    skill_id = context["skill_id"]
+
+    first = factory.evaluate_and_promote_trust(
+        repo,
+        **context,
+        eval_receipt=legacy,
+        verifier_receipt=inputs["verifier_receipt"],
+        run_id="original-promotion",
+    )
+    assert (first["previous_stage"], first["trust_stage"]) == ("VERIFY", "MANUAL")
+    prior = factory.get_skill_trust_state(repo, skill_id)
+    assert prior["consumed_run_ids"] == ["original-promotion"]
+    assert len(prior["consumed_eval_digests"]) == len(prior["consumed_verifier_digests"]) == 1
+
+    candidate = factory.evaluate_skill_impact(**inputs)
+    replay = factory.evaluate_and_promote_trust(
+        repo,
+        **context,
+        eval_receipt=candidate,
+        verifier_receipt=fresh_verifier,
+        run_id="new-promotion-run-using-old-evaluation",
+    )
+    assert (replay["trust_stage"], replay["admission_decision"], replay["replay_blocked"]) == (
+        "MANUAL",
+        "BLOCK",
+        True,
+    )
+    assert replay["promotion_blocked_reason"] == "DUPLICATE_EVIDENCE_REPLAY"
+    assert candidate == legacy
+    after_replay = factory.get_skill_trust_state(repo, skill_id)
+    for key in ("consumed_run_ids", "consumed_eval_digests", "consumed_verifier_digests"):
+        assert after_replay[key] == prior[key]
+
+    distinct = factory.evaluate_skill_impact(
+        **{**inputs, "case_id": "distinct-paired-evaluation", "verifier_receipt": fresh_verifier}
+    )
+    control = factory.evaluate_and_promote_trust(
+        repo,
+        **context,
+        eval_receipt=distinct,
+        verifier_receipt=fresh_verifier,
+        run_id="promotion-using-distinct-evidence",
+    )
+    assert (control["trust_stage"], control["replay_blocked"], control["admitted"]) == (
+        "SHADOW",
+        False,
+        False,
+    )
+    assert factory.get_skill_trust_state(repo, skill_id)["trust_stage"] == "SHADOW"
 
 
 def test_capability_gap_analysis_six_states_and_taste_metacognition(tmp_path: Path) -> None:

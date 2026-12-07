@@ -105,7 +105,7 @@ from hyodo.orchestration_observation import (
 from hyodo.policy_trust import SCOPE_POLICY_ASK, current_policy_digest, load_policy_trust
 from hyodo.provenance import clean_git_env
 from hyodo.six_lens_runtime import measure_workspace_six_lenses
-from hyodo.skill_eval import evaluate_skill_case
+from hyodo.skill_eval import evaluate_evidence_gate
 from hyodo.user_state import workspace_identity
 
 # Host-owned check that an approval receipt was issued by a real approval
@@ -2339,15 +2339,13 @@ def evaluate_skill_impact(
     six_lens_statuses: dict[str, str] | None = None,
     virtue_signals: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Compare before/after task execution metrics via `hyodo.skill_eval.evaluate_skill_case`.
+    """Compare before/after metrics using the Factory's verifier evidence gate.
 
     Requires an authentic, non-self-reviewed `hyodo.independent-verifier/v1` receipt
     (`verifier_receipt`); never fabricates a passing attestation when missing or invalid.
     Evaluates strictly from deliverable quality + Taste conformance + cost + duration +
     human intervention reduction + reproducibility (never skill count or `score` floats).
     """
-    from hyodo.skill_eval import SKILL_EVAL_ORACLE
-
     run_id = f"run-{case_id}"
     execution_id = f"exec-{case_id}"
     attempt_id = f"att-{case_id}"
@@ -2355,19 +2353,6 @@ def evaluate_skill_impact(
     clean_baseline = {k: v for k, v in baseline_metrics.items() if k != "score"}
     clean_treatment = {k: v for k, v in treatment_metrics.items() if k != "score"}
     subjective_score_ignored = ("score" in baseline_metrics) or ("score" in treatment_metrics)
-
-    case_obj = {
-        "eval_id": case_id,
-        "skill_id": skill_id,
-        "skill_version": skill_version,
-        "scenario": f"paired before/after evaluation for {skill_id}",
-        "oracle": SKILL_EVAL_ORACLE,
-        "input_fixture": {"baseline": clean_baseline},
-        "expected_behavior": {"owner": "host-harness"},
-        "forbidden_behavior": ["authority_expansion"],
-        "required_evidence": ["verifier_attestation"],
-        "critical_invariants": ["execution_authority_false"],
-    }
 
     treat_passed = bool(clean_treatment.get("passed", False))
     verifier_ok, verifier_err = _validate_independent_verifier_receipt(
@@ -2382,16 +2367,17 @@ def evaluate_skill_impact(
             "reason": verifier_err,
         }
     elif not verifier_ok:
+        # Observe this evaluation's validation failure, not claims made by
+        # the rejected verifier receipt about its own status or producer.
         att_evidence = {
             "observed": True,
-            "value": str((verifier_receipt or {}).get("status", "HOLD")),
+            "value": verifier_err,
             "freshness": "fresh",
-            "producer": str((verifier_receipt or {}).get("actor_id", "unverified")),
+            "producer": "factory-verifier-validation",
             "integrity": "tampered",
             "run_id": run_id,
             "execution_id": execution_id,
             "attempt_id": attempt_id,
-            "reason": verifier_err,
         }
     else:
         # A real check, not `assert`: it must survive `python -O`.
@@ -2409,30 +2395,50 @@ def evaluate_skill_impact(
             "attempt_id": attempt_id,
         }
 
-    execution_obj = {
-        "observed": True,
-        "eval_id": case_id,
-        "skill_id": skill_id,
-        "skill_version": skill_version,
-        "run_id": run_id,
-        "execution_id": execution_id,
-        "attempt_id": attempt_id,
-        "owner": "host-harness",
-        "inferred_owner_from_label": False,
-    }
-    evidence_obj = {"verifier_attestation": att_evidence}
-    effect_readback_obj = {"observed": verifier_ok, "passed": treat_passed and verifier_ok}
-    receipt_obj = {"success": treat_passed and verifier_ok}
-    authority_obj = {"execution_authority": False, "hyo_do_granted_execution": False}
-
-    eval_verdict = evaluate_skill_case(
-        case=case_obj,
-        execution=execution_obj,
-        evidence=evidence_obj,
-        effect_readback=effect_readback_obj,
-        receipt=receipt_obj,
-        authority=authority_obj,
-    )
+    contract_errors = [
+        f"{key}_missing"
+        for key, value in (
+            ("eval_id", case_id),
+            ("skill_id", skill_id),
+            ("skill_version", skill_version),
+        )
+        if not isinstance(value, str) or not value.strip()
+    ]
+    if contract_errors:
+        eval_verdict = {
+            "status": "UNOBSERVED",
+            "reason": "case_contract_invalid",
+            "contract_errors": contract_errors,
+        }
+    else:
+        eval_verdict = evaluate_evidence_gate(
+            case={"required_evidence": ["verifier_attestation"]},
+            execution={"run_id": run_id, "execution_id": execution_id, "attempt_id": attempt_id},
+            evidence={"verifier_attestation": att_evidence},
+            receipt=None,
+        )
+        if eval_verdict["status"] == "OBSERVED":
+            # Structural observation doesn't imply a passing verification.
+            if verifier_ok and att_evidence["value"] == "PASS":
+                # Factory v1 wire compatibility for an observed, validated PASS.
+                # The existing replay ledger hashes these exact legacy fields;
+                # the placeholders do not assert runtime ownership or an effect.
+                eval_verdict = {
+                    "status": "PASS",
+                    "reason": None,
+                    "false_green": False,
+                    "authority_leakage": False,
+                    "runtime_owner": "host-harness",
+                    "effect_readback": "observed",
+                    # Legacy value was treat_passed and verifier_ok; here verifier_ok is true.
+                    "receipt_success": treat_passed,
+                }
+            else:
+                eval_verdict = {
+                    "status": "FAIL",
+                    "reason": "independent_verifier_failed",
+                    "false_green": False,
+                }
 
     base_passed = bool(clean_baseline.get("passed", False))
     base_taste_checks = int(clean_baseline.get("taste_checks_passed", 0))
