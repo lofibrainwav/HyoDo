@@ -173,6 +173,7 @@ from hyodo.host_adapters.cursor import map_cursor_hook_payload
 from hyodo.host_adapters.cursor_response import map_cursor_permission_response
 from hyodo.identity import build_runtime_identity, write_runtime_identity
 from hyodo.input_snapshot import git_input_digest
+from hyodo.lens_evidence import emit_lens_evidence
 from hyodo.mcp_config import (
     ALL_HOSTS,
     CHATGPT_UNOBSERVED_MESSAGE,
@@ -3133,6 +3134,60 @@ def _print_derived_pillars(derived: DerivedPillars) -> None:
     console.print(table)
 
 
+def _yeong_receipt(evidence_path: str, subject_sha: str) -> dict[str, Any]:
+    """Build the canonical ``eternity`` lens-evidence receipt for ``score``.
+
+    Reuses ``emit_lens_evidence`` unchanged (same rules as ``hyodo lens-evidence
+    emit``): evidence for another commit, a dirty tree, or an unbound
+    measurement time is ``UNOBSERVED``. A file that cannot be read, or is not a
+    dashboard evidence envelope, is also ``UNOBSERVED`` -- never a pass and never
+    a hard failure of the five-input score. An invalid subject SHA is a caller
+    error and raises ``ValueError`` (the caller turns it into exit 2).
+    """
+    problem: str | None = None
+    evidence: Any = None
+    try:
+        evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        problem = "yeong_evidence_unreadable"
+    if problem is None and (
+        not isinstance(evidence, dict)
+        or evidence.get("schema_version") != EVIDENCE_SCHEMA_VERSION
+        or not isinstance(evidence.get("provenance"), dict)
+        or not isinstance(evidence.get("gates"), dict)
+    ):
+        problem = "yeong_evidence_not_an_envelope"
+    receipt = emit_lens_evidence(evidence if problem is None else {}, "eternity", subject_sha)
+    if problem is not None:
+        receipt["state"] = "UNOBSERVED"
+        receipt["residuals"] = [problem, *receipt["residuals"]]
+    return receipt
+
+
+def _print_yeong_receipt(receipt: dict[str, Any]) -> None:
+    """Report the 永 lens receipt beside, never inside, the five-input score."""
+    coverage = receipt["coverage"]
+    state = receipt["state"]
+    color = {"OBSERVED": "green", "PARTIAL": "yellow"}.get(state, "red")
+    console.print(
+        "\n[bold]Eternity / Yeong (永) lens evidence[/bold] "
+        "[dim](beside the score; not in F or TOTAL)[/dim]"
+    )
+    console.print(f"  State: [{color}]{state}[/{color}]")
+    console.print(
+        f"  Proxies observed: {len(coverage['proxies_observed'])}"
+        f"/{len(coverage['proxies_declared'])}"
+    )
+    for residual in receipt["residuals"]:
+        console.print(f"  Residual: {rich_escape(str(residual))}")
+    if state == "UNOBSERVED":
+        console.print(
+            "[yellow]  UNOBSERVED: not enough evidence to say pass or fail "
+            "(missing, stale, or for another commit).[/yellow]"
+        )
+    console.print("[dim]  Evidence only; authority stays with the host.[/dim]")
+
+
 @app.command()
 def score(
     benevolence: float | None = typer.Option(
@@ -3166,6 +3221,19 @@ def score(
     partial: bool = typer.Option(
         False, "--partial", help="Allow missing pillars (defaults to 0.5, WEAK signal)"
     ),
+    yeong_evidence: str | None = typer.Option(
+        None,
+        "--yeong-evidence",
+        help=(
+            "Optional sixth input: dashboard evidence JSON to report Eternity/Yeong (永) "
+            "lens evidence for --subject-sha; reported beside the score, never in it"
+        ),
+    ),
+    subject_sha: str | None = typer.Option(
+        None,
+        "--subject-sha",
+        help="Full 40- or 64-character commit/artifact SHA; required with --yeong-evidence",
+    ),
 ):
     """
     Compute the HyoDo Integrity Score review signal.
@@ -3188,8 +3256,25 @@ def score(
     of --benevolence/--truth/--goodness/--hyo/--beauty passed alongside it
     overrides that one derived pillar (recorded as an override in the
     provenance, not silently blended in). See docs/SCORE_DERIVATION.md.
+
+    --yeong-evidence FILE --subject-sha SHA optionally adds a sixth, separate
+    report: the Eternity/Yeong (永) lens-evidence state for that commit, built
+    with the same rules as `hyodo lens-evidence emit`. It never changes F,
+    TOTAL, the band, or the exit code; missing or stale evidence is reported
+    UNOBSERVED, never PASS. Without the flags the output is unchanged.
     """
     from hyodo import calculate_hygook_v5_score
+
+    yeong_receipt: dict[str, Any] | None = None
+    if yeong_evidence is not None or subject_sha is not None:
+        if yeong_evidence is None or subject_sha is None:
+            console.print("[red]--yeong-evidence and --subject-sha must be passed together.[/red]")
+            raise typer.Exit(2)
+        try:
+            yeong_receipt = _yeong_receipt(yeong_evidence, subject_sha)
+        except ValueError as exc:
+            console.print(f"[red]{rich_escape(str(exc))}[/red]")
+            raise typer.Exit(2) from exc
 
     if from_check:
         root = Path(root_opt).resolve() if root_opt else Path.cwd().resolve()
@@ -3275,6 +3360,8 @@ def score(
                 "unobserved_pillars": unobserved,
                 "note": "Review signal only — not automatic approval.",
             }
+            if yeong_receipt is not None:
+                payload["yeong_evidence"] = yeong_receipt
             console.print_json(json.dumps(payload))
             raise typer.Exit(0)
 
@@ -3304,6 +3391,8 @@ def score(
                 "[dim]Review signal only — not automatic approval. "
                 "Human approval still required.[/dim]"
             )
+        if yeong_receipt is not None:
+            _print_yeong_receipt(yeong_receipt)
         raise typer.Exit(0)
 
     (
@@ -3382,6 +3471,9 @@ def score(
             "[yellow]— missing pillars were defaulted to 0.5; "
             "treat this signal as weak evidence, not a measured score.[/yellow]"
         )
+
+    if yeong_receipt is not None:
+        _print_yeong_receipt(yeong_receipt)
 
 
 def _approve_scan_exceptions_interactively(root: Path) -> None:
