@@ -73,6 +73,36 @@ pillars are `UNOBSERVED`, the command:
   inputs — it tells the caller which pillar(s) to supply explicitly
   (`--benevolence 0.8`, etc.) to complete it.
 
+## Optional sixth input: Eternity / Yeong (永)
+
+The five-input command above is unchanged. Eternity / Yeong (永) is an
+independent virtue measured separately, so it can be added beside the score as
+an optional sixth report:
+
+```bash
+hyodo score -t 0.9 -g 0.9 -b 0.9 -i 0.9 -c 0.9 \
+  --yeong-evidence dashboard-evidence.json --subject-sha <full commit sha>
+```
+
+- Both flags are required together. Without them the output and exit codes are
+  byte-for-byte the five-input output (pinned by
+  `tests/test_score_yeong_input.py` against
+  `tests/fixtures/score_five_input_golden.json`).
+- The state is the existing `hyodo.lens-evidence/v1` receipt for the
+  `eternity` lens (`emit_lens_evidence`, the same rules as
+  `hyodo lens-evidence emit`). No new scoring policy: it adds nothing to F,
+  S, TOTAL, the band, or the exit code, and `--partial` never fills it.
+- Missing or stale evidence is `UNOBSERVED`, never a pass: an unreadable file,
+  a file that is not a dashboard evidence envelope, evidence for another
+  commit, a dirty tree, or a history append that did not execute a gate. Such a
+  run still exits 0 because the five-input signal is unchanged.
+- An invalid `--subject-sha`, or one flag without the other, exits 2.
+- With `--from-check --json` the receipt appears under `yeong_evidence`
+  (the existing `eternity` key keeps its legacy harmony meaning).
+- `--eternity/-e` remains the legacy alias for Hyo and is not the 永 input.
+- `OBSERVED` is proxy coverage of the local history append, not proof of
+  long-term continuity, and it is evidence for the host, not authority.
+
 ## Overrides
 
 ### Legacy flag compatibility

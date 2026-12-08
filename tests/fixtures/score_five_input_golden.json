@@ -1,0 +1,186 @@
+{
+ "five_short_strong": {
+  "args": [
+   "score",
+   "-t",
+   "0.95",
+   "-g",
+   "0.95",
+   "-b",
+   "0.95",
+   "-i",
+   "0.95",
+   "-c",
+   "0.95"
+  ],
+  "exit_code": 0,
+  "output": "Model: Six-Virtue Model · Subset: Trinity Gates · Legacy five-input \ngeometric-mean formula (internal name: HYOGOOK V5)\n               HyoDo Integrity Score               \n┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━┓\n┃ Pillar       ┃ Score ┃ Review emphasis ┃  Value ┃\n┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━┩\n│ Benevolence  │    95 │  25% (not in F) │   0.95 │\n│ Truth        │    95 │  22% (not in F) │   0.95 │\n│ Goodness     │    95 │  18% (not in F) │   0.95 │\n│ Hyo          │    95 │  15% (not in F) │   0.95 │\n│ Beauty       │    95 │  15% (not in F) │   0.95 │\n│              │       │                 │        │\n│ Eternity (S) │       │  geometric mean │ 9.5500 │\n│ F Score      │       │         sum + S │  57.30 │\n│              │       │                 │        │\n│ TOTAL        │       │                 │  95.0% │\n└──────────────┴───────┴─────────────────┴────────┘\nReview emphasis is not used in the F formula (F = sum(1–10 pillars) + geometric \nmean). Legacy five-input method (internal name: HYOGOOK V5) · philosophy V6.\n\nREVIEW_SIGNAL_STRONG (90+)\nStrong review signal only. Still run tests/security checks; human approval \nrequired.\n"
+ },
+ "five_long_caution": {
+  "args": [
+   "score",
+   "--truth",
+   "0.8",
+   "--goodness",
+   "0.8",
+   "--beauty",
+   "0.8",
+   "--benevolence",
+   "0.8",
+   "--hyo",
+   "0.8"
+  ],
+  "exit_code": 0,
+  "output": "Model: Six-Virtue Model · Subset: Trinity Gates · Legacy five-input \ngeometric-mean formula (internal name: HYOGOOK V5)\n               HyoDo Integrity Score               \n┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━┓\n┃ Pillar       ┃ Score ┃ Review emphasis ┃  Value ┃\n┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━┩\n│ Benevolence  │    80 │  25% (not in F) │   0.80 │\n│ Truth        │    80 │  22% (not in F) │   0.80 │\n│ Goodness     │    80 │  18% (not in F) │   0.80 │\n│ Hyo          │    80 │  15% (not in F) │   0.80 │\n│ Beauty       │    80 │  15% (not in F) │   0.80 │\n│              │       │                 │        │\n│ Eternity (S) │       │  geometric mean │ 8.2000 │\n│ F Score      │       │         sum + S │  49.20 │\n│              │       │                 │        │\n│ TOTAL        │       │                 │  80.0% │\n└──────────────┴───────┴─────────────────┴────────┘\nReview emphasis is not used in the F formula (F = sum(1–10 pillars) + geometric \nmean). Legacy five-input method (internal name: HYOGOOK V5) · philosophy V6.\n\nREVIEW_SIGNAL_CAUTION (70-89)\nReview recommended before proceed. Not an approval.\n"
+ },
+ "five_mixed_block": {
+  "args": [
+   "score",
+   "-t",
+   "0.3",
+   "-g",
+   "0.9",
+   "-b",
+   "0.5",
+   "-i",
+   "0.2",
+   "-c",
+   "0.7"
+  ],
+  "exit_code": 0,
+  "output": "Model: Six-Virtue Model · Subset: Trinity Gates · Legacy five-input \ngeometric-mean formula (internal name: HYOGOOK V5)\n               HyoDo Integrity Score               \n┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━┓\n┃ Pillar       ┃ Score ┃ Review emphasis ┃  Value ┃\n┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━┩\n│ Benevolence  │    20 │  25% (not in F) │   0.20 │\n│ Truth        │    30 │  22% (not in F) │   0.30 │\n│ Goodness     │    90 │  18% (not in F) │   0.90 │\n│ Hyo          │    70 │  15% (not in F) │   0.70 │\n│ Beauty       │    50 │  15% (not in F) │   0.50 │\n│              │       │                 │        │\n│ Eternity (S) │       │  geometric mean │ 5.1954 │\n│ F Score      │       │         sum + S │  33.60 │\n│              │       │                 │        │\n│ TOTAL        │       │                 │  51.1% │\n└──────────────┴───────┴─────────────────┴────────┘\nReview emphasis is not used in the F formula (F = sum(1–10 pillars) + geometric \nmean). Legacy five-input method (internal name: HYOGOOK V5) · philosophy V6.\n\nREVIEW_SIGNAL_BLOCK (<70)\nImprove before merge. Score is not a substitute for human judgment.\n"
+ },
+ "legacy_serenity_eternity": {
+  "args": [
+   "score",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-s",
+   "0.9",
+   "-e",
+   "0.9"
+  ],
+  "exit_code": 0,
+  "output": "Model: Six-Virtue Model · Subset: Trinity Gates · Legacy five-input \ngeometric-mean formula (internal name: HYOGOOK V5)\n               HyoDo Integrity Score               \n┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━┓\n┃ Pillar       ┃ Score ┃ Review emphasis ┃  Value ┃\n┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━┩\n│ Benevolence  │    90 │  25% (not in F) │   0.90 │\n│ Truth        │    90 │  22% (not in F) │   0.90 │\n│ Goodness     │    90 │  18% (not in F) │   0.90 │\n│ Hyo          │    90 │  15% (not in F) │   0.90 │\n│ Beauty       │    90 │  15% (not in F) │   0.90 │\n│              │       │                 │        │\n│ Eternity (S) │       │  geometric mean │ 9.1000 │\n│ F Score      │       │         sum + S │  54.60 │\n│              │       │                 │        │\n│ TOTAL        │       │                 │  90.0% │\n└──────────────┴───────┴─────────────────┴────────┘\nReview emphasis is not used in the F formula (F = sum(1–10 pillars) + geometric \nmean). Legacy five-input method (internal name: HYOGOOK V5) · philosophy V6.\n\nREVIEW_SIGNAL_STRONG (90+)\nStrong review signal only. Still run tests/security checks; human approval \nrequired.\n"
+ },
+ "partial_two": {
+  "args": [
+   "score",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9",
+   "--partial"
+  ],
+  "exit_code": 0,
+  "output": "Partial mode: filling 3 missing pillar(s) with 0.5 (neutral).\nMissing: --benevolence/-i (or legacy --serenity/-s), --hyo/-c (or legacy \n--eternity/-e), --beauty/-b\nModel: Six-Virtue Model · Subset: Trinity Gates · Legacy five-input \ngeometric-mean formula (internal name: HYOGOOK V5)\n               HyoDo Integrity Score               \n┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━┓\n┃ Pillar       ┃ Score ┃ Review emphasis ┃  Value ┃\n┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━┩\n│ Benevolence  │    50 │  25% (not in F) │   0.50 │\n│ Truth        │    90 │  22% (not in F) │   0.90 │\n│ Goodness     │    90 │  18% (not in F) │   0.90 │\n│ Hyo          │    50 │  15% (not in F) │   0.50 │\n│ Beauty       │    50 │  15% (not in F) │   0.50 │\n│              │       │                 │        │\n│ Eternity (S) │       │  geometric mean │ 6.7272 │\n│ F Score      │       │         sum + S │  41.43 │\n│              │       │                 │        │\n│ TOTAL        │       │                 │  65.6% │\n└──────────────┴───────┴─────────────────┴────────┘\nReview emphasis is not used in the F formula (F = sum(1–10 pillars) + geometric \nmean). Legacy five-input method (internal name: HYOGOOK V5) · philosophy V6.\n\nREVIEW_SIGNAL_BLOCK (<70)\nImprove before merge. Score is not a substitute for human judgment.\nSIGNAL_CONFIDENCE_WEAK — missing pillars were defaulted to 0.5; treat this \nsignal as weak evidence, not a measured score.\n"
+ },
+ "missing_pillars": {
+  "args": [
+   "score",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9"
+  ],
+  "exit_code": 2,
+  "output": "All five pillars are required. Missing: --benevolence/-i (or legacy \n--serenity/-s), --hyo/-c (or legacy --eternity/-e), --beauty/-b\nExample: hyodo score -t 0.9 -g 0.9 -b 0.9 -i 0.9 -c 0.9\nDefaults no longer fill missing pillars (avoids false STRONG signals).\nUse --partial to allow missing pillars (defaults to 0.5, WEAK-confidence \nsignal).\n"
+ },
+ "out_of_range": {
+  "args": [
+   "score",
+   "-t",
+   "9",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-i",
+   "0.9",
+   "-c",
+   "0.9"
+  ],
+  "exit_code": 2,
+  "output": "--truth/-t must be between 0.0 and 1.0, got 9.0.\nPillars are unit-interval values, e.g. 0.9 — not 9.\n"
+ },
+ "conflict_hyo_eternity": {
+  "args": [
+   "score",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-i",
+   "0.9",
+   "-c",
+   "0.9",
+   "-e",
+   "0.9"
+  ],
+  "exit_code": 2,
+  "output": "Conflicting flags: pass only one of --hyo/-c or --eternity/-e (legacy).\n"
+ },
+ "conflict_benevolence_serenity": {
+  "args": [
+   "score",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-i",
+   "0.9",
+   "-s",
+   "0.9",
+   "-c",
+   "0.9"
+  ],
+  "exit_code": 2,
+  "output": "Conflicting flags: pass only one of --benevolence/-i or --serenity/-s (legacy).\n"
+ },
+ "non_finite": {
+  "args": [
+   "score",
+   "-t",
+   "nan",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-i",
+   "0.9",
+   "-c",
+   "0.9"
+  ],
+  "exit_code": 2,
+  "output": "--truth/-t must be a finite number, got nan.\n"
+ },
+ "from_check_json_all_overrides": {
+  "args": [
+   "score",
+   "--from-check",
+   "--json",
+   "--root",
+   "<ROOT>",
+   "-t",
+   "0.9",
+   "-g",
+   "0.9",
+   "-b",
+   "0.9",
+   "-i",
+   "0.9",
+   "-c",
+   "0.9"
+  ],
+  "exit_code": 0,
+  "output": "{\n  \"root\": \"<ROOT>\",\n  \"derivation\": {\n    \"benevolence\": {\n      \"pillar\": \"benevolence\",\n      \"value\": 90.0,\n      \"coverage\": \"OBSERVED\",\n      \"override\": true,\n      \"provenance\": [\n        {\n          \"rule_id\": \"override.benevolence\",\n          \"source\": \"cli-flag\",\n          \"weight\": 100.0,\n          \"contribution\": 90.0,\n          \"override\": true\n        }\n      ]\n    },\n    \"truth\": {\n      \"pillar\": \"truth\",\n      \"value\": 90.0,\n      \"coverage\": \"OBSERVED\",\n      \"override\": true,\n      \"provenance\": [\n        {\n          \"rule_id\": \"override.truth\",\n          \"source\": \"cli-flag\",\n          \"weight\": 100.0,\n          \"contribution\": 90.0,\n          \"override\": true\n        }\n      ]\n    },\n    \"goodness\": {\n      \"pillar\": \"goodness\",\n      \"value\": 90.0,\n      \"coverage\": \"OBSERVED\",\n      \"override\": true,\n      \"provenance\": [\n        {\n          \"rule_id\": \"override.goodness\",\n          \"source\": \"cli-flag\",\n          \"weight\": 100.0,\n          \"contribution\": 90.0,\n          \"override\": true\n        }\n      ]\n    },\n    \"hyo\": {\n      \"pillar\": \"hyo\",\n      \"value\": 90.0,\n      \"coverage\": \"OBSERVED\",\n      \"override\": true,\n      \"provenance\": [\n        {\n          \"rule_id\": \"override.hyo\",\n          \"source\": \"cli-flag\",\n          \"weight\": 100.0,\n          \"contribution\": 90.0,\n          \"override\": true\n        }\n      ]\n    },\n    \"beauty\": {\n      \"pillar\": \"beauty\",\n      \"value\": 90.0,\n      \"coverage\": \"OBSERVED\",\n      \"override\": true,\n      \"provenance\": [\n        {\n          \"rule_id\": \"override.beauty\",\n          \"source\": \"cli-flag\",\n          \"weight\": 100.0,\n          \"contribution\": 90.0,\n          \"override\": true\n        }\n      ]\n    }\n  },\n  \"eternity\": 9.100000000000001,\n  \"eternity_coverage\": \"OBSERVED\",\n  \"f_score\": 54.6,\n  \"score\": 90.0,\n  \"unobserved_pillars\": [],\n  \"note\": \"Review signal only — not automatic approval.\"\n}\n"
+ }
+}
