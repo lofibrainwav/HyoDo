@@ -72,6 +72,9 @@ CASES: list[tuple[str, str, bool]] = [
     # drop_table: DROP TABLE.
     ("drop_table", "DROP TABLE users;", True),
     ("drop_table", "DROP DATABASE analytics;", False),  # DROP but object is DATABASE
+    # truncate_table: TRUNCATE TABLE x, or bare upper-case TRUNCATE x ending a statement.
+    ("truncate_table", "TRUNCATE TABLE users;", True),
+    ("truncate_table", "truncate the output to 40 characters", False),  # prose, not SQL
     # chmod_777: chmod [-R] 777.
     ("chmod_777", "chmod 777 deploy.sh", True),
     ("chmod_777", "chmod 755 deploy.sh", False),  # 755, not 777

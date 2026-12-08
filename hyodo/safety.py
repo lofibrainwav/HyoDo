@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -50,21 +51,218 @@ _OBVIOUS_PLACEHOLDER_VALUES: Sequence[re.Pattern[str]] = (
     re.compile(r"(?i)^your[_-][a-z0-9_-]+[_-](?:here|goes[_-]?here)$"),
 )
 
+# Two levels, mapped onto the existing severities so the exit contract is unchanged:
+#
+#   ALWAYS BLOCK -> ``high``   (``hyodo safe --strict`` exits 1)
+#   WARN         -> ``medium`` (reported and scored, never fails ``--strict`` by itself)
+#   safe         -> no finding (build-artifact cleanup, ``--force-with-lease`` on a feature branch)
+#
+# A pattern below only *detects a candidate*. Labels whose level depends on the
+# arguments (``rm_rf_root``, ``git_push_force``) are decided by a classifier in
+# ``_DANGEROUS_CLASSIFIERS``; the rest have one fixed level in
+# ``DANGEROUS_COMMAND_LEVELS``. The scanner reads text and cannot see the
+# repository, so "default branch" means the names in ``_DEFAULT_BRANCH_NAMES``.
 DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
-    # Target must begin with `/` (root/absolute) or `~` (home). `\S*` consumes the
+    # Target must begin with `/` (root/absolute), `~` (home) or `$HOME`. `\S*` consumes the
     # rest of the token, so bare `rm -rf /`, `rm -rf /*` and `rm -rf ~` at end of
     # line are detected (the previous trailing `\b` missed non-word-ending targets).
-    # Relative targets (`./build`, `build/`) never start with `/` or `~`, so they
+    # Relative targets (`./build`, `build/`) never start with one of those, so they
     # stay undetected.
     # Split flags at their first lowercase f: excluding f from the prefix avoids
     # retrying every possible split of a long force flag when no target follows.
-    ("rm_rf_root", re.compile(r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+)*[/~]\S*")),
+    (
+        "rm_rf_root",
+        re.compile(
+            r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+|--no-preserve-root\s+)*"
+            r"[\"']?(?:[/~]|\$\{?HOME\}?)\S*"
+        ),
+    ),
     ("git_reset_hard", re.compile(r"\bgit\s+reset\s+--hard\b")),
-    ("git_push_force", re.compile(r"\bgit\s+push\b[^\n]*\s--force\b")),
+    # Every `git push` is a candidate; the classifier keeps only forced ones.
+    ("git_push_force", re.compile(r"\bgit\s+push\b[^\n;&|`)]*")),
     ("drop_database", re.compile(r"(?i)\bDROP\s+(DATABASE|SCHEMA)\b")),
     ("drop_table", re.compile(r"(?i)\bDROP\s+TABLE\b")),
+    (
+        "truncate_table",
+        re.compile(
+            # `TRUNCATE TABLE x` in any case; bare `TRUNCATE x` only in SQL's upper case and
+            # only when a table name ends the statement, so prose ("truncate the output")
+            # and code (`file.truncate(0)`, `truncate -s 0 log`) do not match.
+            r"(?i:\bTRUNCATE\s+(?:TABLE|ONLY)\b)"
+            r'|\bTRUNCATE\s+[A-Za-z_][\w."]*[ \t]*(?:;|$|\b(?:CASCADE|RESTART|CONTINUE)\b)',
+            re.MULTILINE,
+        ),
+    ),
     ("chmod_777", re.compile(r"\bchmod\s+(-R\s+)?777\b")),
 )
+
+LEVEL_BLOCK = "block"
+LEVEL_WARN = "warn"
+_LEVEL_CLASSIFIED = "classified"
+
+#: Level of every label in ``DANGEROUS_COMMAND_PATTERNS``. ``classified`` means the
+#: argument-aware classifier decides per match. A new label must be added here.
+DANGEROUS_COMMAND_LEVELS: dict[str, str] = {
+    "rm_rf_root": _LEVEL_CLASSIFIED,
+    "git_push_force": _LEVEL_CLASSIFIED,
+    "git_reset_hard": LEVEL_WARN,
+    "drop_database": LEVEL_BLOCK,
+    "drop_table": LEVEL_BLOCK,
+    "truncate_table": LEVEL_BLOCK,
+    "chmod_777": LEVEL_WARN,
+}
+
+_LEVEL_SEVERITY = {LEVEL_BLOCK: "high", LEVEL_WARN: "medium"}
+
+#: Names read as "the default branch" when a push names its target.
+_DEFAULT_BRANCH_NAMES = frozenset({"main", "master", "trunk"})
+
+#: Top-level directories whose removal wipes a system or every user's data.
+_SYSTEM_TOP_DIRS = frozenset(
+    {
+        "Applications",
+        "Library",
+        "System",
+        "Users",
+        "Volumes",
+        "bin",
+        "boot",
+        "dev",
+        "etc",
+        "home",
+        "lib",
+        "lib32",
+        "lib64",
+        "media",
+        "mnt",
+        "opt",
+        "private",
+        "proc",
+        "root",
+        "sbin",
+        "srv",
+        "sys",
+        "usr",
+        "var",
+    }
+)
+
+#: Directory names that are machine-written build or test output (besides
+#: ``_SKIPPED_DIR_NAMES``): removing one is routine, not a warning.
+_BUILD_ARTIFACT_DIRS = frozenset(
+    {
+        ".cache",
+        ".next",
+        ".nuxt",
+        ".parcel-cache",
+        ".tox",
+        ".turbo",
+        "coverage",
+        "htmlcov",
+    }
+)
+
+_HOME_SENTINEL = "~"
+
+
+def _rm_target_level(token: str) -> tuple[str | None, str]:
+    """Classify the target of an ``rm`` that reached the detector."""
+    # The detector's `\S*` can carry what surrounds the command in source text
+    # (`os.system("rm -rf /")`, `` `rm -rf ~` ``, `(rm -rf $HOME)`): keep only the path.
+    target = re.split(r"[\"'`;|&)<>]", token.lstrip("\"'"), maxsplit=1)[0]
+    target = re.sub(r"^\$\{?HOME\}?", "~", target)
+    wild = False
+    while True:  # peel trailing slashes and glob tails: `/*`, `/.*`
+        stripped = target.rstrip("/")
+        for tail in ("/.*", "/*"):
+            if stripped.endswith(tail):
+                stripped, wild = stripped[: -len(tail)], True
+        if stripped == target:
+            break
+        target = stripped
+    if target.startswith("~"):
+        user = target[1:].split("/", 1)[0]
+        rest = target[1 + len(user) :]
+        target = "/Users/" + (user or _HOME_SENTINEL) + rest
+    path = posixpath.normpath("/" + target.lstrip("/")) if target else "/"
+    parts = [part for part in path.split("/") if part]
+    if not parts:
+        return LEVEL_BLOCK, "filesystem root"
+    if len(parts) == 1 and parts[0] in _SYSTEM_TOP_DIRS:
+        return LEVEL_BLOCK, "system or home-parent directory"
+    if parts[0] in ("Users", "home") and len(parts) == 2:
+        return LEVEL_BLOCK, "home folder"
+    if parts[0] in ("Users", "home") and len(parts) == 3 and wild:
+        return LEVEL_BLOCK, "contents of a home folder"
+    last = parts[-1]
+    if last in _SKIPPED_DIR_NAMES or last in _BUILD_ARTIFACT_DIRS or last.endswith(".egg-info"):
+        return None, "build artifact"
+    if wild:
+        return LEVEL_WARN, "everything under an absolute or home path"
+    return LEVEL_WARN, "absolute or home path"
+
+
+def _classify_rm(match_text: str) -> tuple[str | None, str]:
+    """``rm`` candidate -> (level, reason). The last token is the matched target."""
+    return _rm_target_level(match_text.split()[-1])
+
+
+def _classify_git_push(match_text: str) -> tuple[str | None, str]:
+    """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
+    force = lease = every_ref = False
+    positional: list[str] = []
+    options_done = False
+    for raw in match_text.split()[2:]:
+        token = re.split(r"[\"'`,]", raw.lstrip("\"'"), maxsplit=1)[0]
+        if options_done or not token.startswith("-") or token == "-":
+            positional.append(token)
+        elif token == "--":
+            options_done = True
+        elif token.startswith("--"):
+            name = token.split("=", 1)[0]
+            if name == "--force":
+                force = True
+            elif name == "--force-with-lease":
+                lease = True
+            elif name in ("--all", "--mirror"):
+                every_ref = True
+        elif "f" in token[1:]:  # short cluster such as -f or -fu
+            force = True
+    refspecs = positional[1:]  # the first positional argument is the remote
+    plus = any(spec.startswith("+") for spec in refspecs)
+    if not (force or lease or plus):
+        return None, "not forced"
+    destinations = [
+        spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/heads/") for spec in refspecs
+    ]
+    if every_ref or any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations):
+        return LEVEL_BLOCK, "forced push to the default branch or to every ref"
+    if force or plus:
+        return LEVEL_WARN, "forced push without a lease"
+    return None, "force-with-lease on a feature branch"
+
+
+_DANGEROUS_CLASSIFIERS = {
+    "rm_rf_root": _classify_rm,
+    "git_push_force": _classify_git_push,
+}
+
+_FIXED_REASONS = {
+    "git_reset_hard": "discards uncommitted work",
+    "drop_database": "drops a database or schema",
+    "drop_table": "drops a table",
+    "truncate_table": "empties a table",
+    "chmod_777": "makes files world-writable",
+}
+
+
+def _classify_dangerous(label: str, match_text: str) -> tuple[str | None, str]:
+    """Return ``(level, reason)`` for one candidate match; a ``None`` level passes."""
+    classifier = _DANGEROUS_CLASSIFIERS.get(label)
+    if classifier is not None:
+        return classifier(match_text)
+    return DANGEROUS_COMMAND_LEVELS[label], _FIXED_REASONS.get(label, "high-risk command")
+
 
 PRODUCTION_IMPACT_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
     ("migration", re.compile(r"(?i)\b(alembic|django\.db\.migrations|flyway|liquibase)\b")),
@@ -499,16 +697,24 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
             )
 
     for label, pattern in DANGEROUS_COMMAND_PATTERNS:
-        match = pattern.search(text)
-        if match:
+        worst: tuple[str, str, int] | None = None  # (level, reason, offset) of the first worst hit
+        for match in pattern.finditer(text):
+            level, reason = _classify_dangerous(label, match.group(0))
+            if level is None:
+                continue
+            if worst is None or (level == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
+                worst = (level, reason, match.start())
+        if worst is not None:
+            level, reason, offset = worst
+            heading = "ALWAYS BLOCK" if level == LEVEL_BLOCK else "WARN"
             findings.append(
                 Finding(
                     category="dangerous_command",
-                    severity="high",
+                    severity=_LEVEL_SEVERITY[level],
                     label=label,
-                    detail="Destructive or high-risk command pattern matched",
+                    detail=f"{heading}: destructive command pattern matched ({reason})",
                     path=path,
-                    line=_line_at(text, match.start()),
+                    line=_line_at(text, offset),
                 )
             )
 

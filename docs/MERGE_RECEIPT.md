@@ -20,7 +20,8 @@ Existing event, observation and gate records are unchanged.
   merge anything. `lane` is declared by the caller (the repository's own
   classifier). A receipt written by the account that merges is a record, not an
   authenticated attestation. The merging bot must still read the live head
-  commit and compare it with the receipt's `head_sha` before it merges.
+  commit and compare it with the receipt's `head_sha` before it merges;
+  `hyodo merge-receipt verify` does that comparison (see below).
 
 ## Single receipt: `hyodo.merge-receipt/v1`
 
@@ -94,6 +95,10 @@ hyodo merge-receipt record   --file receipt.json --root . [--json]   # append, i
 hyodo merge-receipt plan --file candidates.json [--main <sha>] [--json]
 hyodo merge-receipt plan --requests 1331,1326 --root . [--main <sha>] [--json]
 #   plan exit: 0 parallel or batch-check · 1 serial · 2 unreadable input
+hyodo merge-receipt verify --file receipt.json --head <latest PR commit> [--json]
+hyodo merge-receipt verify --request 1331 --root . --head <latest PR commit> [--json]
+hyodo merge-receipt verify --file batch.json --head 1331=<sha> --head 1326=<sha>
+#   verify exit: 0 match · 1 stale or invalid receipt · 2 unobserved head or unreadable input
 ```
 
 `validate` and `plan` never write. `record` refuses a receipt that does not
@@ -132,5 +137,47 @@ Example answer:
   "on_failure": "split_in_half",
   "failure_split": [[1, 2], [3]],
   "shared_paths": []
+}
+```
+
+## Head check: receipt commit == the pull request's latest commit
+
+A receipt says "checked at commit X". If a commit is pushed to the pull request
+afterwards, X is no longer what would merge, and the old receipt (and any
+"tests passed" claim built on it) describes a different change. `verify` is the
+one comparison that catches this. A checker or merger runs it immediately
+before relying on a receipt.
+
+HyoDo makes no network call, so **you** read the pull request's latest commit
+(for example with `gh pr view <n> --json headRefOid`) and pass it in `--head`.
+
+| Result | Meaning | Exit |
+| --- | --- | --- |
+| `match` | every receipted head equals the observed head | 0 |
+| `stale` | at least one differs: a commit was added after the receipt, so re-check | 1 |
+| `invalid` | the receipt itself does not validate | 1 |
+| `unobserved` | an observed head is missing, or is not a full 40-hex commit id | 2 |
+
+- An abbreviated commit id never matches, and a missing observation is never a
+  match. `stale` wins over `unobserved` in a batch.
+- A bare `--head <sha>` applies to a single receipt only. A batch needs one
+  `--head REQUEST=<sha>` per member.
+- Checks and heads are separate facts: a failed check does not change the head
+  verdict (`all_checks_passed` in the JSON reports it), and a `match` is not
+  approval, only proof the record is about the commit in front of you.
+- `verify` writes nothing.
+
+Example (`--json`, stale):
+
+```json
+{
+  "schema": "hyodo.merge-head-check/v1",
+  "verdict": "stale",
+  "reasons": ["head_mismatch:1331"],
+  "members": [
+    {"request": 1331, "receipt_head": "<sha at receipt>", "pr_head": "<sha now>", "verdict": "stale"}
+  ],
+  "all_checks_passed": true,
+  "exit_code": 1
 }
 ```
