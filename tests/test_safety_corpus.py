@@ -126,7 +126,7 @@ reason = "detection fixture"
     )
     target = tmp_path / "fixtures" / "force-push.sh"
     target.parent.mkdir()
-    target.write_text("git push --force origin main\n", encoding="utf-8")
+    target.write_text("git push --force\n", encoding="utf-8")
 
     unapproved = run_safety_scan(path=str(target), strict=True, cwd=tmp_path)
     assert unapproved["exceptions_applied"] == 0
