@@ -7,7 +7,9 @@ from hyodo.safety import collect_scan_corpus, run_safety_scan
 
 def test_capped_corpus_is_not_complete(tmp_path):
     for n in range(41):
-        (tmp_path / f"{n:03}.txt").write_text("safe\n" if n < 40 else "git push --force\n")
+        (tmp_path / f"{n:03}.txt").write_text(
+            "safe\n" if n < 40 else "git push --force origin main\n"
+        )
     coverage = {}
     corpus, source = collect_scan_corpus(str(tmp_path), coverage=coverage)
     assert source.startswith("error:partial:"), source
@@ -55,7 +57,7 @@ def test_empty_corpus_and_external_link_are_not_source_observations(tmp_path):
 
 def test_oversize_text_is_unobserved_not_full(tmp_path):
     file = tmp_path / "large.txt"
-    file.write_text("#" * 200_001 + "git push --force\n")
+    file.write_text("#" * 200_001 + "git push --force origin main\n")
     for target in (file, tmp_path):
         result = run_safety_scan(str(target), max_files=0)
         assert result["coverage"] == "UNOBSERVED"

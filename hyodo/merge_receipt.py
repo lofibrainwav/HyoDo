@@ -686,9 +686,114 @@ def _ts_key(ts: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
+# --------------------------------------------------------------------------- #
+# Head check: receipt commit == the pull request's latest commit
+# --------------------------------------------------------------------------- #
+
+HEAD_CHECK_SCHEMA_VERSION = "hyodo.merge-head-check/v1"
+HEAD_MATCH = "match"
+HEAD_STALE = "stale"
+HEAD_UNOBSERVED = "unobserved"
+HEAD_INVALID = "invalid"
+
+
+def _observed_sha(value: object) -> str | None:
+    """A full 40-hex commit id read from *value*, or ``None`` when it is not one."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    return text if _SHA_RE.fullmatch(text) else None
+
+
+def _observed_for(observed: object, request: int, *, single: bool) -> object:
+    """Pick the observed head for *request*: a mapping by number; a bare id only for a single."""
+    if isinstance(observed, Mapping):
+        if request in observed:
+            return observed[request]
+        return observed.get(str(request))
+    return observed if single else None
+
+
+def verify_receipt_head(receipt: Any, observed: Any) -> dict[str, Any]:
+    """Does the receipt name the commit the pull request has *now*?
+
+    A receipt records one exact ``head_sha``. A commit pushed after it makes the
+    receipt describe something other than what would merge, so this compares
+    each receipted head with the pull request's latest commit, which the
+    *caller* observed (HyoDo makes no network call).
+
+    ``observed`` is a mapping ``{request number: commit id}``; for a single
+    receipt a bare commit id is also accepted. Verdicts:
+
+    * ``match`` -- every receipted head equals the observed head;
+    * ``stale`` -- at least one differs (wins over ``unobserved``);
+    * ``unobserved`` -- no differing head, but at least one observed head is
+      missing or is not a full 40-hex commit id (an abbreviation is not a match);
+    * ``invalid`` -- the receipt itself does not validate.
+
+    A match is not approval: it says only that the record is about this commit.
+    Failed checks do not change the verdict; ``all_checks_passed`` reports them
+    separately.
+    """
+    ok, reasons, normalized = validate_merge_receipt(receipt)
+    base: dict[str, Any] = {
+        "schema": HEAD_CHECK_SCHEMA_VERSION,
+        "verdict": HEAD_INVALID,
+        "reasons": list(reasons),
+        "receipt_id": None,
+        "all_checks_passed": False,
+        "members": [],
+    }
+    if not ok or normalized is None:
+        return base
+
+    if normalized["receipt_kind"] == "batch":
+        pairs = [(m["request"], m["head_sha"]) for m in normalized["members"]]
+    else:
+        pairs = [(normalized["request"], normalized["head_sha"])]
+
+    members: list[dict[str, Any]] = []
+    stale: list[str] = []
+    missing: list[str] = []
+    for request, receipt_head in pairs:
+        pr_head = _observed_sha(
+            _observed_for(observed, request, single=normalized["receipt_kind"] == "single")
+        )
+        if pr_head is None:
+            verdict = HEAD_UNOBSERVED
+            missing.append(f"pr_head_unobserved:{request}")
+        elif pr_head == receipt_head:
+            verdict = HEAD_MATCH
+        else:
+            verdict = HEAD_STALE
+            stale.append(f"head_mismatch:{request}")
+        members.append(
+            {
+                "request": request,
+                "receipt_head": receipt_head,
+                "pr_head": pr_head,
+                "verdict": verdict,
+            }
+        )
+
+    base.update(
+        verdict=HEAD_STALE if stale else HEAD_UNOBSERVED if missing else HEAD_MATCH,
+        reasons=[*stale, *missing],
+        receipt_id=normalized["receipt_id"],
+        all_checks_passed=receipt_passed(normalized),
+        members=members,
+    )
+    return base
+
+
 __all__ = [
     "ACTORS",
     "CHECK_CONCLUSIONS",
+    "HEAD_CHECK_SCHEMA_VERSION",
+    "HEAD_INVALID",
+    "HEAD_MATCH",
+    "HEAD_STALE",
+    "HEAD_UNOBSERVED",
     "LANES",
     "MERGE_PLAN_SCHEMA_VERSION",
     "MERGE_RECEIPTS_RELATIVE_PATH",
@@ -706,4 +811,5 @@ __all__ = [
     "receipt_passed",
     "shared_paths",
     "validate_merge_receipt",
+    "verify_receipt_head",
 ]

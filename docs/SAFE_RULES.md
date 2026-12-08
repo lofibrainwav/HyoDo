@@ -17,16 +17,34 @@ does not check for it.
 | `private_key_block` | `-----BEGIN [RSA/EC/OPENSSH] PRIVATE KEY-----` |
 | `generic_api_key_assignment` | `api_key` / `secret_key` / `access_token` / `password` assigned a quoted string of 8+ chars (`key = "..."` or `key: "..."`), except for a small set of conventional placeholders |
 
-### Dangerous commands — `high` (`DANGEROUS_COMMAND_PATTERNS`, `hyodo/safety.py:29-41`)
+### Dangerous commands — two levels (`DANGEROUS_COMMAND_PATTERNS`, `hyodo/safety.py`)
 
-| Label | Matches |
-|---|---|
-| `rm_rf_root` | `rm -rf` (or `--force`) targeting an absolute (`/...`) or home (`~...`) path |
-| `git_reset_hard` | `git reset --hard` |
-| `git_push_force` | `git push ... --force` |
-| `drop_database` | `DROP DATABASE` / `DROP SCHEMA` |
-| `drop_table` | `DROP TABLE` |
-| `chmod_777` | `chmod [-R] 777` |
+Every dangerous-command finding is one of two levels. The level is the first
+words of the finding's detail and rides on the existing severity, so the exit
+codes below do not change:
+
+| Level | Severity | `--strict` | Meaning |
+|---|---|---|---|
+| ALWAYS BLOCK | `high` | exits 1 | never acceptable in a diff: wiping a home folder or the root, a forced push to the default branch, dropping or emptying data |
+| WARN | `medium` | exits 0 | a human should look, but it is often legitimate |
+| (no finding) | — | — | routine and safe: build-artifact cleanup, `--force-with-lease` on a feature branch |
+
+| Label | ALWAYS BLOCK | WARN | passes |
+|---|---|---|---|
+| `rm_rf_root` | `/`, `/*`, `~`, `$HOME`, `~/*`, a home folder (`/Users/<name>`, `/home/<name>`), a top-level system directory (`/etc`, `/usr`, `/var`, ...), `--no-preserve-root` forms | any other absolute or home path (`/tmp/x`, `~/projects/old`), including one that climbs with `..` | a path ending in a build or test artifact directory (`node_modules`, `dist`, `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`, `*.egg-info`, ...) |
+| `git_push_force` | `--force`, `-f` (also in a cluster such as `-fu`) or `+refspec` to `main`, `master` or `trunk`; `--force-with-lease` to those; any forced push with `--all` or `--mirror` | `--force`, `-f` or `+refspec` to another branch, or with no branch named | `--force-with-lease` / `--force-if-includes` on a feature branch; a push with no force |
+| `truncate_table` | `TRUNCATE TABLE x` (any case); `TRUNCATE x;` in SQL upper case | — | prose and code that merely say "truncate" |
+| `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
+| `drop_table` | `DROP TABLE` | — | — |
+| `git_reset_hard` | — | `git reset --hard` | — |
+| `chmod_777` | — | `chmod [-R] 777` | — |
+
+`git_reset_hard` and `chmod_777` were `high` before the two-level split and are
+now WARN: `git reset --hard` is routine in many workflows (it does discard
+uncommitted work, so it stays a warning), and `chmod 777` changes permissions,
+not data. When one label matches several times in the scanned text, the finding
+reports the worst level and the first line at that level, so a passing match
+never hides a later block.
 
 ### Production impact — `medium` (`PRODUCTION_IMPACT_PATTERNS`, `hyodo/safety.py:43-51`)
 
@@ -83,9 +101,14 @@ The level never changes the exit code. The exit codes are:
   it falls back to `git status --porcelain` text. It is never the full working
   tree contents (`hyodo/safety.py:126-151`).
 - **Relative destructive paths are not matched.** `rm -rf ./build` or
-  `rm -rf build/` is intentionally *not* flagged — only targets rooted at `/`
-  or `~` match `rm_rf_root`, to limit false positives on ordinary build-clean
-  commands.
+  `rm -rf build/` is intentionally *not* flagged — only targets rooted at `/`,
+  `~` or `$HOME` match `rm_rf_root`, to limit false positives on ordinary
+  build-clean commands. Only the first target after the flags is read, and
+  `rm -r -f /` (the force flag not directly after `rm`) is still not matched.
+- **"Default branch" is a name list, not a lookup.** The scanner reads text and
+  cannot ask the repository, so only pushes that name `main`, `master` or
+  `trunk` are ALWAYS BLOCK. A force push that names no branch, or a default
+  branch with another name, is WARN at most.
 - **Generic assignment matching can false-positive on fixtures.** An
   `api_key = "........"`-shaped literal (8+ chars) generally trips
   `generic_api_key_assignment`, including test fixtures and mocks. The scanner

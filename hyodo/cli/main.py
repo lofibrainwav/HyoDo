@@ -188,11 +188,15 @@ from hyodo.mcp_config import (
     detect_hosts as detect_mcp_hosts,
 )
 from hyodo.merge_receipt import (
+    HEAD_INVALID,
+    HEAD_MATCH,
+    HEAD_STALE,
     append_merge_receipt,
     latest_single_receipts,
     plan_merge,
     receipt_passed,
     validate_merge_receipt,
+    verify_receipt_head,
 )
 from hyodo.orchestration_observation import (
     append_orchestration_observation,
@@ -5374,6 +5378,84 @@ def merge_receipt_plan(
     else:
         typer.echo(f"{str(plan['verdict']).upper()} {plan['reason']}: {plan['detail']}")
     raise typer.Exit(1 if plan["verdict"] == "serial" else 0)
+
+
+@merge_receipt_app.command("verify")
+def merge_receipt_verify(
+    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
+    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
+    request: int | None = typer.Option(
+        None,
+        "--request",
+        help="Use this request's latest single receipt in --root instead of --file/--stdin",
+    ),
+    head: list[str] | None = typer.Option(  # noqa: B008 - typer repeatable-option pattern
+        None,
+        "--head",
+        help=(
+            "The pull request's latest commit, as observed by the caller: a bare 40-hex id "
+            "for a single receipt, or REQUEST=ID (repeat per member) for a batch"
+        ),
+    ),
+    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+) -> None:
+    """Read-only: does the receipt name the commit the pull request has now?
+
+    Compares each receipted ``head_sha`` with the pull request's latest commit
+    that you observed (HyoDo makes no network call). A commit pushed after the
+    receipt makes it STALE. A match is not approval.
+    Exit: 0 match · 1 stale or invalid receipt · 2 unobserved head or unreadable input.
+    """
+
+    def _fail(message: str) -> typer.Exit:
+        if json_output:
+            typer.echo(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
+        else:
+            typer.echo(f"ERROR: {message}", err=True)
+        return typer.Exit(2)
+
+    if request is not None:
+        if file or stdin_flag:
+            raise _fail("use --request or --file/--stdin, not both")
+        found, missing = latest_single_receipts(Path(root), [request])
+        if missing:
+            raise _fail(f"no valid single receipt recorded for request {request}")
+        data: object = found[0]
+    else:
+        data = _merge_receipt_input(file, stdin_flag, json_output)
+
+    if not head:
+        raise _fail("--head is required: the pull request's latest commit")
+    observed: dict[int, str] | str
+    if all("=" in item for item in head):
+        observed = {}
+        for item in head:
+            number, _, sha = item.partition("=")
+            if not number.strip().isdigit():
+                raise _fail("--head REQUEST=ID needs a request number before '='")
+            observed[int(number)] = sha
+    elif len(head) == 1 and "=" not in head[0]:
+        observed = head[0]
+    else:
+        raise _fail("--head: give one bare commit id, or REQUEST=ID for every member")
+
+    result = verify_receipt_head(data, observed)
+    exit_code = {HEAD_MATCH: 0, HEAD_STALE: 1, HEAD_INVALID: 1}.get(result["verdict"], 2)
+    if json_output:
+        typer.echo(json.dumps({**result, "exit_code": exit_code}, sort_keys=True))
+    elif result["verdict"] == HEAD_INVALID:
+        typer.echo("INVALID merge receipt: " + ", ".join(result["reasons"]))
+    else:
+        lines = [
+            f"  request {m['request']}: receipt {m['receipt_head']} · "
+            f"pull request {m['pr_head'] or 'not observed'} · {m['verdict']}"
+            for m in result["members"]
+        ]
+        typer.echo(f"{str(result['verdict']).upper()} receipt head versus pull request head")
+        for line in lines:
+            typer.echo(line)
+    raise typer.Exit(exit_code)
 
 
 @observation_app.command("record")
