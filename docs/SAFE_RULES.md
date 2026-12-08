@@ -25,26 +25,62 @@ codes below do not change:
 
 | Level | Severity | `--strict` | Meaning |
 |---|---|---|---|
-| ALWAYS BLOCK | `high` | exits 1 | never acceptable in a diff: wiping a home folder or the root, a forced push to the default branch, dropping or emptying data |
+| ALWAYS BLOCK | `high` | exits 1 | never acceptable in a diff |
 | WARN | `medium` | exits 0 | a human should look, but it is often legitimate |
-| (no finding) | — | — | routine and safe: build-artifact cleanup, `--force-with-lease` on a feature branch |
+| (no finding) | — | — | routine and safe |
+
+**The rule that governs the levels: the two-level check only adds coverage, it
+never lowers a block.** Anything `hyodo safe` blocked before the two-level check
+(the six patterns below, kept in `hyodo/safety.py` as a "legacy floor") is still
+ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
+command forms the old patterns did not match at all.
+
+What blocks (fails `--strict`):
+
+- `rm` of anything that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
+  folder, a system directory, and also `/tmp/x`, `~/projects/old`, or a build
+  directory such as `/work/app/node_modules`. Also `$HOME`, `${HOME}`, `"$HOME"`
+  when it is the whole home folder or its contents, and the `--no-preserve-root`
+  forms of `/`.
+- `git push` with a long `--force` flag on any branch, including
+  `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.
+  Also `-f`, `-fu` or `+refspec` aimed at `main`, `master` or `trunk`, and any
+  forced push with `--all` or `--mirror`.
+- `git reset --hard`.
+- `chmod 777` and `chmod -R 777`.
+- `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE x`, and
+  `TRUNCATE x;` in SQL upper case.
+
+What only warns (exit 0, shown and scored):
+
+- `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
+  or `trunk`, or with no branch named, when no long `--force` flag is present.
+- `rm` of a `$HOME`, `${HOME}`, quoted or `--no-preserve-root` target that is
+  not the home folder itself or a build directory.
+
+What passes with no finding:
+
+- `rm` of a build or test directory under `$HOME` (`node_modules`, `dist`,
+  `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`,
+  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`.
+- A push with no force flag; prose and code that merely say "truncate".
 
 | Label | ALWAYS BLOCK | WARN | passes |
 |---|---|---|---|
-| `rm_rf_root` | `/`, `/*`, `~`, `$HOME`, `~/*`, a home folder (`/Users/<name>`, `/home/<name>`), a top-level system directory (`/etc`, `/usr`, `/var`, ...), `--no-preserve-root` forms | any other absolute or home path (`/tmp/x`, `~/projects/old`), including one that climbs with `..` | a path ending in a build or test artifact directory (`node_modules`, `dist`, `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`, `*.egg-info`, ...) |
-| `git_push_force` | `--force`, `-f` (also in a cluster such as `-fu`) or `+refspec` to `main`, `master` or `trunk`; `--force-with-lease` to those; any forced push with `--all` or `--mirror` | `--force`, `-f` or `+refspec` to another branch, or with no branch named | `--force-with-lease` / `--force-if-includes` on a feature branch; a push with no force |
+| `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); `$HOME`, `${HOME}` and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
+| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all` or `--mirror` | `-f`, `-fu` or `+refspec` to another branch or with no branch named | a push with no force |
 | `truncate_table` | `TRUNCATE TABLE x` (any case); `TRUNCATE x;` in SQL upper case | — | prose and code that merely say "truncate" |
 | `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
 | `drop_table` | `DROP TABLE` | — | — |
-| `git_reset_hard` | — | `git reset --hard` | — |
-| `chmod_777` | — | `chmod [-R] 777` | — |
+| `git_reset_hard` | `git reset --hard` | — | — |
+| `chmod_777` | `chmod [-R] 777` | — | — |
 
-`git_reset_hard` and `chmod_777` were `high` before the two-level split and are
-now WARN: `git reset --hard` is routine in many workflows (it does discard
-uncommitted work, so it stays a warning), and `chmod 777` changes permissions,
-not data. When one label matches several times in the scanned text, the finding
-reports the worst level and the first line at that level, so a passing match
-never hides a later block.
+A finding kept at block only because the old pattern matched it says so in its
+detail: `blocked before the two-level check; kept at block`. When one label
+matches several times in the scanned text, the finding reports the worst level
+and the first line at that level, so a passing match never hides a later block.
+`tests/test_safety_two_level.py` holds a copy of the old patterns and checks that
+no text they matched is weaker now.
 
 ### Production impact — `medium` (`PRODUCTION_IMPACT_PATTERNS`, `hyodo/safety.py:43-51`)
 
@@ -106,9 +142,10 @@ The level never changes the exit code. The exit codes are:
   build-clean commands. Only the first target after the flags is read, and
   `rm -r -f /` (the force flag not directly after `rm`) is still not matched.
 - **"Default branch" is a name list, not a lookup.** The scanner reads text and
-  cannot ask the repository, so only pushes that name `main`, `master` or
-  `trunk` are ALWAYS BLOCK. A force push that names no branch, or a default
-  branch with another name, is WARN at most.
+  cannot ask the repository, so a short `-f` or `+refspec` push is ALWAYS BLOCK
+  only when it names `main`, `master` or `trunk`; otherwise it is WARN. A long
+  `--force` flag is ALWAYS BLOCK on any branch, as it was before the two-level
+  check.
 - **Generic assignment matching can false-positive on fixtures.** An
   `api_key = "........"`-shaped literal (8+ chars) generally trips
   `generic_api_key_assignment`, including test fixtures and mocks. The scanner

@@ -143,9 +143,7 @@ def _build_hostile_source(source: Path) -> None:
         encoding="utf-8",
     )
     (source / "fixtures").mkdir()
-    (source / "fixtures" / "deploy.sh").write_text(
-        "git push --force origin main\n", encoding="utf-8"
-    )
+    (source / "fixtures" / "deploy.sh").write_text("git push --force\n", encoding="utf-8")
 
     # 5. Ledgers claiming two observed hosts -- written through HyoDo's own
     #    writer in the source checkout, so they are genuinely anchored *there*.

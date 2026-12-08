@@ -105,14 +105,65 @@ _LEVEL_CLASSIFIED = "classified"
 DANGEROUS_COMMAND_LEVELS: dict[str, str] = {
     "rm_rf_root": _LEVEL_CLASSIFIED,
     "git_push_force": _LEVEL_CLASSIFIED,
-    "git_reset_hard": LEVEL_WARN,
+    "git_reset_hard": LEVEL_BLOCK,
     "drop_database": LEVEL_BLOCK,
     "drop_table": LEVEL_BLOCK,
     "truncate_table": LEVEL_BLOCK,
-    "chmod_777": LEVEL_WARN,
+    "chmod_777": LEVEL_BLOCK,
 }
 
 _LEVEL_SEVERITY = {LEVEL_BLOCK: "high", LEVEL_WARN: "medium"}
+
+#: Legacy floor: the dangerous-command patterns as they were before the two-level check
+#: (every match was ``high``, so ``hyodo safe --strict`` exited 1). The forced-push
+#: pattern is run through a linear equivalent just below. The two-level classification may
+#: only ADD coverage. Whatever one of these matches stays ALWAYS BLOCK, even where the
+#: classifier above would warn or pass. Do not narrow these patterns; a new form belongs in
+#: ``DANGEROUS_COMMAND_PATTERNS``. ``tests/test_safety_two_level.py`` checks this floor
+#: against its own independent copy of the old patterns.
+_LEGACY_BLOCK_PATTERNS: dict[str, re.Pattern[str]] = {
+    "rm_rf_root": re.compile(r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+)*[/~]\S*"),
+    "git_reset_hard": re.compile(r"\bgit\s+reset\s+--hard\b"),
+    "drop_database": re.compile(r"(?i)\bDROP\s+(DATABASE|SCHEMA)\b"),
+    "drop_table": re.compile(r"(?i)\bDROP\s+TABLE\b"),
+    "chmod_777": re.compile(r"\bchmod\s+(-R\s+)?777\b"),
+}
+
+# The old forced-push pattern was ``\bgit\s+push\b[^\n]*\s--force\b``. Run as one regex it
+# retries the rest of the line from every ``git push`` and goes quadratic on a line made of
+# repeated ``git push``. This pair accepts exactly the same text in linear time: the first
+# ``git push`` of a line is enough, because a later one only has a shorter tail to search.
+# (``\s`` may be the line's own newline, so the search window reaches one line further.)
+_LEGACY_PUSH_START = re.compile(r"\bgit\s+push\b")
+_LEGACY_PUSH_FORCE = re.compile(r"\s--force\b")
+
+
+def _legacy_push_force_hit(text: str) -> int | None:
+    pos = 0
+    checked_to = -1  # end of the last line whose tail was searched
+    while (start := _LEGACY_PUSH_START.search(text, pos)) is not None:
+        pos = start.end()
+        if pos <= checked_to:
+            continue  # same line as an earlier push, so a shorter tail: already searched
+        eol = text.find("\n", pos)
+        eol = len(text) if eol < 0 else eol
+        force = _LEGACY_PUSH_FORCE.search(text, pos, min(len(text), eol + 9))
+        if force is not None and force.start() <= eol:
+            return start.start()
+        checked_to = eol
+    return None
+
+
+def _legacy_floor_hit(label: str, text: str) -> int | None:
+    """Offset of the first match of the pre-two-level pattern for *label*, else ``None``."""
+    if label == "git_push_force":
+        return _legacy_push_force_hit(text)
+    pattern = _LEGACY_BLOCK_PATTERNS.get(label)
+    match = pattern.search(text) if pattern is not None else None
+    return match.start() if match is not None else None
+
+
+_LEGACY_FLOOR_REASON = "blocked before the two-level check; kept at block"
 
 #: Names read as "the default branch" when a push names its target.
 _DEFAULT_BRANCH_NAMES = frozenset({"main", "master", "trunk"})
@@ -704,6 +755,9 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
                 continue
             if worst is None or (level == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
                 worst = (level, reason, match.start())
+        floor_offset = _legacy_floor_hit(label, text)
+        if floor_offset is not None and (worst is None or worst[0] != LEVEL_BLOCK):
+            worst = (LEVEL_BLOCK, _LEGACY_FLOOR_REASON, floor_offset)
         if worst is not None:
             level, reason, offset = worst
             heading = "ALWAYS BLOCK" if level == LEVEL_BLOCK else "WARN"
