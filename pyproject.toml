@@ -215,7 +215,8 @@ exclude_lines = [
 # Mutation testing configuration (mutmut 3.8.0).
 # Run in an isolated checkout: mutmut run
 [tool.mutmut]
-source_paths = ["hyodo/__init__.py", "hyodo/safety.py", "hyodo/events.py", "hyodo/exceptions.py"]
+source_paths = ["hyodo"]
+only_mutate = ["hyodo/__init__.py", "hyodo/safety.py", "hyodo/events.py", "hyodo/exceptions.py"]
 pytest_add_cli_args_test_selection = [
     "tests/test_scoring_math.py",
     "tests/test_scoring_properties.py",
