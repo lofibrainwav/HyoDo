@@ -9,7 +9,8 @@
     "preview": "astro preview",
     "verify:evidence-graph": "node scripts/verify-evidence-graph.mjs",
     "astro": "astro",
-    "test:adapter": "node --test scripts/test-evidence-graph-adapter.mjs"
+    "test:adapter": "node --test scripts/test-evidence-graph-adapter.mjs",
+    "test:hero": "node --test scripts/test-hero-fallback.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",
