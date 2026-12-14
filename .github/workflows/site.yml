@@ -72,10 +72,12 @@ jobs:
         working-directory: site
         run: npm audit --audit-level=low
 
-      - name: Adapter unit tests
+      - name: Site unit tests
         if: steps.scope.outputs.changed == 'true'
         working-directory: site
-        run: npm run test:adapter
+        run: |
+          npm run test:adapter
+          npm run test:hero
 
       - name: Build
         if: steps.scope.outputs.changed == 'true'

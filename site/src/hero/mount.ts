@@ -14,7 +14,7 @@ const MOBILE_TILE_COUNT = 1200;
 const NOOP = () => {};
 
 export default async function mountHero(canvas: HTMLCanvasElement): Promise<() => void> {
-	if (!shouldAnimate().ok) return NOOP;
+	if (!(await shouldAnimate()).ok) return NOOP;
 
 	const container = canvas.parentElement;
 	if (!container) return NOOP;
@@ -65,8 +65,14 @@ export default async function mountHero(canvas: HTMLCanvasElement): Promise<() =
 	try {
 		await renderer.init();
 	} catch {
-		renderer.dispose();
 		cleanupMotionTriggers();
+		// Renderer.dispose() starts its animation API, which retries a failed
+		// init. Release only the partial backend and keep the static poster.
+		try {
+			await renderer.backend.dispose();
+		} catch {
+			// A backend that failed during init may have no resources to release.
+		}
 		return NOOP;
 	}
 
