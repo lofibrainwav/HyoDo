@@ -25,7 +25,8 @@ def map_cursor_permission_response(
     permission = {
         "ALLOW": "allow",
         "DENY": "deny",
-        "ASK": "ask",
+        # The preToolUse schema accepts ask, but its consumer does not enforce it.
+        "ASK": "deny" if event_name == "preToolUse" else "ask",
         "UNOBSERVED": "deny",
     }.get(decision.decision, "deny")
     response: dict[str, Any] = {"permission": permission}

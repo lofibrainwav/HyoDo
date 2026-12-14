@@ -135,6 +135,8 @@ def map_codex_hook_payload(
     """Map Codex Pre/PostToolUse payloads without claiming hosted-tool coverage."""
     if isinstance(payload, dict):
         event_name = payload.get("hook_event_name")
+        if "hook_event_name" in payload and not isinstance(event_name, str):
+            return None, "invalid_field:hook_event_name"
         if event_name == CODEX_PROMPT_EVENT:
             return map_codex_prompt_payload(payload, default_root)
         if event_name in {"PermissionRequest", "SubagentStart", "SubagentStop"}:

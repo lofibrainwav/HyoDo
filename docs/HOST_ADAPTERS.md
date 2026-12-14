@@ -31,11 +31,23 @@ host's stdout contract:
 - Codex: `--native-response` emits `hookSpecificOutput` with
   `permissionDecision`/`updatedInput` or `PermissionRequest.decision`.
 
-Under `--hook codex --native-response --json`, `policy check` exits 0
-whenever it writes a valid envelope, and the decision lives in the JSON
-(`ALLOW` -> `allow`; `DENY`, `ASK`, `UNOBSERVED` -> `deny`). Under
-`--hook cursor --native-response --json`, the plain exits (0 `ALLOW`, 1
-`DENY`, 2 `UNOBSERVED`, 3 `ASK`) are kept.
+With `--native-response --json`, both hosts receive valid permission
+envelopes on exit 0. Codex maps `ALLOW` to `allow` and the other decisions
+to `deny`. Cursor maps `ASK` to `deny` for `preToolUse`, and to `ask`
+for its specialized command hooks; `DENY` and `UNOBSERVED` become `deny`.
+The plain CLI codes 0/1/2/3 remain unchanged without `--native-response`.
+
+Handled input/mapping/validation errors return `UNOBSERVED`, exit 2, and a
+stderr reason. Unsupported post-action permission checks take that same
+error path, rather than raising an uncaught serializer exception. Codex
+rejects an `updatedInput` rewrite unless the decision is `ALLOW`.
+
+Native shadow emits a message-only object, with the real decision and exit 0:
+`systemMessage` for Codex, `user_message`/`agent_message` for Cursor.
+It emits neither an allow nor a deny, and no rewrite. The same non-authorizing
+shape applies to handled malformed-input errors. See the
+[2026-12-14 verification receipt](./research/HOST_WRAPPER_CONTRACT_2026-12-14.md)
+for regression coverage and the installed Cursor schema/merge evidence.
 
 This proves response serialization only. It does not prove that an installed
 host invoked the command or honored the response. Native response adapter
@@ -59,8 +71,8 @@ Codex (`codex-cli 0.172.0`, observed):
 - A hook that exits non-zero is treated as failed and its JSON is ignored,
   unless it exits 2 with a reason on stderr (that blocks). HyoDo's Codex
   native response exits 0 when it writes a valid envelope and carries the
-  decision in the JSON; input that is not JSON still exits 2 with no stderr
-  reason (known gap).
+  decision in the JSON. Malformed input now exits 2 with a stderr reason;
+  native shadow instead emits a non-authorizing message and exits 0.
 - A hook that has not been trusted is skipped silently; `codex exec --json`
   shows no warning, and the tool runs.
 - Trust is granted per hook entry, bound to the handler (command string plus
@@ -92,12 +104,19 @@ Cursor (3.28.7, read-only inspection of hook failure behavior):
 
 - A non-zero exit other than 2, a timeout, or empty output is treated as a
   hook failure, and the action proceeds unless the hook sets
-  `"failClosed": true`. HyoDo's Cursor native response exits 1 for `DENY` and
-  3 for `ASK`, so set `"failClosed": true` on every permission hook.
+  `"failClosed": true`. HyoDo now returns valid native permission responses
+  with exit 0; `"failClosed": true` remains necessary for startup failure,
+  crash, timeout, or empty output in enforce mode.
 - Exit 2 blocks the action.
 - Cursor also loads hooks from `~/.claude/settings.json` (and from a trusted
   project's `.claude/settings*.json`), so Claude Code hooks can run inside
   Cursor too.
+
+The installed Cursor 3.32.25 schema and response merger were also inspected
+read-only on 2026-12-14. They accept message-only permission-hook responses
+without adding an allow, deny, or ask. This is source inspection, not live
+enforcement evidence; the version and bundle hash are in the
+[verification receipt](./research/HOST_WRAPPER_CONTRACT_2026-12-14.md).
 
 ## Live-canary rule
 
@@ -111,14 +130,13 @@ remain `UNOBSERVED`.
 
 | Host | `live_canary` | Receipt |
 | --- | --- | --- |
-| Codex | `UNOBSERVED` | No current receipt; adapter fixtures only |
-| Cursor | `OBSERVED` | [Cursor desktop 3.32.24, `preToolUse` for `Read`](./research/CURSOR_LIVE_CANARY_2026-12-01.md) |
+| Codex 0.154.0 | Historical recording `OBSERVED` | [Manual hook recording canary](./research/CODEX_LIVE_CANARY_2026-09-10.md); no enforcement claim |
+| Cursor 3.32.24 | One allowed Read `OBSERVED` | [Desktop `preToolUse` receipt](./research/CURSOR_LIVE_CANARY_2026-12-01.md); denial/failure not exercised |
+| Current candidate on either host | `UNOBSERVED` | Wrapper tests and installed-source inspection do not establish a new callback |
 
-The current checkout has no receipt proving that an installed Codex emitted
-through HyoDo. The native adapter remains built and can be exercised with
-`hyodo event record --hook codex`, but synthetic or manually fed payloads do
-not promote `live_canary` to `OBSERVED`. The wiring was written by hand in
-the past; `hyodo connect` has no installer for either host.
+Synthetic or manually fed payloads do not promote the current candidate's
+`live_canary` to `OBSERVED`. The historical wiring was written by hand;
+`hyodo connect` has no installer for either Cursor or Codex.
 
 ## Installing a hook is not observing one
 

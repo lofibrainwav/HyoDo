@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import parse_qs, urlsplit
 
 import typer
@@ -168,9 +168,15 @@ from hyodo.gates import (
 from hyodo.graph_export import build_graph_export
 from hyodo.graph_view import build_actor_rings
 from hyodo.host_adapters.codex import map_codex_hook_payload
-from hyodo.host_adapters.codex_response import map_codex_permission_response
+from hyodo.host_adapters.codex_response import (
+    CODEX_PERMISSION_EVENTS,
+    map_codex_permission_response,
+)
 from hyodo.host_adapters.cursor import map_cursor_hook_payload
-from hyodo.host_adapters.cursor_response import map_cursor_permission_response
+from hyodo.host_adapters.cursor_response import (
+    CURSOR_PERMISSION_EVENTS,
+    map_cursor_permission_response,
+)
 from hyodo.identity import build_runtime_identity, write_runtime_identity
 from hyodo.input_snapshot import git_input_digest
 from hyodo.lens_evidence import emit_lens_evidence
@@ -6043,6 +6049,54 @@ def policy_trust_show(
     raise typer.Exit(payload["exit_code"])
 
 
+def _native_shadow_policy_response(
+    hook: str | None, decision: str, reason: str | None
+) -> dict[str, Any]:
+    """Report a shadow result without granting, denying, or rewriting a tool call."""
+    message = f"[SHADOW, not blocking] HYODO {decision}: {reason or 'policy evaluated'}."
+    # Codex documents systemMessage without a permission decision. Cursor's
+    # permission schemas accept message-only objects; its response merger only
+    # combines permission fields that are present. Do not substitute ALLOW:
+    # observing a policy must not decide a host approval request.
+    if hook == "codex":
+        return {"systemMessage": message}
+    return {"user_message": message, "agent_message": message}
+
+
+def _policy_check_unobserved(
+    verdict_state: dict[str, Any],
+    reason: str,
+    *,
+    hook: str | None,
+    shadow: bool,
+    native_response: bool,
+    json_output: bool,
+) -> NoReturn:
+    """Keep all handled input failures on the same explicit hook contract."""
+    exit_code = 0 if shadow else 2
+    verdict_state.update(decision="UNOBSERVED", detail=reason)
+    if json_output:
+        payload = (
+            _native_shadow_policy_response(hook, "UNOBSERVED", reason)
+            if native_response and shadow
+            else {
+                "decision": "UNOBSERVED",
+                "rule_id": None,
+                "reason": reason,
+                "exit_code": exit_code,
+                "shadow": shadow,
+            }
+        )
+        verdict_state["json_payload"] = payload
+    else:
+        console.print(f"UNOBSERVED: {reason}; policy not evaluated.", markup=False)
+    if hook is not None or shadow:
+        prefix = "[SHADOW, not blocking] " if shadow else ""
+        # In particular, Codex needs a stderr reason with its blocking exit 2.
+        typer.echo(f"{prefix}HYODO UNOBSERVED: {reason}.", err=True)
+    raise typer.Exit(exit_code)
+
+
 @policy_app.command("check")
 def policy_check(
     file: str | None = typer.Option(
@@ -6100,9 +6154,9 @@ def policy_check(
     Exit codes: 0 ALLOW · 1 DENY · 2 UNOBSERVED · 3 ASK.
     ASK requires an operator decision. ``--shadow`` forces exit 0 regardless
     of the decision (the decision itself is still printed/returned, never
-    hidden). ``--hook codex --native-response`` exits 0 once it writes the
-    Codex envelope, because Codex enforces a deny only on exit 0; the
-    decision is carried by the envelope. Does not write the ledger (use
+    hidden). ``--native-response`` exits 0 once it writes a Cursor or Codex
+    envelope; the decision is carried by the envelope. Native shadow mode
+    emits a message without a permission decision. Does not write the ledger (use
     ``hyodo event record --policy`` for that).
     """
 
@@ -6129,20 +6183,14 @@ def policy_check(
         file_path = Path(file) if file else None
         data, err = _load_event_payload(file_path, stdin_flag)
         if err is not None:
-            if json_output:
-                verdict_state["json_payload"] = {
-                    "decision": "UNOBSERVED",
-                    "rule_id": None,
-                    "reason": err,
-                    "exit_code": 2,
-                }
-            else:
-                console.print(f"[red]Cannot load event: {err}[/red]")
-                console.print("[yellow]This is not a validation pass.[/yellow]")
-            if native_response and hook == "codex":
-                # Codex requires a stderr reason to enforce a blocking exit 2.
-                typer.echo(f"HYODO UNOBSERVED: cannot load hook input ({err}).", err=True)
-            raise typer.Exit(2)
+            _policy_check_unobserved(
+                verdict_state,
+                err,
+                hook=hook,
+                shadow=shadow,
+                native_response=native_response,
+                json_output=json_output,
+            )
 
         native_event_name: str | None = None
         if hook is not None:
@@ -6163,41 +6211,43 @@ def policy_check(
                 native_event_name = data.get("hook_event_name")
             mapped, map_err = _map_hook_payload(data, root_path, hook, explicit_root=explicit_root)
             if mapped is None:
-                mapping_exit = 0 if shadow else 2
-                if json_output:
-                    verdict_state["json_payload"] = {
-                        "decision": "UNOBSERVED",
-                        "rule_id": None,
-                        "reason": map_err,
-                        "exit_code": mapping_exit,
-                        "shadow": shadow,
-                    }
-                else:
-                    console.print(f"[red]Cannot map {hook} hook payload: {map_err}[/red]")
-                stderr_prefix = "[SHADOW, not blocking] " if shadow else ""
-                typer.echo(
-                    f"{stderr_prefix}HYODO UNOBSERVED: malformed hook payload; treating as "
-                    "blocked, not allowed.",
-                    err=True,
+                _policy_check_unobserved(
+                    verdict_state,
+                    map_err or "unmappable_hook_payload",
+                    hook=hook,
+                    shadow=shadow,
+                    native_response=native_response,
+                    json_output=json_output,
                 )
-                raise typer.Exit(mapping_exit)
+            if native_response:
+                permission_events = (
+                    CURSOR_PERMISSION_EVENTS if hook == "cursor" else CODEX_PERMISSION_EVENTS
+                )
+                if (
+                    not isinstance(native_event_name, str)
+                    or native_event_name not in permission_events
+                ):
+                    _policy_check_unobserved(
+                        verdict_state,
+                        "unsupported_native_permission_event",
+                        hook=hook,
+                        shadow=shadow,
+                        native_response=native_response,
+                        json_output=json_output,
+                    )
             data = mapped.raw
             root_path = mapped.root
 
         ok, reasons, normalized = validate_event(data)
         if not ok or normalized is None:
-            if json_output:
-                verdict_state["json_payload"] = {
-                    "decision": "UNOBSERVED",
-                    "rule_id": None,
-                    "reason": ";".join(reasons),
-                    "exit_code": 2,
-                }
-            else:
-                console.print("[red]INVALID event — policy not evaluated.[/red]")
-                for reason in reasons:
-                    console.print(f"  - {reason}")
-            raise typer.Exit(2)
+            _policy_check_unobserved(
+                verdict_state,
+                ";".join(reasons) or "invalid_event",
+                hook=hook,
+                shadow=shadow,
+                native_response=native_response,
+                json_output=json_output,
+            )
 
         policy_path = (
             Path(config).resolve() if config else (root_path / POLICY_RELATIVE_PATH).resolve()
@@ -6261,9 +6311,15 @@ def policy_check(
         final_exit_code = 0 if shadow else hook_exit_code
         if json_output:
             if native_response:
-                if not isinstance(native_event_name, str):
-                    raise typer.BadParameter("Cursor payload is missing hook_event_name")
-                if hook == "cursor":
+                # The event was checked before policy evaluation. Both hosts
+                # consume a successful native envelope on exit 0; exits 1/3
+                # are hook failures, not native DENY/ASK responses.
+                assert isinstance(native_event_name, str)
+                if shadow:
+                    payload = _native_shadow_policy_response(
+                        hook, decision.decision, decision.reason
+                    )
+                elif hook == "cursor":
                     payload = map_cursor_permission_response(
                         decision,
                         event_name=native_event_name,
@@ -6273,11 +6329,7 @@ def policy_check(
                         decision,
                         event_name=native_event_name,
                     )
-                    # Codex reads a non-zero exit (other than exit 2 with a
-                    # stderr reason) as a hook failure and runs the tool. The
-                    # verdict lives in the envelope (DENY/ASK/UNOBSERVED ->
-                    # deny), so a written Codex envelope always exits 0.
-                    final_exit_code = 0
+                final_exit_code = 0
             else:
                 payload = decision.as_dict()
                 payload["exit_code"] = final_exit_code

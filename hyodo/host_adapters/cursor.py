@@ -42,6 +42,8 @@ def map_cursor_hook_payload(
     """
     if isinstance(payload, dict):
         event_name = payload.get("hook_event_name")
+        if "hook_event_name" in payload and not isinstance(event_name, str):
+            return None, "invalid_field:hook_event_name"
         if event_name in {"subagentStart", "subagentStop", "sessionStart", "sessionEnd"}:
             return None, "unsupported_lifecycle_event:v1_schema"
         if isinstance(event_name, str):
