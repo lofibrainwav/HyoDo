@@ -117,10 +117,12 @@ def _nested_bare(root_fd: int) -> tuple[list[dict[str, str]], dict[str, Any]]:
     coverage: dict[str, Any] = {"entries_observed": 0, "complete": True, "gaps": []}
 
     def gap(reason: str) -> None:
+        """Record a bounded traversal observation gap without changing the tree."""
         coverage["complete"] = False
         coverage["gaps"].append(reason)
 
     def visit(directory_fd: int, relative: str, depth: int) -> None:
+        """Visit one pinned directory with at most one open child at a time."""
         try:
             kinds: dict[str, int] = {}
             with os.scandir(directory_fd) as entries:
@@ -336,6 +338,7 @@ def render_preflight_md(result: dict[str, Any]) -> str:
     """Render only normalized observations; never raw configuration values."""
 
     def escape_path(value: str) -> str:
+        """Render filesystem names as literal text rather than report markup."""
         visible = json.dumps(value, ensure_ascii=True)[1:-1]
         return re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", visible)
 

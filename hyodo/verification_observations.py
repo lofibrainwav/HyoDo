@@ -32,27 +32,37 @@ Verdict = Literal["PASS", "BLOCK", "UNOBSERVED"]
 
 
 class ArtifactReference(TypedDict):
+    """A root-relative artifact path and the exact SHA-256 of its bytes."""
+
     path: str
     sha256: str
 
 
 class CheckReference(TypedDict):
+    """A unique check identifier linked to one original observation artifact."""
+
     check_id: str
     source: ArtifactReference
 
 
 class VerificationObservations(TypedDict):
+    """The host-selected check references for one exact candidate."""
+
     schema_version: str
     exact_artifact_sha: str
     checks: list[CheckReference]
 
 
 class CheckProvenance(TypedDict):
+    """Reported test authorship and the original baseline artifact reference."""
+
     authorship: Literal["HUMAN", "AI", "MIXED", "UNOBSERVED"]
     baseline: ArtifactReference | Literal["UNOBSERVED"]
 
 
 class CheckResult(TypedDict):
+    """Reported command outcome and observed test counts."""
+
     command: list[str]
     exit_code: int
     passed: int
@@ -61,6 +71,8 @@ class CheckResult(TypedDict):
 
 
 class CheckObservation(TypedDict):
+    """One original host report with evaluator, provenance, and result fields."""
+
     schema_version: str
     check_id: str
     exact_artifact_sha: str
@@ -70,6 +82,8 @@ class CheckObservation(TypedDict):
 
 
 class CheckSummary(TypedDict):
+    """Normalized findings for an individual original check artifact."""
+
     check_id: str
     verdict: Verdict
     source_sha256: str
@@ -82,6 +96,8 @@ class CheckSummary(TypedDict):
 
 
 class VerificationSummary(TypedDict):
+    """Aggregate host-reported findings and their remaining trust limitations."""
+
     schema_version: str
     scope: Literal["HOST_REPORTED"]
     verdict: Verdict
