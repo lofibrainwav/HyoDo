@@ -228,3 +228,17 @@ def test_gitlink_is_unobserved_without_entering_submodule(tmp_path: Path) -> Non
         check=True,
     )
     assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
+
+
+def test_nonempty_unicode_whitespace_filter_is_not_treated_as_disabled(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "filter.canary.clean", chr(0xA0)], check=True
+    )
+    (tmp_path / ".git/info/attributes").write_text("x filter=canary\n")
+    (tmp_path / "x").write_text("modified tracked bytes")
+    assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"

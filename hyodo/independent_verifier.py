@@ -81,7 +81,7 @@ def _status_without_repository_programs(root: Path) -> str | None:
         match = re.fullmatch(r"filter\.(.+)\.(?:clean|process)", key)
         if not separator or match is None:
             return None
-        if value.strip():
+        if value:
             filters.add(match.group(1))
     paths: list[str] = []
     for entry in staged.split("\0"):
