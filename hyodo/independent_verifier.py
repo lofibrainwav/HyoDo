@@ -14,6 +14,7 @@ from typing import Any
 
 from hyodo.nameplate import UNOBSERVED, validate_nameplate_for_artifact
 from hyodo.provenance import clean_git_env
+from hyodo.verification_observations import assess_verification_observations
 
 INDEPENDENT_VERIFIER_SCHEMA_VERSION = "hyodo.independent-verifier/v1"
 VERDICTS = frozenset({"PASS", "BLOCK", "UNOBSERVED"})
@@ -62,11 +63,15 @@ def verify_exact_candidate(
     verifier_nameplate: Mapping[str, Any],
     evidence: Mapping[str, Any],
     observed_at: str | None = None,
+    artifact_root: Path | None = None,
 ) -> dict[str, Any]:
     """Return a blind, read-only attestation for one exact candidate SHA.
 
     ``evidence`` is supplied by the harness and must not contain a builder
     verdict or authority claim. The verifier never accepts either as input.
+    An optional ``verification`` block is consumed against original artifacts
+    under the host-selected ``artifact_root``. Opaque legacy evidence retains
+    its contract-only meaning; it cannot establish successful check execution.
     """
     observed = observe_candidate(root)
     reasons: list[str] = []
@@ -96,6 +101,8 @@ def verify_exact_candidate(
         reasons.append("verification_evidence_unobserved")
     elif _contains_forbidden_input(evidence):
         reasons.append("authority_or_builder_input_forbidden")
+    if isinstance(evidence, Mapping) and "verification_summary" in evidence:
+        reasons.append("verification_summary_reserved")
 
     unobserved_reasons = {
         "candidate_head_unobserved",
@@ -110,6 +117,26 @@ def verify_exact_candidate(
         verdict = "BLOCK"
     else:
         verdict = "PASS"
+    output_evidence = dict(evidence) if isinstance(evidence, Mapping) else {}
+    observation_residuals: list[str] = []
+    if "verification" in output_evidence and "verification_summary" not in output_evidence:
+        summary = assess_verification_observations(
+            output_evidence["verification"],
+            expected_artifact_sha=expected_artifact_sha,
+            verifier_nameplate=normalized or verifier_nameplate,
+            artifact_root=artifact_root,
+        )
+        output_evidence["verification_summary"] = summary
+        reasons.extend(summary["reasons"])
+        observation_residuals.extend(summary["residuals"])
+        # A reported failure must remain a block even when provenance is unknown.
+        if summary["verdict"] == "BLOCK":
+            verdict = "BLOCK"
+        elif summary["verdict"] == "UNOBSERVED" and verdict != "BLOCK":
+            verdict = "UNOBSERVED"
+    else:
+        observation_residuals.append("verification_observations_unobserved")
+
     return {
         "schema_version": INDEPENDENT_VERIFIER_SCHEMA_VERSION,
         "verdict": verdict,
@@ -117,8 +144,12 @@ def verify_exact_candidate(
         "target": {"exact_artifact_sha": expected_artifact_sha},
         "observed": observed,
         "verifier_nameplate": dict(normalized or verifier_nameplate),
-        "evidence": dict(evidence) if isinstance(evidence, Mapping) else {},
-        "residuals": [*reasons, "process_credential_isolation_unproven"],
+        "evidence": output_evidence,
+        "residuals": [
+            *reasons,
+            "process_credential_isolation_unproven",
+            *observation_residuals,
+        ],
         "observed_at": observed_at or datetime.now(timezone.utc).isoformat(),
     }
 
