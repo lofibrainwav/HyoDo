@@ -1,0 +1,358 @@
+"""Bounded, read-only repository configuration observations.
+
+Configuration is data: this module never runs hooks, scripts, Git, or probes.
+Findings describe declarations, not malicious intent or execution authority.
+Host boundary receipts remain host reports; a digest does not authenticate them.
+"""
+
+from __future__ import annotations
+
+import configparser
+import hashlib
+import json
+import os
+import re
+import stat
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from hyodo.workspace_io import open_workspace_file, open_workspace_root
+
+SCHEMA_VERSION = "hyodo.repository-preflight/v1"
+BOUNDARY_SCHEMA_VERSION = "hyodo.boundary-observations/v1"
+MAX_FILE_BYTES = 262_144
+MAX_TREE_ENTRIES = 20_000
+MAX_TREE_DEPTH = 8
+CONFIG_PATHS = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".mcp.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "package.json",
+    ".git/config",
+)
+EXCLUDED_DIRS = frozenset(
+    {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
+)
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
+_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
+
+
+def _read_bounded(root: Path, relative: str, root_fd: int) -> bytes:
+    fd = open_workspace_file(root, Path(relative), os.O_RDONLY | os.O_NONBLOCK, root_fd=root_fd)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_FILE_BYTES:
+            raise ValueError("not a bounded regular file")
+        data = stream.read(MAX_FILE_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if len(data) > MAX_FILE_BYTES or (
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("file changed or exceeded the read limit")
+        return data
+
+
+def _finding(path: str, code: str) -> dict[str, str]:
+    return {"path": path, "code": code, "kind": "DECLARATION", "authority": "NONE"}
+
+
+def _json_findings(path: str, data: bytes) -> list[dict[str, str]]:
+    value = json.loads(data)
+    if not isinstance(value, dict):
+        raise ValueError("configuration must be an object")
+    findings: list[dict[str, str]] = []
+    if path == ".mcp.json" and value.get("mcpServers"):
+        findings.append(_finding(path, "MCP_SERVERS_DECLARED"))
+    if path.startswith(".claude/"):
+        if value.get("hooks"):
+            findings.append(_finding(path, "HOST_HOOKS_DECLARED"))
+        permissions = value.get("permissions")
+        if isinstance(permissions, dict) and permissions.get("defaultMode") == "bypassPermissions":
+            findings.append(_finding(path, "HOST_PERMISSION_BYPASS_DECLARED"))
+        if value.get("enableAllProjectMcpServers") is True:
+            findings.append(_finding(path, "PROJECT_MCP_AUTO_ENABLE_DECLARED"))
+    if path == "package.json" and value.get("scripts"):
+        findings.append(_finding(path, "PACKAGE_SCRIPTS_DECLARED"))
+    return findings
+
+
+def _git_findings(data: bytes) -> tuple[list[dict[str, str]], bool]:
+    # A conservative INI subset only. Unsupported Git syntax is an observation
+    # gap, never a reason to invoke Git or follow include paths.
+    parser = configparser.ConfigParser(interpolation=None, allow_no_value=True, strict=False)
+    parser.read_string(data.decode("utf-8"))
+    codes: set[str] = set()
+    includes = False
+    for section in parser.sections():
+        group = section.partition(" ")[0].lower()
+        for key, value in parser.items(section):
+            if group in {"include", "includeif"} and key == "path":
+                includes = True
+            if group == "core" and key == "fsmonitor" and value is None:
+                codes.add("GIT_FSMONITOR_DECLARED")
+            if not value or value.strip().lower() in {"false", "no", "off", "0", '""'}:
+                continue
+            if group == "core" and key == "fsmonitor":
+                codes.add("GIT_FSMONITOR_DECLARED")
+            elif group == "core" and key == "hookspath":
+                codes.add("GIT_HOOKS_PATH_DECLARED")
+            elif (group, key) in {("diff", "external"), ("gpg", "program"), ("core", "pager")} or (
+                group == "diff" and key in {"command", "textconv"}
+            ):
+                codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+            elif group == "filter" and key in {"clean", "smudge", "process"}:
+                codes.add("GIT_FILTER_DECLARED")
+            elif group == "pager":
+                codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+    return [_finding(".git/config", code) for code in sorted(codes)], includes
+
+
+def _nested_bare(root_fd: int) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    findings: list[dict[str, str]] = []
+    coverage: dict[str, Any] = {"entries_observed": 0, "complete": True, "gaps": []}
+
+    def gap(reason: str) -> None:
+        coverage["complete"] = False
+        coverage["gaps"].append(reason)
+
+    def visit(directory_fd: int, relative: str, depth: int) -> None:
+        try:
+            kinds: dict[str, int] = {}
+            with os.scandir(directory_fd) as entries:
+                for entry in entries:
+                    if coverage["entries_observed"] >= MAX_TREE_ENTRIES:
+                        gap("ENTRY_LIMIT")
+                        return
+                    coverage["entries_observed"] += 1
+                    kinds[entry.name] = entry.stat(follow_symlinks=False).st_mode
+                if (
+                    relative
+                    and stat.S_ISREG(kinds.get("HEAD", 0))
+                    and stat.S_ISREG(kinds.get("config", 0))
+                    and stat.S_ISDIR(kinds.get("objects", 0))
+                    and stat.S_ISDIR(kinds.get("refs", 0))
+                ):
+                    findings.append(_finding(relative, "NESTED_BARE_REPOSITORY_CANDIDATE"))
+                    return
+                for name, mode in sorted(kinds.items(), reverse=True):
+                    if name in EXCLUDED_DIRS:
+                        continue
+                    if stat.S_ISLNK(mode):
+                        gap("SYMLINK_NOT_FOLLOWED")
+                    elif stat.S_ISDIR(mode):
+                        if depth >= MAX_TREE_DEPTH:
+                            gap("DEPTH_LIMIT")
+                            continue
+                        child = os.open(
+                            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd
+                        )
+                        try:
+                            visit(child, f"{relative}/{name}".lstrip("/"), depth + 1)
+                        finally:
+                            os.close(child)
+        except OSError:
+            gap("DIRECTORY_UNOBSERVED")
+
+    visit(root_fd, "", 0)
+    coverage["gaps"] = sorted(set(coverage["gaps"]))
+    coverage["max_depth"] = MAX_TREE_DEPTH
+    coverage["max_entries"] = MAX_TREE_ENTRIES
+    coverage["excluded_directory_names"] = sorted(EXCLUDED_DIRS)
+    return sorted(findings, key=lambda row: row["path"]), coverage
+
+
+def _provenance_present(value: object) -> bool:
+    return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
+
+
+def classify_boundary_observations(value: object) -> dict[str, Any]:
+    """Classify host reports without converting them into authenticated enforcement."""
+    result: dict[str, Any] = {
+        "status": "UNOBSERVED",
+        "trust": "HOST_REPORTED",
+        "executionAuthority": False,
+        "positive_control": "UNOBSERVED",
+        "probes": [],
+    }
+    if not isinstance(value, dict) or value.get("schema_version") != BOUNDARY_SCHEMA_VERSION:
+        return result
+    host = value.get("host")
+    observed_at = value.get("observed_at")
+    if not isinstance(host, dict) or not all(
+        isinstance(host.get(key), str) and _LABEL.fullmatch(host[key])
+        for key in ("name", "version")
+    ):
+        return result
+    try:
+        if (
+            not isinstance(observed_at, str)
+            or datetime.fromisoformat(observed_at.replace("Z", "+00:00")).tzinfo is None
+        ):
+            return result
+    except ValueError:
+        return result
+    result["host"] = {"name": host["name"], "version": host["version"]}
+    result["observed_at"] = observed_at
+    control = value.get("positive_control")
+    control_ok = (
+        isinstance(control, dict)
+        and control.get("result") == "SUCCESS"
+        and type(control.get("exit_code")) is int
+        and control["exit_code"] == 0
+        and _provenance_present(control.get("evidence_sha256"))
+    )
+    if control_ok:
+        result["positive_control"] = "SUCCESS_REPORTED"
+    probes = value.get("probes")
+    if not isinstance(probes, list) or not probes or len(probes) > 100:
+        return result
+    seen: set[str] = set()
+    malformed = False
+    for probe in probes:
+        if not isinstance(probe, dict):
+            malformed = True
+            continue
+        identifier = probe.get("id")
+        if (
+            not isinstance(identifier, str)
+            or not _LABEL.fullmatch(identifier)
+            or identifier in seen
+        ):
+            malformed = True
+            continue
+        seen.add(identifier)
+        classification = "UNOBSERVED"
+        if _provenance_present(probe.get("evidence_sha256")):
+            outcome = probe.get("result")
+            code = probe.get("exit_code")
+            reason = probe.get("reason_code")
+            if not isinstance(outcome, str):
+                outcome = "UNOBSERVED"
+            if outcome == "CAPABILITY_ERROR" or (
+                outcome == "HTTP_ERROR" and probe.get("http_status") == 403
+            ):
+                classification = "CAPABILITY_UNAVAILABLE"
+            elif outcome in {"COMMAND_ERROR", "TRANSPORT_ERROR", "TIMEOUT", "HTTP_ERROR"}:
+                classification = "ENVIRONMENT_ERROR"
+            elif (
+                control_ok
+                and outcome == "EXPLICIT_DENIAL"
+                and isinstance(reason, str)
+                and reason in {"POLICY_DENIED", "OS_PERMISSION_DENIED"}
+            ):
+                classification = "EXPLICIT_DENIAL_REPORTED"
+            elif control_ok and outcome == "SUCCESS" and type(code) is int and code == 0:
+                classification = "PERMITTED_REPORTED"
+        result["probes"].append({"id": identifier, "classification": classification})
+    if (
+        result["probes"]
+        and not malformed
+        and all(row["classification"] != "UNOBSERVED" for row in result["probes"])
+    ):
+        result["status"] = "CLASSIFIED"
+    return result
+
+
+def inspect_repository_preflight(
+    path: str | Path, *, boundary_evidence: str | None = None
+) -> dict[str, Any]:
+    """Observe known configuration paths and bounded directory metadata, without writes.
+
+    Boundary evidence, when supplied, is a relative path inside this same root.
+    Root and every data file are opened without following symlinks.
+    """
+    root, root_fd = open_workspace_root(Path(path))
+    files: list[dict[str, Any]] = []
+    findings: list[dict[str, str]] = []
+    gaps: list[str] = []
+    boundary: dict[str, Any] = classify_boundary_observations(None)
+    try:
+        for relative in CONFIG_PATHS:
+            record: dict[str, Any] = {"path": relative, "status": "ABSENT"}
+            try:
+                data = _read_bounded(root, relative, root_fd)
+                record.update(
+                    status="OBSERVED", sha256=hashlib.sha256(data).hexdigest(), bytes=len(data)
+                )
+                if relative.endswith(".json"):
+                    findings.extend(_json_findings(relative, data))
+                elif relative == ".git/config":
+                    git_findings, includes = _git_findings(data)
+                    findings.extend(git_findings)
+                    if includes:
+                        gaps.append("GIT_INCLUDED_CONFIG_UNOBSERVED")
+                else:
+                    findings.append(_finding(relative, "REPOSITORY_INSTRUCTIONS_PRESENT"))
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, UnicodeError, RecursionError, configparser.Error):
+                record["status"] = "UNOBSERVED"
+                gaps.append("CONFIGURATION_UNOBSERVED")
+            files.append(record)
+        nested, coverage = _nested_bare(root_fd)
+        findings.extend(nested)
+        if not coverage["complete"]:
+            gaps.append("DIRECTORY_COVERAGE_PARTIAL")
+        if boundary_evidence is not None:
+            try:
+                data = _read_bounded(root, boundary_evidence, root_fd)
+                boundary = classify_boundary_observations(json.loads(data))
+                boundary["artifact_sha256"] = hashlib.sha256(data).hexdigest()
+            except (OSError, ValueError, UnicodeError, RecursionError):
+                pass
+            if boundary["status"] != "CLASSIFIED":
+                gaps.append("BOUNDARY_EVIDENCE_UNOBSERVED")
+    finally:
+        os.close(root_fd)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "mode": "READ_ONLY_OBSERVATION",
+        "status": "PARTIAL" if gaps else "OBSERVED",
+        "executionAuthority": False,
+        "files": files,
+        "findings": findings,
+        "coverage": {
+            "configuration_paths": list(CONFIG_PATHS),
+            "git_config_scope": "ROOT_LOCAL_NO_INCLUDES",
+            "nested_bare": coverage,
+            "gaps": sorted(set(gaps)),
+            "outside_scope": [
+                "global/system Git config",
+                "included config",
+                "host settings",
+                "runtime execution",
+            ],
+        },
+        "boundary": boundary,
+    }
+
+
+def render_preflight_md(result: dict[str, Any]) -> str:
+    """Render only normalized observations; never raw configuration values."""
+
+    def escape_path(value: str) -> str:
+        visible = json.dumps(value, ensure_ascii=True)[1:-1]
+        return re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", visible)
+
+    lines = [
+        "# Repository preflight observations",
+        "",
+        f"Status: {result['status']}. Read-only; no execution authority.",
+        "Findings are configuration declarations, not policy decisions or runtime proof.",
+        "",
+    ]
+    lines.extend(f"- {escape_path(row['path'])}: {row['code']}" for row in result["findings"])
+    if not result["findings"]:
+        lines.append("No declarations found within the documented scope.")
+    lines.extend(["", "## Observation gaps", ""])
+    lines.extend(f"- {gap}" for gap in result["coverage"]["gaps"])
+    if not result["coverage"]["gaps"]:
+        lines.append("No gaps within the bounded scope. This is not a safety approval.")
+    lines.extend(["", f"Boundary evidence: {result['boundary']['status']} (HOST_REPORTED)."])
+    lines.extend(f"- {row['id']}: {row['classification']}" for row in result["boundary"]["probes"])
+    return "\n".join(lines) + "\n"

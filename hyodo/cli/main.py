@@ -3843,8 +3843,22 @@ def inspect_cmd(
     root: str = typer.Option(
         ".", "--root", help="Base directory that manifest paths are reported relative to"
     ),
+    preflight: bool = typer.Option(
+        False,
+        "--preflight",
+        help="Read bounded repository configuration observations without writing manifests",
+    ),
+    boundary_evidence: str | None = typer.Option(
+        None,
+        "--boundary-evidence",
+        help="Root-relative host boundary receipt; requires --preflight",
+    ),
 ):
     """
+    With --preflight, report bounded read-only configuration observations without
+    writing manifests. Exit 0 means observed scope; exit 2 means observation gaps.
+    Neither exit code grants authority or proves runtime enforcement.
+
     Absorb a directory into `.hyodo/folder-manifest.json` and `.hyodo/chunks-manifest.json`.
 
     Read-only field-deployment inventory: every file is digested (or explicitly
@@ -3868,6 +3882,29 @@ def inspect_cmd(
     if report not in ("md", "json"):
         console.print(f"[red]Invalid --report value: {report!r} (expected md or json)[/red]")
         raise typer.Exit(1)
+
+    if boundary_evidence is not None and not preflight:
+        typer.echo("--boundary-evidence requires --preflight", err=True)
+        raise typer.Exit(1)
+    if preflight:
+        from hyodo.repository_preflight import inspect_repository_preflight, render_preflight_md
+
+        if ignore or remote_inventory or root != ".":
+            typer.echo(
+                "--preflight does not accept --ignore, --remote-inventory, or --root", err=True
+            )
+            raise typer.Exit(1)
+        try:
+            observations = inspect_repository_preflight(path, boundary_evidence=boundary_evidence)
+        except (OSError, ValueError):
+            typer.echo("Preflight root could not be observed without following links", err=True)
+            raise typer.Exit(2) from None
+        typer.echo(
+            json.dumps(observations, indent=2, sort_keys=True)
+            if report == "json"
+            else render_preflight_md(observations)
+        )
+        raise typer.Exit(0 if observations["status"] == "OBSERVED" else 2)
 
     root_path = Path(root)
 
