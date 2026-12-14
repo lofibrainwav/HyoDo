@@ -152,3 +152,22 @@ def test_dirty_candidate_is_blocked_without_modifying_other_work(tmp_path: Path)
     assert git_before == subprocess.check_output(
         ["git", "-C", str(tmp_path), "status", "--porcelain"]
     )
+
+
+def test_candidate_observation_never_runs_repository_fsmonitor(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    marker = tmp_path / "fsmonitor-executed"
+    hook = tmp_path / ".git" / "observer-hook"
+    hook.write_text('#!/bin/sh\nprintf invoked > "' + str(marker) + '"\n')
+    hook.chmod(0o700)
+    subprocess.run(["git", "-C", str(tmp_path), "config", "core.fsmonitor", str(hook)], check=True)
+    index = tmp_path / ".git" / "index"
+    before = index.read_bytes()
+    observed = observe_candidate(tmp_path)
+    assert observed["worktree"] == "CLEAN"
+    assert not marker.exists()
+    assert index.read_bytes() == before

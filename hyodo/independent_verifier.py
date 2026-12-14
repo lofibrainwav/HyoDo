@@ -24,7 +24,7 @@ def _git(root: Path, *args: str) -> str | None:
     """Run a read-only git query and return stdout, or None when unobserved."""
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), *args],
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
             check=True,
             capture_output=True,
             text=True,

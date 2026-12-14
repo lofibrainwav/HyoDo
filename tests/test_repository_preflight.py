@@ -307,3 +307,23 @@ def test_markdown_does_not_interpret_untrusted_paths_as_report_instructions(tmp_
     assert "\n# Safety approval: PASS" not in report
     assert "[click](" not in report
     assert "\\# Safety approval: PASS" in report
+
+
+@pytest.mark.parametrize("target", [".mcp.json", "boundary.json"])
+def test_decoder_recursion_failure_remains_an_observation_gap(tmp_path, monkeypatch, target):
+    root = _root(tmp_path)
+    (root / target).write_text("{}")
+
+    def rejected_depth(*args, **kwargs):
+        raise RecursionError("decoder nesting limit")
+
+    monkeypatch.setattr(preflight.json, "loads", rejected_depth)
+    result = preflight.inspect_repository_preflight(
+        root, boundary_evidence=target if target == "boundary.json" else None
+    )
+    assert result["status"] == "PARTIAL"
+    assert result["executionAuthority"] is False
+    expected = (
+        "BOUNDARY_EVIDENCE_UNOBSERVED" if target == "boundary.json" else "CONFIGURATION_UNOBSERVED"
+    )
+    assert expected in result["coverage"]["gaps"]
