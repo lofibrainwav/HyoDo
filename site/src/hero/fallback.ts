@@ -10,9 +10,10 @@ export interface AnimateDecision {
 async function hasWebGPUAdapter(): Promise<boolean> {
 	try {
 		const gpu = (navigator as Navigator & {
-			gpu?: { requestAdapter?: () => Promise<unknown> };
+			gpu?: { requestAdapter?: (options: { featureLevel: 'compatibility' }) => Promise<unknown> };
 		}).gpu;
-		return Boolean(await gpu?.requestAdapter?.());
+		// Match Three's WebGPU backend so compatibility-only adapters can animate.
+		return Boolean(await gpu?.requestAdapter?.({ featureLevel: 'compatibility' }));
 	} catch {
 		return false;
 	}

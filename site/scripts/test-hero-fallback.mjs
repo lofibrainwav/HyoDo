@@ -62,6 +62,15 @@ describe('hero capability fallback', () => {
     assert.equal((await shouldAnimate()).ok, true);
     assert.equal(state.contexts, 0);
   });
+  it('allows compatibility-only WebGPU when WebGL2 is unavailable', async () => {
+    const state = browser({ gpu: {
+      async requestAdapter(options) {
+        return options?.featureLevel === 'compatibility' ? {} : null;
+      },
+    }, gl: null });
+    assert.deepEqual(await shouldAnimate(), { ok: true, reason: 'ready' });
+    assert.equal(state.contexts, 0);
+  });
   it('uses WebGL when WebGPU has no adapter and releases the probe', async () => {
     const state = browser({ gpu: { async requestAdapter() { return null; } }, gl: true });
     assert.equal((await shouldAnimate()).ok, true);
