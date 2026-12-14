@@ -26,7 +26,7 @@ hyodo connect [<target>] [--write] [--yes] [--shadow] [--status] [--root PATH] [
 | `claude-code` | `.claude/settings.json`, `.hyodo/policy.toml` | Adds a `PreToolUse` hook (`hyodo policy check --stdin --hook claude-code`; in enforce mode the entry carries `"onFailure": "block"`) and a `PostToolUse` hook (`hyodo event record --stdin --hook claude-code`); also bootstraps a permissive starter `.hyodo/policy.toml` when none exists yet, so the hooks have something to evaluate from the first tool call |
 | `pre-commit` | `.pre-commit-config.yaml` | Adds the `hyodo-check` repo entry from this project's own `.pre-commit-hooks.yaml` |
 | `github-actions` | `.github/workflows/hyodo.yml` | A workflow calling the `.github/actions/hyodo` composite action |
-| `cursor` | — | Platform hook contract AVAILABLE; HyoDo adapter BUILT for native tool hooks. `connect` does not fabricate `.cursor/hooks.json`; live canary remains **UNOBSERVED** until an installed Cursor run emits a receipt. |
+| `cursor` | — | Platform hook contract AVAILABLE; HyoDo adapter BUILT for native tool hooks. `connect` does not fabricate `.cursor/hooks.json`. A historical receipt observes one allowed Read on Cursor 3.32.24; other versions, denial, and failure paths require their own receipt. |
 | `codex` | — | Platform hook contract AVAILABLE; HyoDo adapter BUILT for native `PreToolUse`/`PostToolUse`. `connect` writes nothing and reports `UNOBSERVED`. Live canary is **OBSERVED** for `codex-cli 0.154.0` by hand-written wiring (`docs/research/CODEX_LIVE_CANARY_2026-09-10.md`); that receipt describes a manual setup, not a `connect` target. |
 
 A dual-host `allowed_tools` copy file (Claude Code names plus Cursor/demo
@@ -43,22 +43,31 @@ Serialization is verified by fixtures; live host enforcement remains
 record`, and that canary did not observe a host honoring a returned decision.
 Later runs on codex-cli 0.172.0 did observe blocking (below).
 
-The native-response exit code differs by host:
+Both native-response modes exit 0 when they emit a valid permission envelope:
 
-- `--hook codex --native-response --json` exits 0 whenever it writes a valid
-  Codex envelope. The decision is in the JSON: `ALLOW` becomes `allow`;
-  `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex ignores the JSON of a
-  hook that exits non-zero; it treats such a hook as failed and runs the tool,
-  unless the exit is 2 with a reason on stderr (observed on codex-cli 0.172.0).
-  Input that is not JSON still exits 2 with no stderr reason (known gap).
-  This fixes the decision path only: on Codex a hook that fails to run
-  (missing binary, crash, timeout, untrusted hook) still lets the tool run,
-  and HyoDo cannot change that host behaviour.
-- `--hook cursor --native-response --json` keeps the plain policy exit codes
-  (0 `ALLOW`, 1 `DENY`, 2 `UNOBSERVED`, 3 `ASK`). Read from Cursor's bundled
-  code, not observed on a running host: Cursor treats a non-zero exit other
-  than 2 as a hook failure, so set `"failClosed": true` on the hook.
+- `--hook codex --native-response --json`: `ALLOW` becomes `allow`;
+  `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex consumes the
+  permission JSON on exit 0. Exit 2 with a stderr reason is its separate
+  blocking error path (observed on codex-cli 0.172.0).
+- `--hook cursor --native-response --json`: `ALLOW` becomes `allow`;
+  `DENY` and `UNOBSERVED` become `deny`. `ASK` becomes `deny` for
+  `preToolUse`, whose current documented consumer does not enforce ask;
+  specialized command hooks keep their native `ask` response.
+- Malformed/unreadable input, invalid event types, and unsupported native
+  permission events exit 2 with a stderr reason. They do not become ALLOW
+  or an uncaught exception. A post-action event cannot grant pre-action
+  permission.
+- With `--shadow`, stdout is a message-only object and exit is 0, including
+  handled input errors. No permission or rewrite field is returned. The real
+  decision remains in the message; shadow does not substitute `allow`.
 - Without `--native-response`, the plain CLI exits 0/1/2/3 are unchanged.
+
+A hook that cannot start or is killed has no completed HyoDo response.
+Codex's own sandbox/approval policy remains necessary; Cursor's
+`"failClosed": true` handles hook-process failures in enforce mode.
+The [versioned verification receipt](./research/HOST_WRAPPER_CONTRACT_2026-12-14.md)
+separates CLI regression results, installed Cursor source inspection, and
+historical live canaries.
 
 What each host does when a hook fails, times out, or is not trusted is in
 [`HOST_ADAPTERS.md`](./HOST_ADAPTERS.md#host-enforcement-limits).
@@ -95,9 +104,11 @@ stamped `policy.shadow: true` in the ledger — but the hook **always exits 0**,
 so nothing is blocked. It's the on-ramp for trust level 0: the evidence graph
 fills in while the operator keeps working undisturbed.
 
-**The guarantee is unconditional**: shadow never returns a blocking exit
-code, even when the policy file is missing, unreadable/invalid, or the hook
-payload cannot be mapped, and even if the ledger append itself fails. Every
+For handled input, policy, mapping, validation, and ledger failures, shadow
+returns no blocking exit code. This includes missing/invalid policy, malformed
+JSON, invalid payload types, and a failed ledger append. A process that cannot
+start or is killed has no HyoDo response; the host's failure setting still
+applies. Every
 one of those cases still prints its diagnostic to stderr — prefixed
 `[SHADOW, not blocking]` — and, wherever an event exists to write it onto,
 records `policy.shadow: true` with `policy.decision: "UNOBSERVED"` and the

@@ -6,6 +6,7 @@ authorize, or turn a missing observation into a pass.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -14,24 +15,33 @@ from typing import Any
 
 from hyodo.nameplate import UNOBSERVED, validate_nameplate_for_artifact
 from hyodo.provenance import clean_git_env
+from hyodo.verification_observations import assess_verification_observations
 
 INDEPENDENT_VERIFIER_SCHEMA_VERSION = "hyodo.independent-verifier/v1"
 VERDICTS = frozenset({"PASS", "BLOCK", "UNOBSERVED"})
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(
+    root: Path, *args: str, input_text: str | None = None, empty_exit_one: bool = False
+) -> str | None:
     """Run a read-only git query and return stdout, or None when unobserved."""
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), *args],
-            check=True,
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
+            check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            input=input_text,
+            timeout=5,
             env=clean_git_env(),
         )
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout.strip()
+    if result.returncode == 1 and empty_exit_one:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def _contains_forbidden_input(value: Any) -> bool:
@@ -45,10 +55,66 @@ def _contains_forbidden_input(value: Any) -> bool:
     return False
 
 
+def _status_without_repository_programs(root: Path) -> str | None:
+    """Avoid status paths that may invoke clean/process filters or submodule Git.
+
+    Configuration and attributes are observations, not executable input. A
+    configured but unused global filter does not block an unrelated checkout.
+    This does not establish isolation from concurrent changes by another actor.
+    """
+    config = _git(
+        root,
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^filter\..*\.(clean|process)$",
+        empty_exit_one=True,
+    )
+    staged = _git(root, "ls-files", "--stage", "-z")
+    if config is None or staged is None:
+        return None
+    filters: set[str] = set()
+    for entry in config.split("\0"):
+        if not entry:
+            continue
+        key, separator, value = entry.partition("\n")
+        match = re.fullmatch(r"filter\.(.+)\.(?:clean|process)", key)
+        if not separator or match is None:
+            return None
+        if value:
+            filters.add(match.group(1))
+    paths: list[str] = []
+    for entry in staged.split("\0"):
+        if not entry:
+            continue
+        metadata, separator, path = entry.partition("\t")
+        if not separator or len(metadata.split()) != 3:
+            return None
+        if metadata.split()[0] == "160000":
+            return None
+        paths.append(path)
+    if filters and paths:
+        attributes = _git(
+            root, "check-attr", "-z", "--stdin", "filter", input_text="\0".join(paths) + "\0"
+        )
+        if attributes is None:
+            return None
+        fields = attributes.split("\0")
+        if fields and fields[-1] == "":
+            fields.pop()
+        if len(fields) != len(paths) * 3 or any(
+            fields[index] != "filter" for index in range(1, len(fields), 3)
+        ):
+            return None
+        if any(fields[index] in filters for index in range(2, len(fields), 3)):
+            return None
+    return _git(root, "status", "--porcelain", "--ignore-submodules=all")
+
+
 def observe_candidate(root: Path) -> dict[str, Any]:
     """Read the candidate checkout without changing it."""
     head = _git(root, "rev-parse", "HEAD")
-    status = _git(root, "status", "--porcelain")
+    status = _status_without_repository_programs(root)
     return {
         "head_sha": head or UNOBSERVED,
         "worktree": "CLEAN" if status == "" else "DIRTY" if status is not None else UNOBSERVED,
@@ -62,11 +128,15 @@ def verify_exact_candidate(
     verifier_nameplate: Mapping[str, Any],
     evidence: Mapping[str, Any],
     observed_at: str | None = None,
+    artifact_root: Path | None = None,
 ) -> dict[str, Any]:
     """Return a blind, read-only attestation for one exact candidate SHA.
 
     ``evidence`` is supplied by the harness and must not contain a builder
     verdict or authority claim. The verifier never accepts either as input.
+    An optional ``verification`` block is consumed against original artifacts
+    under the host-selected ``artifact_root``. Opaque legacy evidence retains
+    its contract-only meaning; it cannot establish successful check execution.
     """
     observed = observe_candidate(root)
     reasons: list[str] = []
@@ -96,6 +166,8 @@ def verify_exact_candidate(
         reasons.append("verification_evidence_unobserved")
     elif _contains_forbidden_input(evidence):
         reasons.append("authority_or_builder_input_forbidden")
+    if isinstance(evidence, Mapping) and "verification_summary" in evidence:
+        reasons.append("verification_summary_reserved")
 
     unobserved_reasons = {
         "candidate_head_unobserved",
@@ -110,6 +182,26 @@ def verify_exact_candidate(
         verdict = "BLOCK"
     else:
         verdict = "PASS"
+    output_evidence = dict(evidence) if isinstance(evidence, Mapping) else {}
+    observation_residuals: list[str] = []
+    if "verification" in output_evidence and "verification_summary" not in output_evidence:
+        summary = assess_verification_observations(
+            output_evidence["verification"],
+            expected_artifact_sha=expected_artifact_sha,
+            verifier_nameplate=normalized or verifier_nameplate,
+            artifact_root=artifact_root,
+        )
+        output_evidence["verification_summary"] = summary
+        reasons.extend(summary["reasons"])
+        observation_residuals.extend(summary["residuals"])
+        # A reported failure must remain a block even when provenance is unknown.
+        if summary["verdict"] == "BLOCK":
+            verdict = "BLOCK"
+        elif summary["verdict"] == "UNOBSERVED" and verdict != "BLOCK":
+            verdict = "UNOBSERVED"
+    else:
+        observation_residuals.append("verification_observations_unobserved")
+
     return {
         "schema_version": INDEPENDENT_VERIFIER_SCHEMA_VERSION,
         "verdict": verdict,
@@ -117,8 +209,12 @@ def verify_exact_candidate(
         "target": {"exact_artifact_sha": expected_artifact_sha},
         "observed": observed,
         "verifier_nameplate": dict(normalized or verifier_nameplate),
-        "evidence": dict(evidence) if isinstance(evidence, Mapping) else {},
-        "residuals": [*reasons, "process_credential_isolation_unproven"],
+        "evidence": output_evidence,
+        "residuals": [
+            *reasons,
+            "process_credential_isolation_unproven",
+            *observation_residuals,
+        ],
         "observed_at": observed_at or datetime.now(timezone.utc).isoformat(),
     }
 

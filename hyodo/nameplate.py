@@ -92,7 +92,7 @@ def validate_nameplate(raw: Any) -> tuple[bool, list[str], dict[str, Any] | None
         normalized["actor_id"] = actor_id
 
     role = raw.get("role")
-    if role not in ROLES:
+    if not isinstance(role, str) or role not in ROLES:
         reasons.append("invalid_field:role")
     else:
         normalized["role"] = role

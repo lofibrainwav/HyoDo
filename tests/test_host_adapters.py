@@ -156,7 +156,7 @@ def test_cursor_permission_response_maps_all_decisions_fail_closed() -> None:
     for decision_name, permission in (
         ("ALLOW", "allow"),
         ("DENY", "deny"),
-        ("ASK", "ask"),
+        ("ASK", "deny"),
         ("UNOBSERVED", "deny"),
     ):
         response = map_cursor_permission_response(
@@ -323,17 +323,15 @@ def test_policy_check_codex_hook_without_native_response_keeps_cli_exits(
     assert payload["exit_code"] == exit_code
 
 
-@pytest.mark.parametrize(
-    ("decision", "exit_code"), [("ALLOW", 0), ("DENY", 1), ("UNOBSERVED", 2), ("ASK", 3)]
-)
-def test_policy_check_cursor_native_response_keeps_cli_exits(
-    tmp_path: Path, decision: str, exit_code: int
+@pytest.mark.parametrize("decision", ["ALLOW", "DENY", "UNOBSERVED", "ASK"])
+def test_policy_check_cursor_native_response_exits_zero_with_envelope(
+    tmp_path: Path, decision: str
 ) -> None:
     payload = _cursor("preToolUse")
     payload["tool_name"] = "Bash"
     result = _run_policy_check(tmp_path, decision, payload, "--hook", "cursor", "--native-response")
-    assert result.exit_code == exit_code, result.output
-    assert "permission" in json.loads(result.stdout)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["permission"] == ("allow" if decision == "ALLOW" else "deny")
 
 
 def test_policy_check_codex_native_response_shadow_still_exits_zero(tmp_path: Path) -> None:
@@ -341,8 +339,10 @@ def test_policy_check_codex_native_response_shadow_still_exits_zero(tmp_path: Pa
         tmp_path, "DENY", _codex(), "--hook", "codex", "--native-response", "--shadow"
     )
     assert result.exit_code == 0, result.output
-    output = json.loads(result.stdout)["hookSpecificOutput"]
-    assert output["permissionDecision"] == "deny"
+    output = json.loads(result.stdout)
+    assert set(output) == {"systemMessage"}
+    assert "DENY" in output["systemMessage"]
+    assert "[SHADOW, not blocking]" in output["systemMessage"]
 
 
 def test_policy_check_codex_native_unmappable_payload_keeps_exit_two_with_reason(

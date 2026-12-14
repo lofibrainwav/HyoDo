@@ -34,6 +34,9 @@ def map_codex_permission_response(
     if updated_input is not None and event_name != "PreToolUse":
         raise ValueError("updated_input_only_supported_for:PreToolUse")
 
+    if updated_input is not None and decision.decision != "ALLOW":
+        raise ValueError("updated_input_requires:ALLOW")
+
     permission = "allow" if decision.decision == "ALLOW" else "deny"
     reason = decision.reason or "insufficient evidence"
     if event_name == "PermissionRequest":

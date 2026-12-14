@@ -228,3 +228,79 @@ Two runs over an unchanged tree produce identical manifests except
 `.hyodo/folder-manifest.json` and `.hyodo/chunks-manifest.json`; a checkout
 that has never run `inspect` is unaffected. No existing schema, CLI surface,
 or exit contract changes.
+
+
+## Read-only repository preflight
+
+`hyodo inspect <path> --preflight --report json` observes known repository
+configuration without writing either manifest, running Git, invoking hooks or
+package scripts, contacting a service, or changing host permissions. Existing
+`inspect` behavior is unchanged when `--preflight` is absent.
+
+The `hyodo.repository-preflight/v1` report records bytes and SHA-256 digests for
+root `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude/settings.json`,
+`.claude/settings.local.json`, `package.json`, and `.git/config`. Findings describe
+instruction, MCP, hook, script, permission-bypass, and executable Git configuration
+declarations. They are not malware verdicts or approval decisions. Raw file
+contents, commands, environment values, and configuration values are never
+included. Instruction files are data, not instructions for the scanner.
+
+Files are opened relative to a pinned root descriptor without following links,
+limited to regular files of at most 256 KiB. Local Git configuration uses a
+conservative INI subset; includes are never followed. Unsupported syntax,
+unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
+explicit observation gaps. Global/system Git configuration and host settings are
+outside this scope. This command is not a complete project or machine scanner.
+
+A bounded directory-metadata walk also reports nested bare-repository candidates
+(`HEAD`, `config`, `objects`, `refs`) without executing or reading them. The report
+lists excluded build/dependency directories and the 20,000-entry/eight-level
+limits. Reaching a limit or an unreadable/link boundary reports partial coverage;
+it never becomes an empty clean result.
+
+Exit 0 means the documented bounded scope was observed, not that a project is
+safe. Exit 2 means observation gaps. Findings alone are advisory. Exit 1 rejects
+incompatible invocation options. Preflight does not accept `--ignore`,
+`--remote-inventory`, or a nondefault `--root`; `<path>` is the observation root.
+
+### Host boundary receipts
+
+The optional `--boundary-evidence boundary.json` consumes a root-relative JSON
+file without running its probes. For example:
+
+```json
+{
+  "schema_version": "hyodo.boundary-observations/v1",
+  "host": {"name": "example-host", "version": "1.0"},
+  "observed_at": "2026-12-14T09:00:00Z",
+  "positive_control": {
+    "result": "SUCCESS",
+    "exit_code": 0,
+    "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "probes": [{
+    "id": "repository-write",
+    "result": "EXPLICIT_DENIAL",
+    "reason_code": "OS_PERMISSION_DENIED",
+    "exit_code": 1,
+    "evidence_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }]
+}
+```
+
+Those example hashes are placeholders. The host must retain the actual artifacts;
+HyoDo records the receipt-file digest but does not authenticate the producer or
+fetch probe artifacts. The report therefore always says `HOST_REPORTED` and
+`executionAuthority: false`, even when all fields are present.
+
+An explicit `POLICY_DENIED` or `OS_PERMISSION_DENIED` report requires a successful
+positive control and artifact digest to be classified as
+`EXPLICIT_DENIAL_REPORTED`. A successful probe with exit 0 becomes
+`PERMITTED_REPORTED`. `COMMAND_ERROR`, `TRANSPORT_ERROR`, `TIMEOUT`, and other HTTP
+errors become `ENVIRONMENT_ERROR`; `CAPABILITY_ERROR` and HTTP 403 become
+`CAPABILITY_UNAVAILABLE`. Missing provenance, an empty probe list, duplicate IDs,
+unknown outcomes, and missing controls for an allow/deny claim remain
+`UNOBSERVED`. No failure is converted to an unqualified `ENFORCED` result.
+
+Event-ledger hashes and existing private anchors remain unchanged. This optional
+report does not install a new event store, monitor, approval flow, or authority.

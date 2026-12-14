@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyodo.app/schemas/check-observation-v1.schema.json",
+  "title": "HyoDo host-reported check observation v1",
+  "description": "Original check-result artifact, bound by full SHA-256. Names and hashes do not authenticate authorship, execution, or independence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "check_id",
+    "exact_artifact_sha",
+    "evaluator_nameplate",
+    "provenance",
+    "result"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "hyodo.check-observation/v1"
+    },
+    "check_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "exact_artifact_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "evaluator_nameplate": {
+      "$ref": "agent-nameplate-v1.schema.json"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authorship",
+        "baseline"
+      ],
+      "properties": {
+        "authorship": {
+          "enum": [
+            "HUMAN",
+            "AI",
+            "MIXED",
+            "UNOBSERVED"
+          ]
+        },
+        "baseline": {
+          "oneOf": [
+            {
+              "$ref": "verification-observations-v1.schema.json#/$defs/artifactReference"
+            },
+            {
+              "const": "UNOBSERVED"
+            }
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "exit_code",
+        "passed",
+        "failed",
+        "skipped"
+      ],
+      "properties": {
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
