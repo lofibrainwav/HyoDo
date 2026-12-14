@@ -134,7 +134,7 @@ def _read_artifact(root: Path, root_fd: int, source: ArtifactReference) -> bytes
             data = stream.read(MAX_ARTIFACT_BYTES + 1)
     except FileNotFoundError as exc:
         raise _ArtifactError("source_unobserved", unobserved=True) from exc
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise _ArtifactError("source_unsafe_or_unreadable") from exc
     if len(data) > MAX_ARTIFACT_BYTES:
         raise _ArtifactError("source_too_large")

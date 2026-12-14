@@ -147,3 +147,15 @@ host enforcement, or deployment. These limits remain visible as
 `required_check_set_host_owned`, and the existing credential-isolation
 residual. Human authority remains outside this contract and is recorded by
 the host through its existing approval path.
+
+
+### Read-only Git observation boundary
+
+Candidate observation disables optional Git writes and repository fsmonitor
+programs. It reads filter configuration names and tracked attributes without
+running conversions. If an executable clean/process filter applies to a tracked
+file, or the index contains a gitlink, worktree state remains `UNOBSERVED` rather
+than running repository programs or entering a submodule. An unused global
+filter does not block an unrelated checkout. Failed or timed-out metadata reads
+also remain unobserved. This is a read-only observation contract, not process
+isolation from another actor concurrently changing Git configuration.

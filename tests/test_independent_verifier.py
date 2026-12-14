@@ -171,3 +171,60 @@ def test_candidate_observation_never_runs_repository_fsmonitor(tmp_path: Path) -
     assert observed["worktree"] == "CLEAN"
     assert not marker.exists()
     assert index.read_bytes() == before
+
+
+def test_active_clean_filter_is_unobserved_without_running_it(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    marker = tmp_path / "filter-executed"
+    hook = tmp_path / ".git" / "clean-hook"
+    hook.write_text('#!/bin/sh\nprintf invoked > "' + str(marker) + '"\ncat\n')
+    hook.chmod(0o700)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "filter.canary.clean", str(hook)], check=True
+    )
+    (tmp_path / ".git/info/attributes").write_text("x filter=canary\n")
+    (tmp_path / "x").write_text("modified tracked bytes")
+    observed = observe_candidate(tmp_path)
+    assert observed["worktree"] == "UNOBSERVED"
+    assert not marker.exists()
+
+
+def test_unused_filter_does_not_block_an_unrelated_checkout(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "filter.unused.process", "never-run-this-command"],
+        check=True,
+    )
+    assert observe_candidate(tmp_path)["worktree"] == "CLEAN"
+
+
+def test_gitlink_is_unobserved_without_entering_submodule(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    head = subprocess.check_output(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True
+    ).strip()
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000," + head + ",nested",
+        ],
+        check=True,
+    )
+    assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"

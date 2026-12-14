@@ -6,6 +6,7 @@ authorize, or turn a missing observation into a pass.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -20,19 +21,27 @@ INDEPENDENT_VERIFIER_SCHEMA_VERSION = "hyodo.independent-verifier/v1"
 VERDICTS = frozenset({"PASS", "BLOCK", "UNOBSERVED"})
 
 
-def _git(root: Path, *args: str) -> str | None:
+def _git(
+    root: Path, *args: str, input_text: str | None = None, empty_exit_one: bool = False
+) -> str | None:
     """Run a read-only git query and return stdout, or None when unobserved."""
     try:
         result = subprocess.run(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
-            check=True,
+            check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            input=input_text,
+            timeout=5,
             env=clean_git_env(),
         )
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout.strip()
+    if result.returncode == 1 and empty_exit_one:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def _contains_forbidden_input(value: Any) -> bool:
@@ -46,10 +55,66 @@ def _contains_forbidden_input(value: Any) -> bool:
     return False
 
 
+def _status_without_repository_programs(root: Path) -> str | None:
+    """Avoid status paths that may invoke clean/process filters or submodule Git.
+
+    Configuration and attributes are observations, not executable input. A
+    configured but unused global filter does not block an unrelated checkout.
+    This does not establish isolation from concurrent changes by another actor.
+    """
+    config = _git(
+        root,
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^filter\..*\.(clean|process)$",
+        empty_exit_one=True,
+    )
+    staged = _git(root, "ls-files", "--stage", "-z")
+    if config is None or staged is None:
+        return None
+    filters: set[str] = set()
+    for entry in config.split("\0"):
+        if not entry:
+            continue
+        key, separator, value = entry.partition("\n")
+        match = re.fullmatch(r"filter\.(.+)\.(?:clean|process)", key)
+        if not separator or match is None:
+            return None
+        if value.strip():
+            filters.add(match.group(1))
+    paths: list[str] = []
+    for entry in staged.split("\0"):
+        if not entry:
+            continue
+        metadata, separator, path = entry.partition("\t")
+        if not separator or len(metadata.split()) != 3:
+            return None
+        if metadata.split()[0] == "160000":
+            return None
+        paths.append(path)
+    if filters and paths:
+        attributes = _git(
+            root, "check-attr", "-z", "--stdin", "filter", input_text="\0".join(paths) + "\0"
+        )
+        if attributes is None:
+            return None
+        fields = attributes.split("\0")
+        if fields and fields[-1] == "":
+            fields.pop()
+        if len(fields) != len(paths) * 3 or any(
+            fields[index] != "filter" for index in range(1, len(fields), 3)
+        ):
+            return None
+        if any(fields[index] in filters for index in range(2, len(fields), 3)):
+            return None
+    return _git(root, "status", "--porcelain", "--ignore-submodules=all")
+
+
 def observe_candidate(root: Path) -> dict[str, Any]:
     """Read the candidate checkout without changing it."""
     head = _git(root, "rev-parse", "HEAD")
-    status = _git(root, "status", "--porcelain")
+    status = _status_without_repository_programs(root)
     return {
         "head_sha": head or UNOBSERVED,
         "worktree": "CLEAN" if status == "" else "DIRTY" if status is not None else UNOBSERVED,

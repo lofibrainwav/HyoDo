@@ -484,3 +484,21 @@ def test_public_schemas_accept_inputs_and_unchanged_outer_envelope(harness: Harn
         ("independent-verifier-v1", harness.verify()),
     ]:
         Draft202012Validator(schemas[name], registry=registry).validate(payload)
+
+
+@pytest.mark.parametrize("role", [[], {}])
+def test_original_evaluator_role_type_is_rejected(harness: Harness, role: object) -> None:
+    harness.report["evaluator_nameplate"]["role"] = role
+    harness.save()
+    result = harness.verify()
+    assert result["verdict"] == "BLOCK"
+    assert "evaluator_nameplate_invalid" in _reasons(result)
+    assert "invalid_field:role" in _reasons(result)
+
+
+def test_unencodable_baseline_path_is_blocked(harness: Harness) -> None:
+    harness.report["provenance"]["baseline"]["path"] = chr(0xD800)
+    harness.save()
+    result = harness.verify()
+    assert result["verdict"] == "BLOCK"
+    assert "baseline_source_unsafe_or_unreadable" in _reasons(result)
