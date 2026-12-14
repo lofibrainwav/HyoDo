@@ -687,19 +687,15 @@ def load_event_from_path(path: Path) -> tuple[Any | None, str | None]:
     """Load JSON object from *path*. Returns ``(data, error_code)``."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None, "unreadable_path"
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        return None, "invalid_json"
-    return data, None
+    return load_event_from_text(text)
 
 
 def load_event_from_text(text: str) -> tuple[Any | None, str | None]:
     """Parse JSON object from a string. Returns ``(data, error_code)``."""
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None, "invalid_json"
     return data, None

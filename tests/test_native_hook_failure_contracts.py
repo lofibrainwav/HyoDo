@@ -200,3 +200,77 @@ def test_cursor_without_native_response_retains_cli_exit_codes(
     result = _invoke(tmp_path, "cursor", json.dumps(_payload("cursor")), native=False)
     assert result.exit_code == expected
     assert json.loads(result.stdout)["decision"] == decision
+
+
+@pytest.mark.parametrize("host", ["codex", "cursor", "claude-code"])
+@pytest.mark.parametrize("shadow", [False, True])
+@pytest.mark.parametrize("failure", ["deep_json", "decoder_recursion", "invalid_utf8"])
+def test_event_loader_failures_preserve_native_error_and_shadow_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, shadow: bool, failure: str
+) -> None:
+    from hyodo import events
+
+    raw = "[" * 2000 + "0" + "]" * 2000
+    if failure == "invalid_utf8":
+        source = tmp_path / "event.json"
+        source.write_bytes(b"\xff")
+        args = [
+            "policy",
+            "check",
+            "--file",
+            str(source),
+            "--hook",
+            host,
+            "--root",
+            str(tmp_path),
+            "--json",
+        ]
+        if host != "claude-code":
+            args.append("--native-response")
+        if shadow:
+            args.append("--shadow")
+        result = CliRunner().invoke(cli.app, args)
+    else:
+        with monkeypatch.context() as patch:
+            if failure == "decoder_recursion":
+                # Python versions differ in their JSON depth limit. Exercise
+                # the decoder failure on every supported interpreter as well
+                # as the real deeply nested input above.
+                def recursion_failure(_text: str):
+                    raise RecursionError("decoder nesting limit")
+
+                patch.setattr(events.json, "loads", recursion_failure)
+            result = _invoke(tmp_path, host, raw, shadow=shadow)
+    assert result.exit_code == (0 if shadow else 2), result.output
+    assert "HYODO UNOBSERVED:" in result.stderr
+    reasons = {
+        "deep_json": {"invalid_json", "not_an_object"},
+        "decoder_recursion": {"invalid_json"},
+        "invalid_utf8": {"unreadable_path"},
+    }[failure]
+    assert any(reason in result.stderr for reason in reasons)
+    output = json.loads(result.stdout)
+    if shadow and host != "claude-code":
+        _assert_shadow_message(output, host, "UNOBSERVED")
+    else:
+        assert output["decision"] == "UNOBSERVED"
+        assert output["reason"] in reasons
+
+
+@pytest.mark.parametrize("source", ["text", "path"])
+def test_event_loader_reports_decoder_recursion_for_text_and_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    from hyodo import events
+
+    path = tmp_path / "event.json"
+    path.write_text("{}")
+
+    def recursion_failure(_text: str):
+        raise RecursionError("decoder nesting limit")
+
+    monkeypatch.setattr(events.json, "loads", recursion_failure)
+    result = (
+        events.load_event_from_text("{}") if source == "text" else events.load_event_from_path(path)
+    )
+    assert result == (None, "invalid_json")
