@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +101,7 @@ def find_public_language_offenses(text: str | None) -> list[tuple[int, str]]:
     job) both call it, so the two surfaces cannot drift apart again. It is pure:
     text in, offences out, no file or git access.
     """
-    text = text or ""
+    text = unicodedata.normalize("NFC", text or "")
     offences = []
     offset = 0
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
@@ -133,8 +134,8 @@ def test_tracked_text_is_english_apart_from_the_virtue_labels():
         if path.suffix not in SCANNED_SUFFIXES:
             continue
         scanned += 1
-        for number, line in _offending_lines(path):
-            offences.append(f"{path.relative_to(REPO_ROOT)}:{number}: {line[:100]}")
+        for number, _ in _offending_lines(path):
+            offences.append(f"{path.relative_to(REPO_ROOT)}:{number}")
 
     assert scanned > 10, f"only {scanned} files scanned — the glob likely broke"
     assert not offences, (
@@ -228,3 +229,18 @@ def test_no_surface_reimplements_the_rule():
         if "ALLOWED_SYLLABLES" in source or "ALLOWED = module." in source:
             copies.append(str(path.relative_to(REPO_ROOT)))
     assert not copies, f"the public-language rule is re-implemented in {copies}"
+
+
+def test_decomposed_text_and_private_diagnostics(tmp_path, monkeypatch):
+    import pytest
+
+    sample = tmp_path / "sample.md"
+    sample.write_text(
+        "sample-marker " + unicodedata.normalize("NFD", "\ud55c\uae00"), encoding="utf-8"
+    )
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "_tracked_files", lambda: [sample] * 11)
+    with pytest.raises(AssertionError) as failure:
+        test_tracked_text_is_english_apart_from_the_virtue_labels()
+    assert "sample.md:1" in str(failure.value)
+    assert "sample-marker" not in str(failure.value)

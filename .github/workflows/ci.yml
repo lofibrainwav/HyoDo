@@ -8,6 +8,7 @@ name: HyoDo CI
     branches: [main, develop]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 # Least-privilege default token: this workflow only reads the repo.
@@ -501,13 +502,11 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
-          # Values arrive through env, never interpolated into the script body.
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import importlib.util
+          import json
           import os
           import subprocess
           import sys
@@ -540,14 +539,15 @@ jobs:
               ).stdout
               found = offending(body)
               if found:
-                  subject = body.splitlines()[0] if body.splitlines() else ""
-                  failures.append(f"commit {sha[:8]} {subject!r} contains {found}")
+                  failures.append(f"commit {sha[:8]}: {len(found)} offending lines")
 
-          for label, value in (("PR title", os.environ.get("PR_TITLE")),
-                               ("PR body", os.environ.get("PR_BODY"))):
-              found = offending(value)
+          # Environment values appear in the runner log. Read the event directly.
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              pull = json.load(event).get("pull_request") or {}
+          for field in ("title", "body"):
+              found = offending(pull.get(field))
               if found:
-                  failures.append(f"{label} contains {found}")
+                  failures.append(f"PR {field}: {len(found)} offending lines")
 
           if failures:
               print("::error::Commit and PR text in this repository are English "
