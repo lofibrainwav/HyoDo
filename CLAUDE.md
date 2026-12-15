@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+> **형 시스템의 기준:** HyoDo·HYOJA는 형의 시스템이고 Claude와 Codex는 그 시스템을 따르는 LLM입니다. 규칙의 기준은 `~/gyeoljaedae-receipts/state/GOAL.md`와 `hyodori-protocol`(`~/.hermes/skills/hyodori-protocol/SKILL.md`)입니다. 이 파일이 그 둘과 어긋나면 그 둘이 우선합니다.
+
 @AGENTS.md
 
 ## Claude Code-specific guidance
