@@ -22,6 +22,9 @@ an agent.
   delivered, not that the action is allowed. If a script reads this exit code,
   read the `permission` field instead. The exit codes without
   `--native-response` are unchanged.
+- The independent verifier now reports the worktree as `UNOBSERVED` if a tracked
+  file uses an executable Git filter, such as Git LFS, or if the repository has
+  a submodule. 4.24.3 ran Git status there and could report a pass.
 
 ### Added
 
@@ -33,8 +36,8 @@ an agent.
   receipt with the head commit that the caller observed. See
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
-  evidence beside the five-input score. The score and
-  its exit code do not change. If the evidence file is missing, unreadable, or
+  evidence beside the five-input score. The score and its exit code do not
+  change. If the evidence file is missing, unreadable, or
   stale, Eternity is `UNOBSERVED`. If one option is missing or the SHA is not a
   full commit or artifact SHA, the command exits 2 (#738).
 - `hyodo inspect --preflight` observes known repository configuration without
@@ -49,6 +52,10 @@ an agent.
   and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
   could therefore let the action run. This was read from the code, not observed
   on a running host. 4.24.0 made the same correction for Codex (#747).
+- `hyodo policy check --shadow` exits 0 also when it cannot read the input.
+  4.24.3 exited 2 for invalid JSON, with and without `--hook` (#747).
+- The independent verifier does not run repository filter programs or the
+  fsmonitor program when it observes a checkout (#747).
 - Codex and Cursor native responses in `--shadow` mode return a message without
   a permission field and exit 0, including for handled input errors. Outside
   shadow mode, malformed or unsupported native events exit 2 with a reason on
