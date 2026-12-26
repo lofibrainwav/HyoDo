@@ -193,7 +193,13 @@ see, and what the host still has to enforce are in
 `connect` with no target, or a `<target>` preview for `claude-code`,
 `pre-commit`, or `github-actions`: 0. If an existing file that the target
 depends on cannot be read or safely merged, the preview and `--write` both
-exit 2 and write nothing. `connect cursor` and `connect codex`
+exit 2 and write nothing. This covers JSON that cannot be parsed or has the wrong
+type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
+plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
+top-level key and a quoted top-level value that spans lines are refused too. It is
+not a YAML syntax check, so an error elsewhere in the file is not reported.
+`.github/workflows/hyodo.yml` is not merged: an existing file with that name is
+replaced and kept as `.bak`. `connect cursor` and `connect codex`
 write nothing and exit 2 (`status: unobserved`), with or without `--write`.
 `connect <target> --write`: 0 on success (including "already up to date"), 1
 if a per-target confirmation was declined without `--yes`, 2 on an

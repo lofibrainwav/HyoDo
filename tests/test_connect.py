@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
+import hyodo.connect as connect_mod
 from hyodo.cli.main import app
 from hyodo.connect import (
     CONNECT_RELATIVE_PATH,
@@ -1011,3 +1013,51 @@ def test_connect_doc_opens_with_the_boundary_notice() -> None:
     head = "\n".join(doc.splitlines()[:14])
     assert _BOUNDARY_PHRASE in head
     assert "HOST_CONTRACT.md" in head
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos:\n- repo: https://example.invalid/a\n  rev: v1\n  hooks:\n  - id: a\n",
+        "repos:  # ours\n    # note\n    - repo: https://example.invalid/a\n      hooks: []\n",
+        "---\r\nfail_fast: true\r\nrepos:\r\n  - repo: local\r\n    hooks: []\r\n",
+        "default_stages: [\n  commit,\n]\nrepos:\n- repo: local\n  hooks: []",
+        "fail_fast: true\n",
+        "",
+    ],
+)
+def test_precommit_merge_keeps_every_entry(text: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    before = yaml.safe_load(text) or {}
+    merged = connect_mod.build_precommit_config(text)
+    after = yaml.safe_load(merged)
+    assert after["repos"][1:] == before.get("repos", [])
+    assert after["repos"][0]["hooks"] == [{"id": "hyodo-check"}]
+    assert {k: v for k, v in after.items() if k != "repos"} == {
+        k: v for k, v in before.items() if k != "repos"
+    }
+    assert connect_mod.build_precommit_config(merged) == merged
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos: []\n",
+        "repos: [{repo: local, hooks: []}]\n",
+        "repos:\n  [{repo: local, hooks: []}]\n",
+        "{repos: []}\n",
+        '"repos":\n  - repo: local\n',
+        "repos :\n  - repo: local\n",
+        "  repos:\n    - repo: local\n",
+        "repos:\n  - repo: local\nrepos:\n  - repo: meta\n",
+        "a: 1\n---\nrepos:\n  - repo: local\n",
+    ],
+)
+def test_precommit_layout_that_cannot_be_extended_is_refused(tmp_path: Path, text: str) -> None:
+    config = tmp_path / ".pre-commit-config.yaml"
+    config.write_text(text, encoding="utf-8")
+    for extra in ([], ["--write", "--yes"]):
+        result = runner.invoke(app, ["connect", "pre-commit", "--root", str(tmp_path), *extra])
+        assert result.exit_code == 2, result.output
+    assert config.read_text(encoding="utf-8") == text
+    assert not (tmp_path / ".hyodo").exists()

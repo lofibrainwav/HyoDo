@@ -52,7 +52,8 @@ success.
   the changed input.
 - The independent verifier now reports the worktree as `UNOBSERVED` if a tracked
   file uses an executable Git filter, such as Git LFS, or if the repository has
-  a submodule. 4.24.3 ran Git status there and could report a pass.
+  a submodule. A staged change is still reported as dirty. 4.24.3 ran Git status
+  there and could report a pass.
 - The independent verifier now reads the `verification` key of its evidence in a
   defined format and never returns `PASS` for any other value. The same applies
   if the input contains `verification_summary`, which is for output only.
@@ -66,6 +67,9 @@ success.
   policy file is only checked for readable text, and `connect` does not check
   YAML syntax in pre-commit or workflow files. A write that fails later, for
   example on a full disk, can still leave some files written.
+- `hyodo connect pre-commit` now exits 2 for a `.pre-commit-config.yaml` layout that
+  it cannot extend, such as `repos: []`. 4.24.3 added a second `repos` key, which
+  hid the entries that were there.
 - `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
   server that HyoDo did not write. 4.24.3 added a second one, which made the file
   invalid TOML.
@@ -102,6 +106,8 @@ success.
   UTF-8 could stop `hyodo policy check`, `hyodo event` and other commands that
   read local JSON. A host can read that exit 1 as a hook failure and run the
   action. Local JSON readers now report such input.
+- `hyodo connect pre-commit` follows the list indentation of the existing file.
+  4.24.3 wrote invalid YAML if the `repos` list was not indented by two spaces.
 - A ledger whose last row has no newline stays readable after the next append.
   Before, the event, orchestration observation, admission, access and eval
   ledgers joined the two rows and damaged both.

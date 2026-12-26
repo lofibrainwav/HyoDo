@@ -26,6 +26,7 @@ it *would* have made — stamped ``policy.shadow: true`` — while always exitin
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -192,16 +193,63 @@ def build_claude_code_settings(existing: dict[str, Any] | None, *, shadow: bool)
     return settings
 
 
-def _precommit_block() -> str:
+def _precommit_block(indent: str = "  ") -> str:
     rev = f"v{__version__}"
     return (
         f"{_PRECOMMIT_MARKER_BEGIN}\n"
-        f"  - repo: {HYODO_REPO_URL}\n"
-        f"    rev: {rev}\n"
-        "    hooks:\n"
-        "      - id: hyodo-check\n"
+        f"{indent}- repo: {HYODO_REPO_URL}\n"
+        f"{indent}  rev: {rev}\n"
+        f"{indent}  hooks:\n"
+        f"{indent}    - id: hyodo-check\n"
         f"{_PRECOMMIT_MARKER_END}\n"
     )
+
+
+_YAML_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?")
+_YAML_ITEM = re.compile(r"( *)-(?:[ \t]|$)")
+
+
+def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
+    """Return the line index after ``repos:`` (or ``None``) and the list indent.
+
+    This is not a YAML parser. It accepts one plain block mapping and raises
+    ``ValueError`` for any other layout, where added text could change or hide
+    what the file already says.
+    """
+    position: int | None = None
+    keys: list[str] = []
+    for index, raw in enumerate(lines):
+        line = raw.rstrip()
+        if not line or line.startswith((" ", "#")) or (line == "---" and not keys):
+            continue
+        if keys and (_YAML_ITEM.match(line) or line in {"]", "}"}):
+            continue
+        key = _YAML_KEY.fullmatch(line)
+        if key is None or key.group(1) in keys:
+            raise ValueError("it is not one plain YAML block mapping")
+        keys.append(key.group(1))
+        value = key.group(2) or ""
+        if keys[-1] == "repos":
+            if value and not value.startswith("#"):
+                raise ValueError("its repos value is not a block list")
+            position = index + 1
+        elif value[:1] in {"'", '"'} and value[0] not in value[1:]:
+            raise ValueError("it has a quoted value that continues on the next line")
+    if position is None:
+        if not keys and any(line.strip() and line.startswith(" ") for line in lines):
+            raise ValueError("it is not one plain YAML block mapping")
+        return None, "  "
+    for raw in lines[position:]:
+        line = raw.rstrip()
+        if not line or line.lstrip(" ").startswith("#"):
+            continue
+        item = _YAML_ITEM.match(line)
+        if item is not None:
+            return position, item.group(1)
+        if line.startswith((" ", "\t")):
+            raise ValueError("its repos value is not a block list")
+        break
+    return position, "  "
 
 
 def build_precommit_config(existing_text: str | None) -> str:
@@ -210,28 +258,34 @@ def build_precommit_config(existing_text: str | None) -> str:
     Merges at the "one HyoDo repo entry" level using marker comments rather
     than a full YAML AST rewrite (PyYAML is a dev-only dependency here, not a
     runtime one) — unrelated repos/hooks in the file are left byte-for-byte
-    untouched outside the marked block.
+    untouched outside the marked block. Raises ``ValueError`` for a layout that
+    it cannot extend, such as ``repos: []``.
     """
-    block = _precommit_block()
     if existing_text is None:
-        return f"repos:\n{block}"
+        return f"repos:\n{_precommit_block()}"
 
     if _PRECOMMIT_MARKER_BEGIN in existing_text and _PRECOMMIT_MARKER_END in existing_text:
         start = existing_text.index(_PRECOMMIT_MARKER_BEGIN)
         end = existing_text.index(_PRECOMMIT_MARKER_END) + len(_PRECOMMIT_MARKER_END)
+        if end < start:
+            raise ValueError("its HyoDo markers are in the wrong order")
+        owned = re.search(r"(?m)^( *)- repo:", existing_text[start:end])
         # Consume exactly one trailing newline after the end marker, if present,
         # so re-running this doesn't accumulate blank lines.
         if end < len(existing_text) and existing_text[end] == "\n":
             end += 1
+        block = _precommit_block(owned.group(1) if owned else "  ")
         return existing_text[:start] + block + existing_text[end:]
 
     lines = existing_text.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if line.rstrip("\n") == "repos:":
-            return "".join(lines[: index + 1]) + block + "".join(lines[index + 1 :])
-
-    separator = "" if existing_text == "" or existing_text.endswith("\n") else "\n"
-    return existing_text + separator + f"repos:\n{block}"
+    position, indent = _precommit_insertion(lines)
+    if position is None:
+        position, block = len(lines), f"repos:\n{_precommit_block()}"
+    else:
+        block = _precommit_block(indent)
+    before = "".join(lines[:position])
+    separator = "" if not before or before.endswith("\n") else "\n"
+    return before + separator + block + "".join(lines[position:])
 
 
 def build_github_actions_workflow() -> str:
@@ -373,7 +427,12 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
     elif name == "pre-commit":
         path = PRECOMMIT_CONFIG_RELATIVE_PATH
         current_text = read_existing_text(root / path)
-        content = build_precommit_config(current_text)
+        try:
+            content = build_precommit_config(current_text)
+        except ValueError as exc:
+            raise UnreadableConfigError(
+                f"{root / path} cannot be extended: {exc}. Add the HyoDo entry by hand"
+            ) from exc
         shadow_ignored = shadow  # pre-commit always enforces; --shadow is a no-op here.
     else:  # github-actions
         path = GITHUB_WORKFLOW_RELATIVE_PATH
