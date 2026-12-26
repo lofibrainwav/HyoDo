@@ -426,6 +426,7 @@ def test_git_entries_agree_with_git(tmp_path: Path) -> None:
         ("credential.https://example.com.helper", True),
         ("pager.log", True),
         ("sequence.x.editor", False),
+        ("gpg.unsupported.program", False),
     ],
 )
 def test_only_settings_that_git_uses_are_declared(
@@ -437,3 +438,44 @@ def test_only_settings_that_git_uses_are_declared(
     subprocess.run(["git", "config", "--file", str(config), name, "run-it"], check=True)
     findings = preflight.inspect_repository_preflight(root)["findings"]
     assert bool([row for row in findings if row["path"] == ".git/config"]) is effective
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("true", "YES", "on", "1", "-1", "0x1", "2k", "false", "No", "off", "", "0", "00"),
+        *("-0", "0x0", "0k", " 0", "08", "0x", "1.0", "less", "2147483647", "2147483648"),
+        *("2g", "1g", "1 "),
+    ],
+)
+def test_booleans_are_read_as_git_reads_them(tmp_path: Path, value: str) -> None:
+    config = tmp_path / "config"
+    config.write_text(f'[core]\n\tfsmonitor = "{value}"\n', encoding="utf-8")
+    command = ["git", "config", "--file", str(config), "--type=bool", "core.fsmonitor"]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    expected = {"true": True, "false": False}.get(result.stdout.strip())
+    assert preflight._git_bool(value) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "declared"),
+    [
+        ("[pager]\n\tbranch = true\n", False),
+        ("[pager]\n\tbranch = 1\n", False),
+        ("[pager]\n\tbranch\n", False),
+        ("[pager]\n\tbranch = less\n", True),
+        ("[core]\n\tpager = cat\n", False),
+        ("[core]\n\teditor = :\n", False),
+        ("[core]\n\tfsmonitor = 00\n", False),
+        ("[core]\n\tfsmonitor = hook\n\tfsmonitor = false\n", False),
+        ("[core]\n\tfsmonitor = false\n\tfsmonitor = hook\n", True),
+    ],
+)
+def test_a_setting_that_starts_no_program_is_not_declared(
+    tmp_path: Path, text: str, declared: bool
+) -> None:
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    (root / ".git/config").write_text(text, encoding="utf-8")
+    findings = preflight.inspect_repository_preflight(root)["findings"]
+    assert bool([row for row in findings if row["path"] == ".git/config"]) is declared

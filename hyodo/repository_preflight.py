@@ -59,9 +59,14 @@ _GIT_NAMED_PROGRAM_KEYS = frozenset(
         ("credential", "helper"),
         ("diff", "command"),
         ("diff", "textconv"),
-        ("gpg", "program"),
         ("merge", "driver"),
     }
+)
+_GIT_SIGNATURE_FORMATS = frozenset({"openpgp", "ssh", "x509"})
+#: Values with which Git starts no program.
+_GIT_NO_PROGRAM = {"pager": "cat", "editor": ":"}
+_GIT_INTEGER = re.compile(
+    r"[ \t\n\v\f\r]*([+-]?)(0x[0-9a-f]{1,16}|0[0-7]{0,20}|[1-9][0-9]{0,18})([kmg]?)"
 )
 _DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 
@@ -186,28 +191,52 @@ def _git_entries(data: bytes) -> list[tuple[str, str | None, str, str | None]]:
     return rows
 
 
+def _git_bool(value: str | None) -> bool | None:
+    """Read *value* as Git reads a boolean; ``None`` means that it is not one."""
+    text = "true" if value is None else value.lower()
+    if text in {"true", "yes", "on"}:
+        return True
+    if text in {"", "false", "no", "off"}:
+        return False
+    number = _GIT_INTEGER.fullmatch(text)
+    if number is None:
+        return None
+    digits = number.group(2)
+    base = 16 if digits.startswith("0x") else 8 if digits.startswith("0") else 10
+    size = int(digits, base) << {"": 0, "k": 10, "m": 20, "g": 30}[number.group(3)]
+    return None if size > 2**31 - 1 else size != 0
+
+
 def _git_findings(data: bytes) -> tuple[list[dict[str, str]], list[str]]:
     # Unsupported Git syntax is an observation gap, never a reason to invoke Git
     # or follow include paths.
     codes: set[str] = set()
     gaps: set[str] = set()
-    for group, sub, key, value in _git_entries(data):
-        off = value is not None and value.lower() in {"", "false", "no", "off", "0"}
+    # Git uses the last value of a setting.
+    settings = {(group, sub, key): value for group, sub, key, value in _git_entries(data)}
+    for (group, sub, key), value in settings.items():
+        switch = _git_bool(value)
         # Git ignores core.hooksPath under [core "x"], and filter.clean without a name.
         plain, named = (group, key) if sub is None else None, (group, key) if sub else None
         if plain == ("include", "path") or named == ("includeif", "path"):
             gaps.add("GIT_INCLUDED_CONFIG_UNOBSERVED")
-        elif plain == ("extensions", "worktreeconfig") and not off:
+        elif plain == ("extensions", "worktreeconfig") and switch is not False:
             gaps.add("GIT_WORKTREE_CONFIG_UNOBSERVED")
         elif plain == ("core", "hookspath"):
             # A path, not a boolean: Git uses a directory named "off" too.
             codes.add("GIT_HOOKS_PATH_DECLARED")
-        elif plain == ("core", "fsmonitor") and not off:
+        elif plain == ("core", "fsmonitor") and switch is not False:
             codes.add("GIT_FSMONITOR_DECLARED")
         elif named in _GIT_FILTER_KEYS and value:
             codes.add("GIT_FILTER_DECLARED")
-        elif (group == "pager" and sub is None and not off) or (
-            value and (plain in _GIT_PLAIN_PROGRAM_KEYS or named in _GIT_NAMED_PROGRAM_KEYS)
+        elif group == "pager" and sub is None:
+            # A boolean only turns the usual pager on or off, and "cat" means no pager.
+            if switch is None and value != "cat":
+                codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+        elif value and (
+            (plain in _GIT_PLAIN_PROGRAM_KEYS and value != _GIT_NO_PROGRAM.get(key))
+            or named in _GIT_NAMED_PROGRAM_KEYS
+            or (named == ("gpg", "program") and sub in _GIT_SIGNATURE_FORMATS)
         ):
             codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
     return [_finding(".git/config", code) for code in sorted(codes)], sorted(gaps)

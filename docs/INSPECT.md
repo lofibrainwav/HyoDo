@@ -250,8 +250,9 @@ limited to regular files of at most 256 KiB. Local Git configuration is read wit
 Git's own line grammar; includes and `config.worktree` are never followed. Findings
 cover hooks paths, fsmonitor, filters, pagers, editors, credential helpers, SSH
 commands, and diff, merge and signing programs, not every Git setting that can run
-a program. Unsupported syntax,
-unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
+a program. A setting is reported only in the form that Git uses and by its last
+value in the file. A finding says that the file declares a program, not that Git
+will run it. Unsupported syntax, unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
 explicit observation gaps. Global/system Git configuration and host settings are
 outside this scope. This command is not a complete project or machine scanner.
 
