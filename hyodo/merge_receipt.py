@@ -601,7 +601,7 @@ def check_receipt_id(root: Path, normalized: Mapping[str, Any]) -> str:
             continue
         try:
             parsed = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return RECEIPT_UNOBSERVED
         if not isinstance(parsed, dict) or not isinstance(parsed.get("receipt_id"), str):
             return RECEIPT_UNOBSERVED
@@ -657,7 +657,7 @@ def read_merge_receipts(root: Path) -> list[dict[str, Any]]:
                     continue
                 try:
                     parsed = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     continue
                 ok, _reasons, normalized = validate_merge_receipt(parsed)
                 if ok and normalized is not None:

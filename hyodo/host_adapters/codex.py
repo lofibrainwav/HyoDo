@@ -62,7 +62,7 @@ def _recorded_prompt_id(root: Path, session_id: str, turn_id: str) -> str | None
             continue
         try:
             candidate = json.loads(line)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, RecursionError, TypeError):
             return None
         if not isinstance(candidate, dict):
             return None

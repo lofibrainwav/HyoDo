@@ -581,7 +581,7 @@ def check_event_id(root: Path, event: dict[str, Any]) -> str:
             continue
         try:
             parsed = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(parsed, dict) and parsed.get("event_id") == event_id:
             existing = json.dumps(parsed, sort_keys=True, ensure_ascii=False)
@@ -635,7 +635,7 @@ def count_run_events(root: Path, run_id: str) -> int | None:
                     continue
                 try:
                     parsed = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(parsed, dict) and parsed.get("run_id") == run_id:
                     count += 1
@@ -671,7 +671,7 @@ def read_agent_events(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
                     continue
                 try:
                     parsed = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     corrupt += 1
                     continue
                 if isinstance(parsed, dict):
@@ -696,6 +696,9 @@ def load_event_from_text(text: str) -> tuple[Any | None, str | None]:
     """Parse JSON object from a string. Returns ``(data, error_code)``."""
     try:
         data = json.loads(text)
-    except (json.JSONDecodeError, RecursionError):
+        # A lone surrogate (JSON "\\ud800") parses, but no digest, ledger line, or
+        # receipt can encode it. Refuse it here instead of failing later.
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):  # also an integer above the digit limit
         return None, "invalid_json"
     return data, None

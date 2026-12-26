@@ -3158,7 +3158,7 @@ def _yeong_receipt(evidence_path: str, subject_sha: str) -> dict[str, Any]:
     evidence: Any = None
     try:
         evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         problem = "yeong_evidence_unreadable"
     if problem is None and (
         not isinstance(evidence, dict)
@@ -5195,6 +5195,13 @@ def _map_hook_payload(
         cwd = payload.get("cwd")
         if isinstance(cwd, str) and cwd.strip():
             payload = {**payload, "cwd": str(root)}
+    elif isinstance(payload, dict) and isinstance(payload.get("cwd"), str):
+        try:
+            os.lstat(Path(payload["cwd"]) / AGENT_EVENTS_RELATIVE_PATH)
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            pass  # an ordinary path; the policy and ledger lookups report on it
+        except (OSError, ValueError):  # too long, or contains a NUL character
+            return None, "invalid_field:cwd"
     if hook == "claude-code":
         return map_claude_code_hook_payload(payload, root)
     if hook == "cursor":
@@ -5653,6 +5660,14 @@ def event_record(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
+    if hook is not None and hook not in _NATIVE_HOOKS:
+        message = f"unsupported --hook value: {hook}"
+        if json_output:
+            console.print_json(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
+        else:
+            console.print(f"[red]{message}[/red]")
+        raise typer.Exit(2)
+
     explicit_root = root is not None
     root_path = Path(root if root is not None else ".").resolve()
     profile = _resolve_audience_or_exit(root_path, audience, "event record --policy", json_output)
@@ -5670,8 +5685,13 @@ def event_record(
                     audience=profile.profile,
                 )
             )
-        code = 2
+        code = 0 if shadow else 2
         reasons = [err or "load_failed"]
+        if shadow:
+            typer.echo(
+                f"[SHADOW, not blocking] HYODO UNOBSERVED: cannot load event ({reasons[0]}).",
+                err=True,
+            )
         if json_output:
             console.print_json(json.dumps({"ok": False, "reasons": reasons, "exit_code": code}))
         else:
@@ -5680,13 +5700,6 @@ def event_record(
         raise typer.Exit(code)
 
     if hook is not None:
-        if hook not in _NATIVE_HOOKS:
-            message = f"unsupported --hook value: {hook}"
-            if json_output:
-                console.print_json(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
-            else:
-                console.print(f"[red]{message}[/red]")
-            raise typer.Exit(2)
         mapped, map_err = _map_hook_payload(data, root_path, hook, explicit_root=explicit_root)
         if mapped is None:
             mapping_exit = 0 if shadow else 2
@@ -5731,7 +5744,12 @@ def event_record(
             )
         # A PostToolUse hook is fire-and-forget: it can never block, so an
         # unrecordable event exits 0 there and is reported as UNOBSERVED.
-        code = 0 if hook in _NATIVE_HOOKS else 1
+        code = 0 if shadow or hook in _NATIVE_HOOKS else 1
+        if shadow:
+            typer.echo(
+                f"[SHADOW, not blocking] HYODO UNOBSERVED: invalid event ({';'.join(reasons)}).",
+                err=True,
+            )
         if json_output:
             console.print_json(json.dumps({"ok": False, "reasons": reasons, "exit_code": code}))
         else:
@@ -5866,6 +5884,13 @@ def event_record(
                         for issue in edge_issues
                     )
                 )
+                edge_exit = 0 if shadow else 1
+                if shadow:
+                    typer.echo(
+                        "[SHADOW, not blocking] HYODO UNOBSERVED: invalid event edges "
+                        f"({';'.join(reasons)}). Not recorded.",
+                        err=True,
+                    )
                 if json_output:
                     console.print_json(
                         json.dumps(
@@ -5873,7 +5898,7 @@ def event_record(
                                 "ok": False,
                                 "reasons": reasons,
                                 "edge_issues": edge_issues,
-                                "exit_code": 1,
+                                "exit_code": edge_exit,
                                 "ledger": str(root_path / AGENT_EVENTS_RELATIVE_PATH),
                                 **ledger_obligation,
                             }
@@ -5883,7 +5908,7 @@ def event_record(
                     console.print("[red]INVALID[/red] event edges — not recorded")
                     for reason in reasons:
                         console.print(f"  - {reason}")
-                raise typer.Exit(1)
+                raise typer.Exit(edge_exit)
     if id_state == EVENT_ID_NEW and not append_agent_event(root_path, normalized):
         id_state = "append_failed"
     if id_state in (EVENT_ID_CONFLICT, EVENT_ID_UNOBSERVED, "ledger_corrupt", "append_failed"):
@@ -6217,6 +6242,20 @@ def policy_check(
         profile,
         native_response,
     ):
+        # An unsupported option is a caller error in every mode, whatever the input is.
+        if hook is not None and hook not in _NATIVE_HOOKS:
+            message = f"unsupported --hook value: {hook}"
+            if json_output:
+                verdict_state["json_payload"] = {
+                    "decision": "UNOBSERVED",
+                    "rule_id": None,
+                    "reason": message,
+                    "exit_code": 2,
+                }
+            else:
+                console.print(f"[red]{message}[/red]")
+            typer.echo(f"HYODO UNOBSERVED: {message}.", err=True)
+            raise typer.Exit(2)
         file_path = Path(file) if file else None
         data, err = _load_event_payload(file_path, stdin_flag)
         if err is not None:
@@ -6231,19 +6270,6 @@ def policy_check(
 
         native_event_name: str | None = None
         if hook is not None:
-            if hook not in _NATIVE_HOOKS:
-                message = f"unsupported --hook value: {hook}"
-                if json_output:
-                    verdict_state["json_payload"] = {
-                        "decision": "UNOBSERVED",
-                        "rule_id": None,
-                        "reason": message,
-                        "exit_code": 2,
-                    }
-                else:
-                    console.print(f"[red]{message}[/red]")
-                typer.echo(f"HYODO UNOBSERVED: {message}.", err=True)
-                raise typer.Exit(2)
             if native_response and isinstance(data, dict):
                 native_event_name = data.get("hook_event_name")
             mapped, map_err = _map_hook_payload(data, root_path, hook, explicit_root=explicit_root)
