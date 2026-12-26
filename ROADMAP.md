@@ -54,8 +54,25 @@ instead of a hook failure (#747). This changes documented exit codes, so it is a
 major release.
 
 Add coverage to the dangerous-command check without weakening an existing block
-(#739, #740), add merge receipts with a read-only planner (#737), and bind
-independent verification to original check artifacts (#747).
+(#739, #740), and bind independent verification to original check artifacts (#747).
+
+### After 5.0.0: merge receipts
+
+The merge receipt commands and planner (#737, #739) were on main but were never
+published. Release review found five problems, so 5.0.0 does not contain them.
+They can return in a later release after all five are fixed and reviewed:
+
+1. Batch verification compares only member heads. It must also compare the
+   repository, the base commit, and the combined commit, or say that it does not.
+2. Contradictory input is accepted: a repeated JSON key keeps the last value, the
+   Python API accepts two spellings of one request number and requests that the
+   receipt does not have, and `--requests` ignores an empty item.
+3. The planner tells document-only requests to skip a recheck when the given main
+   commit is newer than their base. Only the repository can grant that exemption.
+4. Ledger writes are not atomic. Concurrent retries can store one receipt twice.
+   A failed mode change leaves the row behind, and a retry does not restore
+   `0600`.
+5. `--file` blocks forever on a named pipe that has no writer.
 
 ### 4.24.3 (released 2026-12-07 UTC)
 

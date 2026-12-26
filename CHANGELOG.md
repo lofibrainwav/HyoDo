@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.0.0] - 2026-12-26
 
-Adds dangerous-command coverage to `hyodo safe`, merge receipts, and
+Adds dangerous-command coverage to `hyodo safe`, a repository preflight, and
 artifact-bound verification evidence. None of them grants approval or runs
 an agent.
 
@@ -77,11 +77,6 @@ success.
 - Two-level dangerous-command findings in `hyodo safe`: ALWAYS BLOCK (`high`,
   fails `--strict`) and WARN (`medium`, exit 0). See the
   [rule list](docs/SAFE_RULES.md) (#739, #740).
-- `hyodo merge-receipt validate`, `record`, `plan`, and `verify`. The planner
-  only answers `parallel`, `batch-check`, or `serial`; `verify` compares a
-  receipt with the head commit that the caller observed. The receipt ledger
-  does not work on Windows. See
-  [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
   evidence beside the five-input score. The score and its exit code do not
   change. If the evidence file is missing, unreadable, or about another commit,

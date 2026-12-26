@@ -194,19 +194,6 @@ from hyodo.mcp_config import (
 from hyodo.mcp_config import (
     detect_hosts as detect_mcp_hosts,
 )
-from hyodo.merge_receipt import (
-    HEAD_INVALID,
-    HEAD_MATCH,
-    HEAD_STALE,
-    append_merge_receipt,
-    latest_single_receipts,
-    merge_receipt_ledger_intact,
-    plan_merge,
-    receipt_passed,
-    unresolved_requests,
-    validate_merge_receipt,
-    verify_receipt_head,
-)
 from hyodo.orchestration_observation import (
     append_orchestration_observation,
     validate_orchestration_observation,
@@ -279,11 +266,6 @@ observation_app = typer.Typer(
     help="Sidecar orchestration observations (DAG shape; never an agent event)",
     add_completion=False,
 )
-merge_receipt_app = typer.Typer(
-    name="merge-receipt",
-    help="Merge receipts by exact commit id, and a read-only parallel/batch/serial planner",
-    add_completion=False,
-)
 policy_app = typer.Typer(
     name="policy",
     help="Local policy gate for agent events (ALLOW|DENY; unobserved ≠ ALLOW)",
@@ -340,7 +322,6 @@ mcp_app.add_typer(rules_app, name="rules")
 mcp_app.add_typer(pairing_app, name="pairing")
 app.add_typer(event_app, name="event")
 app.add_typer(observation_app, name="observation")
-app.add_typer(merge_receipt_app, name="merge-receipt")
 app.add_typer(policy_app, name="policy")
 policy_app.add_typer(trust_app, name="trust")
 app.add_typer(schema_app, name="schema")
@@ -5321,230 +5302,6 @@ def event_validate(
         for reason in reasons:
             console.print(f"  - {reason}")
     raise typer.Exit(0 if ok else 1)
-
-
-_MERGE_LEDGER_DAMAGED = (
-    "the receipt ledger has a row that cannot be read, so the latest receipt is unknown"
-)
-
-
-def _merge_receipt_input(file: str | None, stdin_flag: bool, json_output: bool) -> object:
-    """Load JSON for a merge-receipt command or exit 2 (an unreadable input is not a verdict)."""
-    data, err = _load_event_payload(Path(file) if file else None, stdin_flag)
-    if err is None:
-        return data
-    if json_output:
-        typer.echo(json.dumps({"ok": False, "reasons": [err], "exit_code": 2}, sort_keys=True))
-    else:
-        typer.echo(f"ERROR: cannot load input: {err}", err=True)
-    raise typer.Exit(2)
-
-
-@merge_receipt_app.command("validate")
-def merge_receipt_validate(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Validate one hyodo.merge-receipt/v1 receipt. Does not write anything.
-
-    Exit: 0 valid · 1 invalid · 2 unreadable input. ``all_checks_passed`` in
-    the JSON is true only when every recorded check concluded ``success``.
-    """
-    data = _merge_receipt_input(file, stdin_flag, json_output)
-    ok, reasons, normalized = validate_merge_receipt(data)
-    passed = bool(ok and normalized is not None and receipt_passed(normalized))
-    if json_output:
-        typer.echo(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "reasons": reasons,
-                    "receipt_id": normalized["receipt_id"] if normalized else None,
-                    "all_checks_passed": passed,
-                    "exit_code": 0 if ok else 1,
-                },
-                sort_keys=True,
-            )
-        )
-    elif ok:
-        typer.echo("VALID hyodo.merge-receipt/v1" + ("" if passed else " (not all checks passed)"))
-    else:
-        typer.echo("INVALID merge receipt: " + ", ".join(reasons))
-    raise typer.Exit(0 if ok else 1)
-
-
-@merge_receipt_app.command("record")
-def merge_receipt_record(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Append a validated receipt to .hyodo/merge-receipts.jsonl (idempotent).
-
-    A receipt that does not validate is refused, not stored. A failed-check
-    receipt is a valid record and is stored; it never reads as a pass.
-    Exit: 0 recorded · 2 refused or unreadable.
-    """
-    data = _merge_receipt_input(file, stdin_flag, json_output)
-    recorded, detail = append_merge_receipt(Path(root), data)
-    if json_output:
-        key = "receipt_id" if recorded else "reasons"
-        typer.echo(json.dumps({"recorded": recorded, key: detail}, sort_keys=True))
-    elif recorded:
-        typer.echo(f"RECORDED {detail}")
-    else:
-        typer.echo(f"ERROR: receipt refused: {detail}", err=True)
-    raise typer.Exit(0 if recorded else 2)
-
-
-@merge_receipt_app.command("plan")
-def merge_receipt_plan(
-    file: str | None = typer.Option(
-        None, "--file", "-f", help="JSON list of candidates or single receipts"
-    ),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read the JSON list from stdin"),
-    requests: str | None = typer.Option(
-        None,
-        "--requests",
-        help="Comma-separated request numbers; uses each one's latest receipt in --root",
-    ),
-    main_sha: str | None = typer.Option(
-        None, "--main", help="Current main commit id; code requests must be based on it"
-    ),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Read-only: may these requests merge in parallel, as one batch, or only serially?
-
-    Compares declared touched paths and base commit ids. notes + no shared
-    paths -> parallel; code + no shared paths -> batch-check (never parallel);
-    shared paths or any doubt -> serial. Writes nothing.
-    Exit: 0 parallel or batch-check · 1 serial · 2 unreadable input.
-    """
-    if requests is not None:
-        if file or stdin_flag:
-            typer.echo("ERROR: use --requests or --file/--stdin, not both", err=True)
-            raise typer.Exit(2)
-        try:
-            numbers = [int(part) for part in requests.split(",") if part.strip()]
-        except ValueError:
-            typer.echo("ERROR: --requests must be comma-separated integers", err=True)
-            raise typer.Exit(2) from None
-        rows, missing = latest_single_receipts(Path(root), numbers)
-        if missing:
-            plan = plan_merge([])
-            if not merge_receipt_ledger_intact(Path(root)):
-                plan["reason"] = "ledger_unobserved"
-                plan["detail"] = _MERGE_LEDGER_DAMAGED
-            elif unresolved := unresolved_requests(Path(root), missing):
-                plan["reason"] = next(iter(unresolved.values()))
-                plan["detail"] = f"no receipt is certainly the latest for: {unresolved}"
-            else:
-                plan["reason"] = "no_receipt"
-                plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
-            plan["requests"] = numbers
-        else:
-            plan = plan_merge(rows, main_sha=main_sha)
-    else:
-        plan = plan_merge(_merge_receipt_input(file, stdin_flag, json_output), main_sha=main_sha)
-
-    if json_output:
-        typer.echo(json.dumps(plan, sort_keys=True))
-    else:
-        typer.echo(f"{str(plan['verdict']).upper()} {plan['reason']}: {plan['detail']}")
-    raise typer.Exit(1 if plan["verdict"] == "serial" else 0)
-
-
-@merge_receipt_app.command("verify")
-def merge_receipt_verify(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    request: int | None = typer.Option(
-        None,
-        "--request",
-        help="Use this request's latest single receipt in --root instead of --file/--stdin",
-    ),
-    head: list[str] | None = typer.Option(  # noqa: B008 - typer repeatable-option pattern
-        None,
-        "--head",
-        help=(
-            "The pull request's latest commit, as observed by the caller: a bare 40-hex id "
-            "for a single receipt, or REQUEST=ID (repeat per member) for a batch"
-        ),
-    ),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Read-only: does the receipt name the commit the pull request has now?
-
-    Compares each receipted ``head_sha`` with the pull request's latest commit
-    that you observed (HyoDo makes no network call). A commit pushed after the
-    receipt makes it STALE. A match is not approval.
-    Exit: 0 match · 1 stale or invalid receipt · 2 unobserved head or unreadable input.
-    """
-
-    def _fail(message: str) -> typer.Exit:
-        if json_output:
-            typer.echo(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
-        else:
-            typer.echo(f"ERROR: {message}", err=True)
-        return typer.Exit(2)
-
-    if request is not None:
-        if file or stdin_flag:
-            raise _fail("use --request or --file/--stdin, not both")
-        found, missing = latest_single_receipts(Path(root), [request])
-        if missing and not merge_receipt_ledger_intact(Path(root)):
-            raise _fail(_MERGE_LEDGER_DAMAGED)
-        if unresolved := unresolved_requests(Path(root), missing):
-            raise _fail(
-                f"{unresolved[request]}: request {request} has no latest receipt; use --file"
-            )
-        if missing:
-            raise _fail(f"no valid single receipt recorded for request {request}")
-        data: object = found[0]
-    else:
-        data = _merge_receipt_input(file, stdin_flag, json_output)
-
-    if not head:
-        raise _fail("--head is required: the pull request's latest commit")
-    observed: dict[int, str] | str
-    if all("=" in item for item in head):
-        observed = {}
-        for item in head:
-            number, _, sha = item.partition("=")
-            if re.fullmatch(r"[0-9]{1,20}", number.strip()) is None:
-                raise _fail("--head REQUEST=ID needs a request number before '='")
-            if int(number) in observed:
-                raise _fail(f"--head names request {int(number)} more than once")
-            observed[int(number)] = sha
-    elif len(head) == 1 and "=" not in head[0]:
-        observed = head[0]
-    else:
-        raise _fail("--head: give one bare commit id, or REQUEST=ID for every member")
-
-    result = verify_receipt_head(data, observed)
-    if isinstance(observed, dict) and result["verdict"] != HEAD_INVALID:
-        unknown = sorted(set(observed) - {m["request"] for m in result["members"]})
-        if unknown:
-            raise _fail(f"--head names requests that the receipt does not have: {unknown}")
-    exit_code = {HEAD_MATCH: 0, HEAD_STALE: 1, HEAD_INVALID: 1}.get(result["verdict"], 2)
-    if json_output:
-        typer.echo(json.dumps({**result, "exit_code": exit_code}, sort_keys=True))
-    elif result["verdict"] == HEAD_INVALID:
-        typer.echo("INVALID merge receipt: " + ", ".join(result["reasons"]))
-    else:
-        lines = [
-            f"  request {m['request']}: receipt {m['receipt_head']} · "
-            f"pull request {m['pr_head'] or 'not observed'} · {m['verdict']}"
-            for m in result["members"]
-        ]
-        typer.echo(f"{str(result['verdict']).upper()} receipt head versus pull request head")
-        for line in lines:
-            typer.echo(line)
-    raise typer.Exit(exit_code)
 
 
 @observation_app.command("record")
