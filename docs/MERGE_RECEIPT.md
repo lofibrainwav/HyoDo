@@ -105,7 +105,9 @@ hyodo merge-receipt verify --file batch.json --head 1331=<sha> --head 1326=<sha>
 validate and stores the normalized form with mode `0600`. Replaying the same
 receipt is a no-op; a damaged ledger blocks a write instead of guessing.
 `plan --requests` uses each request's latest single receipt (by `ts`) in the
-ledger; a request with no valid receipt gives `serial` / `no_receipt`.
+ledger; a request with no valid receipt gives `serial` / `no_receipt`. If any row
+cannot be read, the latest receipt is unknown: `plan --requests` gives `serial` /
+`ledger_unobserved`, and `verify --request` exits 2.
 
 `plan --file` takes a JSON list. Each item is either a full single receipt or a
 candidate with `request`, `head_sha`, `lane`, `paths` and (for code, required)

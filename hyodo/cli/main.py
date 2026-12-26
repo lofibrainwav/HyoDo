@@ -199,6 +199,7 @@ from hyodo.merge_receipt import (
     HEAD_STALE,
     append_merge_receipt,
     latest_single_receipts,
+    merge_receipt_ledger_intact,
     plan_merge,
     receipt_passed,
     validate_merge_receipt,
@@ -5170,7 +5171,10 @@ def _load_event_payload(
     if stdin_flag and file is not None:
         return None, "file_and_stdin"
     if stdin_flag:
-        text = sys.stdin.read()
+        try:
+            text = sys.stdin.read()
+        except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
+            return None, "unreadable_stdin"
         return load_event_from_text(text)
     if file is None:
         return None, "missing_input"
@@ -5308,6 +5312,11 @@ def event_validate(
     raise typer.Exit(0 if ok else 1)
 
 
+_MERGE_LEDGER_DAMAGED = (
+    "the receipt ledger has a row that cannot be read, so the latest receipt is unknown"
+)
+
+
 def _merge_receipt_input(file: str | None, stdin_flag: bool, json_output: bool) -> object:
     """Load JSON for a merge-receipt command or exit 2 (an unreadable input is not a verdict)."""
     data, err = _load_event_payload(Path(file) if file else None, stdin_flag)
@@ -5415,8 +5424,12 @@ def merge_receipt_plan(
         rows, missing = latest_single_receipts(Path(root), numbers)
         if missing:
             plan = plan_merge([])
-            plan["reason"] = "no_receipt"
-            plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
+            if merge_receipt_ledger_intact(Path(root)):
+                plan["reason"] = "no_receipt"
+                plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
+            else:
+                plan["reason"] = "ledger_unobserved"
+                plan["detail"] = _MERGE_LEDGER_DAMAGED
             plan["requests"] = numbers
         else:
             plan = plan_merge(rows, main_sha=main_sha)
@@ -5469,6 +5482,8 @@ def merge_receipt_verify(
         if file or stdin_flag:
             raise _fail("use --request or --file/--stdin, not both")
         found, missing = latest_single_receipts(Path(root), [request])
+        if missing and not merge_receipt_ledger_intact(Path(root)):
+            raise _fail(_MERGE_LEDGER_DAMAGED)
         if missing:
             raise _fail(f"no valid single receipt recorded for request {request}")
         data: object = found[0]
@@ -5482,7 +5497,7 @@ def merge_receipt_verify(
         observed = {}
         for item in head:
             number, _, sha = item.partition("=")
-            if not number.strip().isdigit():
+            if re.fullmatch(r"[0-9]{1,20}", number.strip()) is None:
                 raise _fail("--head REQUEST=ID needs a request number before '='")
             observed[int(number)] = sha
     elif len(head) == 1 and "=" not in head[0]:
@@ -5540,13 +5555,13 @@ def observation_record(
         else:
             typer.echo("ERROR: one of --file or --stdin is required", err=True)
             raise typer.Exit(2)
-    except OSError:
+    except (OSError, UnicodeError):
         typer.echo("ERROR: observation input could not be read", err=True)
         raise typer.Exit(2) from None
 
     try:
         raw = json.loads(payload_text)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         typer.echo("ERROR: observation is not valid JSON", err=True)
         raise typer.Exit(2) from None
 

@@ -29,7 +29,7 @@ import os
 import re
 import stat
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -64,6 +64,7 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ACTOR_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,64}$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_RUN_ID_RE = re.compile(r"[0-9]{1,20}")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _SINGLE_FIELDS = frozenset(
@@ -105,6 +106,11 @@ _MEMBER_FIELDS = frozenset({"request", "head_sha", "paths", "paths_digest"})
 
 def _is_int(value: object, *, minimum: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+
+def _is_one_of(value: object, allowed: Container[str]) -> bool:
+    # A JSON list or object is unhashable, so ``in`` alone would raise.
+    return isinstance(value, str) and value in allowed
 
 
 def _is_sha(value: object) -> bool:
@@ -197,13 +203,13 @@ def _checks_block(raw: object, reasons: list[str]) -> list[dict[str, Any]] | Non
         name = entry.get("name")
         run_id = entry.get("run_id")
         conclusion = entry.get("conclusion")
-        if isinstance(run_id, str) and run_id.isdigit():
+        if isinstance(run_id, str) and _RUN_ID_RE.fullmatch(run_id):
             run_id = int(run_id)
         if (
             not isinstance(name, str)
             or not name.strip()
             or not _is_int(run_id, minimum=1)
-            or conclusion not in CHECK_CONCLUSIONS
+            or not _is_one_of(conclusion, CHECK_CONCLUSIONS)
         ):
             ok = False
             continue
@@ -237,12 +243,16 @@ def validate_merge_receipt(raw: Any) -> tuple[bool, list[str], dict[str, Any] | 
     """
     if not isinstance(raw, dict):
         return False, ["not_an_object"], None
+    try:
+        json.dumps(raw, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        return False, ["not_serializable"], None
 
     reasons: list[str] = []
     if raw.get("schema") != MERGE_RECEIPT_SCHEMA_VERSION:
         reasons.append("unsupported_schema")
     kind = raw.get("receipt_kind")
-    if kind not in RECEIPT_KINDS:
+    if not _is_one_of(kind, RECEIPT_KINDS):
         reasons.append("invalid_field:receipt_kind")
     allowed = _BATCH_FIELDS if kind == "batch" else _SINGLE_FIELDS
     reasons.extend(f"unsupported_field:{key}" for key in sorted(set(raw) - allowed))
@@ -256,7 +266,7 @@ def validate_merge_receipt(raw: Any) -> tuple[bool, list[str], dict[str, Any] | 
     lane = raw.get("lane")
     if "lane" not in raw:
         reasons.append("missing_field:lane")
-    elif lane not in LANES:
+    elif not _is_one_of(lane, LANES):
         reasons.append("invalid_field:lane")
     elif kind == "batch" and lane != "code":
         # Notes never get a batch check; a batch receipt is a code-lane object.
@@ -270,7 +280,7 @@ def validate_merge_receipt(raw: Any) -> tuple[bool, list[str], dict[str, Any] | 
     actor = raw.get("actor")
     if "actor" not in raw:
         reasons.append("missing_field:actor")
-    elif actor not in ACTORS:
+    elif not _is_one_of(actor, ACTORS):
         reasons.append("invalid_field:actor")
     actor_id = raw.get("actor_id")
     if actor_id is not None and not (
@@ -439,7 +449,7 @@ def _candidate(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         return None, "invalid_field:request"
     if not _is_sha(raw.get("head_sha")):
         return None, "invalid_field:head_sha"
-    if raw.get("lane") not in LANES:
+    if not _is_one_of(raw.get("lane"), LANES):
         return None, "invalid_field:lane"
     base = raw.get("base_sha")
     if base is not None and not _is_sha(base):
@@ -645,10 +655,24 @@ def read_merge_receipts(root: Path) -> list[dict[str, Any]]:
     """Read stored receipts, re-validating each row and skipping any that fail.
 
     A row that no longer validates is not evidence, so it is dropped rather
-    than trusted because it happens to be in the file.
+    than trusted because it happens to be in the file. Use
+    ``merge_receipt_ledger_intact`` to learn whether anything was dropped.
     """
+    return _scan_merge_receipts(root)[0]
+
+
+def merge_receipt_ledger_intact(root: Path) -> bool:
+    """False when the ledger, or any row in it, cannot be read as a valid receipt.
+
+    A missing ledger is intact: nothing has been recorded yet.
+    """
+    return _scan_merge_receipts(root)[1]
+
+
+def _scan_merge_receipts(root: Path) -> tuple[list[dict[str, Any]], bool]:
     path = root / MERGE_RECEIPTS_RELATIVE_PATH
     rows: list[dict[str, Any]] = []
+    intact = True
     try:
         with path.open("r", encoding="utf-8") as handle:
             for line in handle:
@@ -658,20 +682,30 @@ def read_merge_receipts(root: Path) -> list[dict[str, Any]]:
                 try:
                     parsed = json.loads(line)
                 except (ValueError, RecursionError):
+                    intact = False
                     continue
                 ok, _reasons, normalized = validate_merge_receipt(parsed)
                 if ok and normalized is not None:
                     rows.append(normalized)
+                else:
+                    intact = False
+    except FileNotFoundError:
+        return rows, True
     except (OSError, UnicodeDecodeError):
-        return rows
-    return rows
+        return rows, False
+    return rows, intact
 
 
 def latest_single_receipts(
     root: Path, requests: Iterable[int]
 ) -> tuple[list[dict[str, Any]], list[int]]:
-    """Latest single receipt per request number (by ``ts``), plus requests with none."""
-    rows = [r for r in read_merge_receipts(root) if r["receipt_kind"] == "single"]
+    """Latest single receipt per request number (by ``ts``), plus requests with none.
+
+    If the ledger is not intact, no receipt is called the latest: the row that
+    cannot be read may be a newer one. Every request is then returned as missing.
+    """
+    stored, intact = _scan_merge_receipts(root)
+    rows = [r for r in stored if intact and r["receipt_kind"] == "single"]
     found: dict[int, dict[str, Any]] = {}
     for row in rows:
         best = found.get(row["request"])
@@ -803,6 +837,7 @@ __all__ = [
     "VERDICT_SERIAL",
     "append_merge_receipt",
     "latest_single_receipts",
+    "merge_receipt_ledger_intact",
     "normalize_path",
     "paths_digest",
     "plan_merge",

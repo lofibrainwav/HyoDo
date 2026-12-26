@@ -618,6 +618,8 @@ def count_run_events(root: Path, run_id: str) -> int | None:
     ``None`` is **not** zero: callers must treat it as unobserved, because counting an
     unreadable ledger as empty would hand out a free ALLOW to every step budget.
     A missing ledger file *is* an honest zero — nothing has been recorded yet.
+    A single line that cannot be read makes the count unobserved too: that line may
+    be a step of this run, so skipping it could keep a run below its budget.
     """
     path = root / AGENT_EVENTS_RELATIVE_PATH
     if not path.exists():
@@ -636,8 +638,10 @@ def count_run_events(root: Path, run_id: str) -> int | None:
                 try:
                     parsed = json.loads(line)
                 except (ValueError, RecursionError):
-                    continue
-                if isinstance(parsed, dict) and parsed.get("run_id") == run_id:
+                    return None
+                if not isinstance(parsed, dict):
+                    return None
+                if parsed.get("run_id") == run_id:
                     count += 1
     except (OSError, UnicodeDecodeError):
         return None
