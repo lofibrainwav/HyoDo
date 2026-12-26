@@ -5,6 +5,47 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.25.0] - 2026-12-26
+
+Adds dangerous-command coverage to `hyodo safe`, merge receipts, and
+artifact-bound verification evidence. None of them grants approval or runs
+an agent.
+
+**Before you upgrade:** `hyodo safe --strict` can now exit 1 on commands that
+4.24.3 did not report, such as `git push -f origin main`, `rm -rf "$HOME"`,
+and `TRUNCATE TABLE`. Commands that 4.24.3 blocked are still blocked.
+
+### Added
+
+- Two-level dangerous-command findings in `hyodo safe`: ALWAYS BLOCK (`high`,
+  fails `--strict`) and WARN (`medium`, exit 0). See the
+  [rule list](docs/SAFE_RULES.md) (#739, #740).
+- `hyodo merge-receipt validate`, `record`, `plan`, and `verify`. The planner
+  only answers `parallel`, `batch-check`, or `serial`; `verify` compares a
+  receipt with the head commit that the caller observed. See
+  [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
+- `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
+  evidence beside the five-input score. It does not change the score or the
+  exit code (#738).
+- `hyodo inspect --preflight` observes known repository configuration without
+  writing files, running Git, or invoking hooks (#747).
+- Optional artifact-bound check results for the independent verifier. A pass
+  stays within `HOST_REPORTED` and does not prove that a check ran (#747).
+
+### Fixed
+
+- Codex and Cursor native responses in `--shadow` mode return a message without
+  a permission field and exit 0, including for handled input errors. Outside
+  shadow mode, malformed or unsupported native events exit 2 with a reason on
+  stderr (#747).
+- An `ASK` decision becomes `deny` in Cursor `preToolUse` native responses,
+  because Cursor accepts `ask` there but does not enforce it (#747).
+
+### Evidence
+
+- See [the release receipt](docs/releases/4.25.0.md) for measured publication
+  and install evidence. Steps that nobody has measured stay `UNOBSERVED`.
+
 ## [4.24.3] - 2026-12-06
 
 Maintenance patch for the runtime-ownership evidence oracle.

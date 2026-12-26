@@ -14,8 +14,8 @@ readback; see the [4.24.3 receipt](docs/releases/4.24.3.md). The official
 ## Current release
 
 HyoDo 4.24.3 is the latest published release.
-HyoDo 4.24.3 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.24.3.md).
+HyoDo 4.25.0 is the current release target recorded by VERSION, not yet
+published. See the [release receipt](docs/releases/4.25.0.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +46,12 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 4.25.0 (release target)
+
+Add coverage to the dangerous-command check without weakening an existing block
+(#739, #740), add merge receipts with a read-only planner (#737), and bind
+independent verification to original check artifacts (#747).
 
 ### 4.24.3 (released 2026-12-07 UTC)
 
