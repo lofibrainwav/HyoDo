@@ -36,14 +36,15 @@ ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
 command forms the old patterns did not match at all.
 
 The scan reads text and does not run a shell. The lists below mean a command
-written out plainly on one line. In `git push` options and names and in an `rm`
+written out plainly on one line. They describe the spellings that the scanner
+recognizes, not every command with the same effect. In `git push` options and names and in an `rm`
 target, quotes are read as a shell reads them: `"$HOME"/"my dir"` is one path and
 `main"tain"` is the branch `maintain`. What a shell does not expand is a plain name:
 `'$HOME'`, `"~"` and the `*` in `"$HOME/*"`. A comma is a part of the name too, so
 `main,` is not `main`. A `]` or `}` directly after `$HOME` is read as text around the
 command. A quote that was open before the command on its line, as in
-`run("rm -rf $HOME")`, ends the command. In a double-quoted string `'$HOME'` counts
-as expanded, because a shell expands it there. Other spellings
+`run("rm -rf $HOME")`, ends the command. In a double-quoted string, `'$HOME'` only
+warns: a shell expands it there, but Python does not. Other spellings
 that a shell would treat as the same command, such as a quoted `"rm"` or
 `r"m"`, a quoted `rm` option, `"--hard"`, `"777"`, a backslash, a variable, an
 alias, a line continuation, or `git -C dir push`, can pass with no finding.
@@ -55,7 +56,10 @@ What blocks (fails `--strict`):
   directory such as `/work/app/node_modules`. Also `$HOME`, `${HOME}`, `"$HOME"`
   when it is the whole home folder or its contents (`"$HOME"/x` and
   `"$HOME"/"x"` are read as one path, and `$HOMEWORK` is another variable), and the `--no-preserve-root`
-  forms of `/`.
+  forms of `/`. After `--`, as in `rm -rf -- /x`, only the root, a home folder, its
+  contents and a system directory block. Before the path, only option words with an
+  `f` (such as `-rf`), `--force`, `--no-preserve-root` and `--` are read. With any
+  other option word, as in `rm -r -f ~` or `rm -r "$HOME"`, there is no finding.
 - `git push` with a long `--force` flag on any branch, including
   `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.
   Also `-f`, `-fu` or `+refspec` aimed at `main`, `master` or `trunk`, and any

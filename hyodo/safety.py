@@ -75,7 +75,7 @@ DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
     (
         "rm_rf_root",
         re.compile(
-            r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+|--no-preserve-root\s+)*"
+            r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+|--no-preserve-root\s+|--\s+)*"
             r"[\"']?(?:[/~]|\$HOME(?!\w)|\$\{HOME(?!\w))\S*"
         ),
     ),
@@ -305,7 +305,7 @@ def _shell_words(text: str, pos: int, limit: int, outer: str) -> Iterator[str]:
                 found = re.compile(f"[^{char}{outer}]*").match(text, pos + 1, limit)
                 stop = found.end() if found is not None else limit
                 if stop < limit and text[stop] == char:
-                    # Inside a double-quoted string the outer shell expands `'$HOME'`.
+                    # Inside a double-quoted string an outer shell expands `'$HOME'`.
                     expands = char == '"' or '"' in outer
                     word += _mark_literals(text[pos + 1 : stop], expands=expands)
                     pos = stop + 1
@@ -373,8 +373,13 @@ def _rm_target_level(target: str) -> tuple[str | None, str]:
 def _classify_rm(match: re.Match[str], quotes: _LineQuotes) -> tuple[str | None, str]:
     """``rm`` candidate -> (level, reason). The last token starts the matched target."""
     outer = quotes.before(match.start())
-    start = match.end() - len(match.group().split()[-1])
-    return _rm_target_level(next(_shell_words(match.string, start, quotes.end, outer), ""))
+    token = match.group().split()[-1]
+    words = _shell_words(match.string, match.end() - len(token), quotes.end, outer)
+    level, reason = _rm_target_level(next(words, ""))
+    if level == LEVEL_BLOCK and token.startswith("'$") and '"' in outer:
+        # `"rm '$HOME'"`: a shell expands it before the command runs, Python does not.
+        return LEVEL_WARN, "the home folder, or a plain name if no shell reads the outer quotes"
+    return level, reason
 
 
 _LONG_FORCE_FLAGS = frozenset({"--force", "--force-with-lease", "--force-if-includes"})

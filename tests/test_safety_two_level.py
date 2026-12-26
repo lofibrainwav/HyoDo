@@ -708,7 +708,8 @@ def test_every_quoted_part_of_a_home_target_is_read(target: str, severity: list[
 def test_source_text_after_the_command_does_not_hide_a_home_removal(home: str, tail: str) -> None:
     text = f'run("rm -rf {home}"{tail}\n'
     findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
-    assert [f.severity for f in findings] == ["high"], text
+    # A shell expands '$HOME' in a double-quoted string, Python does not.
+    assert [f.severity for f in findings] == ["medium" if "'" in home else "high"], text
 
 
 @pytest.mark.parametrize(
@@ -752,7 +753,11 @@ def test_a_single_quoted_variable_is_a_plain_name() -> None:
     for text, severity in (
         ("rm -rf '$HOME'", []),
         ("rm -rf '${HOME}'/*", []),
-        ("sh(\"rm -rf '$HOME'\")", ["high"]),  # a shell expands it in a double-quoted string
+        ("sh(\"rm -rf '$HOME'\")", ["medium"]),  # a shell expands it, Python does not
+        ("sh('rm -rf \"$HOME\"')", ["high"]),
+        ('rm -rf -- "$HOME"', ["high"]),
+        ("rm -rf -- ~", ["high"]),
+        ("rm -- $HOME/dist", []),
         ("sh('rm -rf '$HOME)", ["high"]),
         ("[rm -rf $HOME]", ["high"]),
     ):
