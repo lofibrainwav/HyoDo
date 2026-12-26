@@ -61,9 +61,10 @@ success.
 - `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
   such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
   Commands that 4.24.3 blocked are still blocked.
-- `hyodo connect claude-code`, `hyodo mcp config` and `hyodo skills ingest` now
-  exit 2 before they write anything if an existing JSON or TOML file that they
-  would change cannot be read or parsed. 4.24.3 could replace such a file. The
+- `hyodo connect` with a target, `hyodo mcp config` and `hyodo skills ingest` now
+  exit 2 before they write anything if an existing JSON, JSON Lines or TOML file
+  that they would change cannot be read or parsed. A preview exits 2 too. 4.24.3
+  could replace such a file or add to it. The
   policy file is only checked for readable text, and `connect` does not check
   YAML syntax in pre-commit or workflow files. A write that fails later, for
   example on a full disk, can still leave some files written.
@@ -71,16 +72,20 @@ success.
   it cannot extend, such as `repos: []`. 4.24.3 added a second `repos` key, which
   hid the entries that were there. It also exits 2 if the entry between the HyoDo
   markers was edited or is not alone. 4.24.3 replaced everything between them.
-- A command that stops because it cannot use a local file now exits 2 and gives a
-  reason. Examples are invalid UTF-8 and a folder without read permission. The
-  reason is on stdout where the command already reports errors there, such as
-  `hyodo connect --json`, and otherwise on stderr. 4.24.3 could stop with an
-  uncaught error and exit 1.
+- A local file or folder that a command cannot use no longer causes an uncaught
+  error. Examples are invalid UTF-8 and a folder without read permission. 4.24.3
+  could stop with an uncaught error and exit 1. A command that stops for this now
+  gives a reason and exits with its own error code. That is 2 in most commands and
+  1 in `hyodo inspect --remote-inventory` and `hyodo eye verify`. A command that
+  can go on without the file can exit 0. The reason is on stdout where the command
+  already reports errors there, such as `hyodo connect --json` and
+  `hyodo inspect`, and otherwise on stderr.
 - `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
   server that HyoDo did not write. 4.24.3 added a second one, which made the file
   invalid TOML.
-- `hyodo connect --status` now exits 2 if its own record is damaged or has an
-  unsupported schema. 4.24.3 exited 0 for invalid JSON.
+- `hyodo connect --status` now exits 2 if its own record cannot be read, is
+  damaged or has an unsupported schema. 4.24.3 exited 0 for invalid JSON and for a
+  record that it could not find because `.hyodo` was not a folder.
 
 ### Added
 
