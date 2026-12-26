@@ -32,13 +32,14 @@ This keeps destructive actions, credential exposure, deployment risk, and unsafe
 
 ## Supported Versions
 
-Security fixes target the current `4.21.x` release line, starting at
-**4.21.7**. Older releases must be upgraded before a security report can be
+Security fixes target the release line (`major.minor`) of the latest version
+published on [PyPI](https://pypi.org/project/hyodo/). Older releases must be upgraded before a security report can be
 reproduced against a supported artifact.
 
 | Version | Supported |
 |---------|-----------|
-| 4.21.7 and later 4.21.x | ✅ Current release line |
+| Release line of the latest PyPI version | ✅ Current release line |
+| 4.21.7 and later, outside that line | ❌ Upgrade required |
 | 4.21.6 | ❌ GitHub Release only; never published to PyPI; superseded by 4.21.7 |
 | < 4.21.7 | ❌ Upgrade required (checkout-controlled authority state) |
 
