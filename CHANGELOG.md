@@ -27,14 +27,18 @@ success.
   only messages. 4.24.3 returned the permission as in enforce mode. A script
   that reads `permission` or `hookSpecificOutput` in shadow mode finds no such
   field.
-- `hyodo policy check --shadow` now exits 0 also when the input is missing,
-  unreadable, or invalid. 4.24.3 exited 2 in these cases. An unsupported option
-  still exits 2. Shadow mode never blocks, so do not use its exit code as a
-  check.
+- With `--shadow`, `hyodo policy check` and `hyodo event record` now exit 0 also
+  when the input is missing, unreadable, or invalid. 4.24.3 exited 1 or 2 in most
+  of these cases. An unsupported option still exits 2. Shadow mode never blocks,
+  so do not use its exit code as a check.
 - `--native-response` now exits 2 with a reason for an event that cannot carry a
-  permission, such as a post-action event. `hyodo policy check` and `hyodo event`
-  do the same for JSON that is nested too deeply. 4.24.3 stopped with an uncaught
-  error and exit 1. In shadow mode, `hyodo policy check` exits 0.
+  permission, such as a post-action event. 4.24.3 stopped with an uncaught error
+  and exit 1.
+- `hyodo policy check` and `hyodo event` now report input that they cannot parse
+  or use, and exit 2 outside shadow mode. Examples are JSON that is nested too
+  deeply, an integer that is too long, an invalid Unicode character, and a
+  working directory that is not a valid path. 4.24.3 stopped with an uncaught
+  error and exit 1 for such input.
 - An `ASK` decision is now `deny` instead of `ask` in Cursor `preToolUse` native
   responses.
 - `map_codex_permission_response` now raises `ValueError` if `updated_input` is
@@ -46,7 +50,7 @@ success.
 - The independent verifier now reads the `verification` key of its evidence in a
   defined format and returns `BLOCK` for any other value. It also returns
   `BLOCK` if the input contains `verification_summary`, which is for output only.
-  4.24.3 accepted any value in both keys. Move free text to another key.
+  4.24.3 did not check these two keys. Move free text to another key.
 - `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
   such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
   Commands that 4.24.3 blocked are still blocked.
@@ -78,7 +82,10 @@ success.
   could therefore let the action run. This was read from the code, not observed
   on a running host. 4.24.0 made the same correction for Codex (#747).
 - `hyodo policy check --shadow` no longer exits 2 when the input is missing,
-  unreadable, or invalid (#747).
+  unreadable, or invalid (#747). `hyodo event record --shadow` now does the same.
+- Input that Python cannot parse no longer stops `hyodo policy check`, `hyodo
+  event`, or the readers of the event and merge receipt ledgers with an uncaught
+  error. A host can read that exit 1 as a hook failure and run the action.
 - A Codex native response cannot carry `updatedInput` with a denial (#747).
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
