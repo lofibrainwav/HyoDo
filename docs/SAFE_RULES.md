@@ -38,8 +38,12 @@ command forms the old patterns did not match at all.
 The scan reads text and does not run a shell. The lists below mean a command
 written out plainly on one line. In `git push` options and names and in an `rm`
 target, quotes are read as a shell reads them: `"$HOME"/"my dir"` is one path and
-`main"tain"` is the branch `maintain`. A quote that was open before the command on
-its line, as in `run("rm -rf $HOME")`, ends the command. Other spellings
+`main"tain"` is the branch `maintain`. What a shell does not expand is a plain name:
+`'$HOME'`, `"~"` and the `*` in `"$HOME/*"`. A comma is a part of the name too, so
+`main,` is not `main`. A `]` or `}` directly after `$HOME` is read as text around the
+command. A quote that was open before the command on its line, as in
+`run("rm -rf $HOME")`, ends the command. In a double-quoted string `'$HOME'` counts
+as expanded, because a shell expands it there. Other spellings
 that a shell would treat as the same command, such as a quoted `"rm"` or
 `r"m"`, a quoted `rm` option, `"--hard"`, `"777"`, a backslash, a variable, an
 alias, a line continuation, or `git -C dir push`, can pass with no finding.

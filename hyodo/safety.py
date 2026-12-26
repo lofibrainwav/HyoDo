@@ -263,12 +263,31 @@ class _LineQuotes:
         return bool(letters) and after.isalpha() and letters.lower() not in _STRING_PREFIXES
 
 
+# A shell does not expand these characters when they are quoted, so a quoted one is
+# only a part of a name. Each is moved to a private code point to tell them apart.
+# ``$`` is different: it expands in double quotes. ``${...}`` stays as it is there.
+_LITERAL_WHEN_QUOTED = re.compile(r"\$\{[^}]*\}|[*?~,\[\]{}\\]")
+_LITERAL_IN_SINGLE_QUOTES = re.compile(r"[*?~,\[\]{}\\$]")
+_LITERAL_OFFSET = 0xE000
+_UNMARK_LITERALS = {_LITERAL_OFFSET + ord(char): char for char in "*?~,[]{}\\$"}
+
+
+def _mark_literals(quoted: str, *, expands: bool) -> str:
+    """Mark the characters of a quoted part that a shell would not expand."""
+    pattern = _LITERAL_WHEN_QUOTED if expands else _LITERAL_IN_SINGLE_QUOTES
+    return pattern.sub(
+        lambda found: found[0] if len(found[0]) > 1 else chr(_LITERAL_OFFSET + ord(found[0])),
+        quoted,
+    )
+
+
 def _shell_words(text: str, pos: int, limit: int, outer: str) -> Iterator[str]:
     """Yield the shell words of a command in ``text[pos:limit]``, with quotes removed.
 
     *outer* holds the quotes that were open before the command. One of them ends the
     command, and so does a quote that is not closed again, because it closes a string
     that began on an earlier line. An unclosed quote at the start of a word is skipped.
+    Quoted characters that a shell would not expand are marked: see `_mark_literals`.
     """
     skip = False  # the next word is the file of a redirection
     while pos < limit:
@@ -286,11 +305,10 @@ def _shell_words(text: str, pos: int, limit: int, outer: str) -> Iterator[str]:
                 found = re.compile(f"[^{char}{outer}]*").match(text, pos + 1, limit)
                 stop = found.end() if found is not None else limit
                 if stop < limit and text[stop] == char:
-                    word, pos = word + text[pos + 1 : stop], stop + 1
-                    if re.compile(r"[,\]](?=[\s)\]]|$)").match(text, pos, limit):
-                        pos += 1  # a list or a sentence goes on, not the word
-                        started = True
-                        break
+                    # Inside a double-quoted string the outer shell expands `'$HOME'`.
+                    expands = char == '"' or '"' in outer
+                    word += _mark_literals(text[pos + 1 : stop], expands=expands)
+                    pos = stop + 1
                 elif started:
                     done = True
                     break
@@ -317,10 +335,12 @@ def _rm_target_level(target: str) -> tuple[str | None, str]:
     """Classify the target of an ``rm``, given as one shell word."""
     home = re.match(r"\$(?:HOME|\{HOME(?::?[-=?+][^}]*)?\})", target)
     if home is not None:
-        # A comma, a bracket or an escape can be text that follows the command.
-        if re.match(r"[^/*?,\]}\\:!{\[]", target[home.end() :]):
+        # `]`, `}` and `\n` can be text that follows the command, as in `[rm $HOME]`.
+        if re.match(r"[^/*{\]}\\]|\\(?![nrt])", target[home.end() :]):
             return LEVEL_WARN, "a path beside the home folder"
         target = "~" + target[home.end() :]
+    if not target.startswith(("/", "~")):
+        return None, "a relative path"  # such as a quoted "~" or a single-quoted '$HOME'
     wild = False
     while True:  # peel trailing slashes and glob tails: `/*`, `/.*`
         stripped = target.rstrip("/")
@@ -373,8 +393,8 @@ def _classify_git_push(match: re.Match[str], quotes: _LineQuotes) -> tuple[str |
     options_done = False
     outer = quotes.before(match.start())
     words = _shell_words(match.string, match.start(), match.end(), outer)
-    for raw in itertools.islice(words, 2, None):
-        word = raw.rstrip(",")  # in prose a comma can follow the command
+    for marked in itertools.islice(words, 2, None):
+        word = marked.translate(_UNMARK_LITERALS)  # Git reads `*` itself, quoted or not
         if options_done or not word.startswith("-") or word == "-":
             positional.append(word)
         elif word == "--":

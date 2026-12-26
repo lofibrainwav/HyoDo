@@ -690,7 +690,7 @@ def test_a_home_removal_inside_a_quoted_command_stays_blocked() -> None:
         ('"$HOME"/pro"jects"/"a"', ["medium"]),
         ('"$HOME""/projects"', ["medium"]),
         ('"$HOME"""/projects', ["medium"]),
-        ('"$HOME"/"*"', ["high"]),
+        ('"$HOME"/"*"', ["medium"]),  # a file with the name "*"
         ('"$HOME""/"', ["high"]),
         ('"$HOME"/"My Files"', ["medium"]),
     ],
@@ -726,6 +726,15 @@ def test_source_text_after_the_command_does_not_hide_a_home_removal(home: str, t
         ("git push -f -o main origin feature", ["medium"]),
         ("git push -ofix origin main", []),
         ("git push -f origin feature 2>main", ["medium"]),
+        ("git push -f origin main,", ["medium"]),
+        ("git push -f origin 'main,'", ["medium"]),
+        ("git push -f origin '+refs/heads/*'", ["high"]),
+        ('rm -rf "~"', []),
+        ('rm -rf "~"/x', []),
+        ('rm -rf "$HOME/*"', ["medium"]),
+        ("rm -rf $HOME,old", ["medium"]),
+        ("rm -rf $HOME\\ old", ["medium"]),
+        ("rm -rf $HOME/*/", ["high"]),
         ("git push -f origin main 2>&1", ["high"]),
     ],
 )
@@ -735,6 +744,18 @@ def test_a_command_is_read_as_a_shell_reads_it(command: str, severity: list[str]
     if quote:
         texts += [f"run(f{quote}{command}{quote}, check=True)", f"[{quote}{command}{quote},1]"]
     for text in texts:
+        findings = [f for f in scan_text(text + "\n") if f.category == "dangerous_command"]
+        assert [f.severity for f in findings] == severity, text
+
+
+def test_a_single_quoted_variable_is_a_plain_name() -> None:
+    for text, severity in (
+        ("rm -rf '$HOME'", []),
+        ("rm -rf '${HOME}'/*", []),
+        ("sh(\"rm -rf '$HOME'\")", ["high"]),  # a shell expands it in a double-quoted string
+        ("sh('rm -rf '$HOME)", ["high"]),
+        ("[rm -rf $HOME]", ["high"]),
+    ):
         findings = [f for f in scan_text(text + "\n") if f.category == "dangerous_command"]
         assert [f.severity for f in findings] == severity, text
 
