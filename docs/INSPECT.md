@@ -8,7 +8,7 @@ unobserved region is explicitly enumerated under `unreadable`. Every
 conclusion cites a file digest, a chunk id, or a byte range; nothing is ever
 silently treated as "checked and clean".
 
-`hyodo inspect` is a local, read-only report generator. It never calls
+`hyodo inspect` is a local report generator that does not change its input files. It never calls
 `evaluate_policy` and never makes a network call — absorbing a directory the
 operator explicitly pointed HyoDo at is not itself an external variable the
 way fetching a skill from an unlisted source is (see `docs/SKILLS.md`).
