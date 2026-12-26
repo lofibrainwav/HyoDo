@@ -90,8 +90,11 @@ success.
   already reports errors there, such as `hyodo connect --json` and
   `hyodo inspect`, and otherwise on stderr.
 - `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
-  server that HyoDo did not write. 4.24.3 added a second one, which made the file
-  invalid TOML.
+  server that HyoDo did not write, or if the entry between the HyoDo markers was
+  edited. 4.24.3 added a second server, which made the file invalid TOML, or
+  replaced the edited entry without a backup.
+- `hyodo inspect` now exits 1 if a `--remote-inventory` file is one of the two
+  manifest files that it writes. 4.24.3 replaced that file.
 - `hyodo connect --status` now exits 2 if its own record cannot be read, is
   damaged or has an unsupported schema. 4.24.3 exited 0 for invalid JSON and for a
   record that it could not find because `.hyodo` was not a folder.
@@ -109,6 +112,10 @@ success.
   artifact SHA, the command exits 2 (#738).
 - Optional artifact-bound check results for the independent verifier. A pass
   stays within `HOST_REPORTED` and does not prove that a check ran (#747).
+
+### Changed
+
+- The optional `mutation` extra now pins mutmut 3.10.0 instead of 3.8.1.
 
 ### Fixed
 

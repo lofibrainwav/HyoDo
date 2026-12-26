@@ -212,7 +212,7 @@ exclude_lines = [
     "def __repr__",
 ]
 
-# Mutation testing configuration (mutmut 3.8.0).
+# Mutation testing configuration (mutmut 3.10.0).
 # Run in an isolated checkout: mutmut run
 [tool.mutmut]
 source_paths = ["hyodo"]
