@@ -1061,3 +1061,38 @@ def test_precommit_layout_that_cannot_be_extended_is_refused(tmp_path: Path, tex
         assert result.exit_code == 2, result.output
     assert config.read_text(encoding="utf-8") == text
     assert not (tmp_path / ".hyodo").exists()
+
+
+_MARKED = connect_mod.build_precommit_config(None).removeprefix("repos:\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos:\n" + _MARKED + "---\na: 1\n",
+        "exclude: |\n" + _MARKED + "repos:\n  - repo: local\n    hooks: []\n",
+        "exclude: |\n" + _MARKED,
+        "repos:\n" + _MARKED + _MARKED,
+        "repos:\n  # hyodo:connect:begin\n  - repo: local\n    hooks: []\n",
+        "repos:\n  - repo: local\n    x: |\n      # hyodo:connect:begin\n      - a\n"
+        "      # hyodo:connect:end\n    hooks: []\n",
+        "repos: []\n" + _MARKED,
+    ],
+)
+def test_misplaced_precommit_markers_are_refused(text: str) -> None:
+    with pytest.raises(ValueError, match="not"):
+        connect_mod.build_precommit_config(text)
+
+
+def test_an_entry_with_the_wrong_indent_from_4_24_3_is_repaired() -> None:
+    yaml = pytest.importorskip("yaml")
+    rest = "- repo: local\n  hooks: []\n"
+    merged = connect_mod.build_precommit_config("repos:\n" + _MARKED + rest)
+    assert yaml.safe_load(merged)["repos"][1:] == [{"repo": "local", "hooks": []}]
+    assert merged.endswith(rest)
+
+
+def test_a_list_under_a_later_key_does_not_set_the_indent() -> None:
+    text = "repos:\ndefault_stages:\n- commit\n"
+    merged = connect_mod.build_precommit_config(text)
+    assert connect_mod.build_precommit_config(merged) == merged

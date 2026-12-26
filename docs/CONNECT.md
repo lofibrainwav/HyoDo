@@ -196,7 +196,8 @@ depends on cannot be read or safely merged, the preview and `--write` both
 exit 2 and write nothing. This covers JSON that cannot be parsed or has the wrong
 type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
 plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
-top-level key and a quoted top-level value that spans lines are refused too. It is
+top-level key, a quoted top-level value that spans lines, and HyoDo markers that are
+not around one entry of that list are refused too. It is
 not a YAML syntax check, so an error elsewhere in the file is not reported.
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
 replaced and kept as `.bak`. `connect cursor` and `connect codex`

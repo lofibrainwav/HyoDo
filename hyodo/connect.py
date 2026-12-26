@@ -252,6 +252,29 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
     return position, "  "
 
 
+def _precommit_owned_lines(lines: list[str], position: int | None) -> tuple[int, int]:
+    """Return the first and last line index of the block that HyoDo wrote."""
+    problem = ValueError("its HyoDo markers are not around one entry of the repos list")
+    bare = [line.strip() for line in lines]
+    begin, end = _PRECOMMIT_MARKER_BEGIN.strip(), _PRECOMMIT_MARKER_END.strip()
+    if position is None or sum("hyodo:connect:" in line for line in lines) != 2:
+        raise problem
+    if bare.count(begin) != 1 or bare.count(end) != 1:
+        raise problem
+    first, last = bare.index(begin), bare.index(end)
+    if not position <= first < last:
+        raise problem
+    if any(_YAML_KEY.fullmatch(line.rstrip()) for line in lines[position : last + 1]):
+        raise problem
+    owned = next((line for line in lines[first:last] if not line.lstrip().startswith("#")), "")
+    item = _YAML_ITEM.match(owned.rstrip())
+    before = (_YAML_ITEM.match(line.rstrip()) for line in lines[position:first])
+    listed = next((found.group(1) for found in before if found is not None), None)
+    if item is None or (listed is not None and item.group(1) != listed):
+        raise problem
+    return first, last
+
+
 def build_precommit_config(existing_text: str | None) -> str:
     """Return the full ``.pre-commit-config.yaml`` content.
 
@@ -264,21 +287,19 @@ def build_precommit_config(existing_text: str | None) -> str:
     if existing_text is None:
         return f"repos:\n{_precommit_block()}"
 
-    if _PRECOMMIT_MARKER_BEGIN in existing_text and _PRECOMMIT_MARKER_END in existing_text:
-        start = existing_text.index(_PRECOMMIT_MARKER_BEGIN)
-        end = existing_text.index(_PRECOMMIT_MARKER_END) + len(_PRECOMMIT_MARKER_END)
-        if end < start:
-            raise ValueError("its HyoDo markers are in the wrong order")
-        owned = re.search(r"(?m)^( *)- repo:", existing_text[start:end])
-        # Consume exactly one trailing newline after the end marker, if present,
-        # so re-running this doesn't accumulate blank lines.
-        if end < len(existing_text) and existing_text[end] == "\n":
-            end += 1
-        block = _precommit_block(owned.group(1) if owned else "  ")
-        return existing_text[:start] + block + existing_text[end:]
-
     lines = existing_text.splitlines(keepends=True)
     position, indent = _precommit_insertion(lines)
+    if "hyodo:connect:" in existing_text:
+        first, last = _precommit_owned_lines(lines, position)
+        # The other entries set the indent; 4.24.3 always wrote two spaces.
+        others = lines[position or 0 : first]
+        for line in lines[last + 1 :]:
+            if _YAML_KEY.fullmatch(line.rstrip()):
+                break
+            others.append(line)
+        items = (_YAML_ITEM.match(line.rstrip()) for line in others)
+        indent = next((item.group(1) for item in items if item is not None), indent)
+        return "".join(lines[:first]) + _precommit_block(indent) + "".join(lines[last + 1 :])
     if position is None:
         position, block = len(lines), f"repos:\n{_precommit_block()}"
     else:
