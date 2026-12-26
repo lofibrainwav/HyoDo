@@ -18,6 +18,7 @@ Examples:
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import math
@@ -43,6 +44,7 @@ from rich.console import Console
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.table import Table
+from typer.core import TyperGroup
 
 from hyodo import (
     SCORE_FORMULA_LINEAGE,
@@ -251,7 +253,48 @@ from hyodo.user_state import checkout_shadow
 from hyodo.verdict import explain_decision, render_verdict_line
 from hyodo.verification_view import build_verification_view
 
+#: The base of every usage error. Newer Typer versions carry their own copy of Click.
+_USAGE_ERROR: type[Exception] = typer.BadParameter.__mro__[2]
+
+
+class _HyodoGroup(TyperGroup):
+    """End a command with exit 2 when a local file cannot be used, not a traceback."""
+
+    def invoke(self, ctx: Any) -> Any:
+        """Run the command and report an unusable file on stderr."""
+        try:
+            return super().invoke(ctx)
+        except BrokenPipeError:
+            raise
+        except (OSError, ValueError, RecursionError) as exc:
+            typer.echo(f"HyoDo stopped: {type(exc).__name__}: {exc}"[:500], err=True)
+            raise typer.Exit(2) from exc
+
+
+def _hook_safe(command: Callable[..., None]) -> Callable[..., None]:
+    """Keep an unexpected error inside the hook contract.
+
+    A host can read any exit other than 2 as a failed hook and run the action.
+    """
+
+    @functools.wraps(command)
+    def guarded(*args: Any, **kwargs: Any) -> None:
+        """Run the hook command; an unexpected error blocks, except in shadow mode."""
+        try:
+            command(*args, **kwargs)
+        except (typer.Exit, typer.Abort, _USAGE_ERROR):
+            raise
+        except Exception as exc:
+            shadow = kwargs.get("shadow") is True
+            prefix = "[SHADOW, not blocking] " if shadow else ""
+            typer.echo(f"{prefix}HYODO UNOBSERVED: internal_error:{type(exc).__name__}.", err=True)
+            raise typer.Exit(0 if shadow else 2) from exc
+
+    return guarded
+
+
 app = typer.Typer(
+    cls=_HyodoGroup,
     name="hyodo",
     help="HyoDo - Local evidence verification for AI-assisted work.",
     add_completion=True,
@@ -5371,6 +5414,7 @@ def observation_record(
 
 
 @event_app.command("record")
+@_hook_safe
 def event_record(
     file: str | None = typer.Option(
         None,
@@ -5958,6 +6002,7 @@ def _policy_check_unobserved(
 
 
 @policy_app.command("check")
+@_hook_safe
 def policy_check(
     file: str | None = typer.Option(
         None,

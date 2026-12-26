@@ -89,10 +89,9 @@ def _optional_str(value: object) -> str | None:
 def read_access_log_result(root: Path, limit: int = 100) -> AccessReadResult:
     """Read valid rows while distinguishing absent, corrupt, and unreadable state."""
     path = root / ACCESS_LEDGER_PATH
-    if not path.exists():
-        return AccessReadResult(state="ABSENT", entries=[])
-
     try:
+        if not path.exists():
+            return AccessReadResult(state="ABSENT", entries=[])
         lines = path.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeDecodeError):
         return AccessReadResult(state="UNOBSERVED", entries=[], reason="read_failed")

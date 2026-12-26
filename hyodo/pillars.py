@@ -88,7 +88,7 @@ def _pyproject_project_name(root: Path) -> str | None:
     """
     try:
         text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     in_project_table = False
     for raw_line in text.splitlines():
@@ -162,7 +162,7 @@ def _parse_python_files(paths: list[Path]) -> list[ast.Module]:
     for path in paths:
         try:
             trees.append(ast.parse(path.read_text(encoding="utf-8")))
-        except (OSError, SyntaxError):
+        except (OSError, SyntaxError, ValueError, RecursionError):
             # An unreadable file is a missing data point, not a zero; the
             # remaining files still produce an honest partial measurement.
             continue

@@ -114,12 +114,12 @@ def parse_scan_exceptions(root: Path) -> ScanExceptionsConfig:
     `load_scan_exceptions`, which applies nothing unapproved.
     """
     path = root / SCAN_EXCEPTIONS_RELATIVE_PATH
-    if not path.exists():
-        return ScanExceptionsConfig(general=(), safety=())
     try:
+        if not path.exists():
+            return ScanExceptionsConfig(general=(), safety=())
         raw = path.read_bytes()
         data = tomllib.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ScanExceptionsConfigError(f"cannot read {path}: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema") != SCAN_EXCEPTIONS_SCHEMA:
         raise ScanExceptionsConfigError(f"schema must equal {SCAN_EXCEPTIONS_SCHEMA!r}")

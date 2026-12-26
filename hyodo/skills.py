@@ -283,7 +283,7 @@ def resolve_source(root: Path, source: str) -> ParsedSource:
         rel_str = source
     try:
         text = resolved.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return ParsedSource(
             kind="path",
             raw_source=source,
@@ -809,7 +809,7 @@ def _rules_for_manifest_entry(entry: dict[str, Any], root: Path) -> list[Rule]:
         return []
     try:
         text = target.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return []
     name = entry.get("name")
     skill_name = name if isinstance(name, str) and name else skill_name_for(target)
@@ -833,6 +833,8 @@ def _source_digest_mismatch(entry: dict[str, Any], root: Path) -> bool:
         current = target.read_text(encoding="utf-8")
     except OSError:
         return False
+    except UnicodeError:
+        return True  # it was text when it was ingested
     return content_digest(current) != expected
 
 

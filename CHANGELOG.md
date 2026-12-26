@@ -70,6 +70,9 @@ success.
 - `hyodo connect pre-commit` now exits 2 for a `.pre-commit-config.yaml` layout that
   it cannot extend, such as `repos: []`. 4.24.3 added a second `repos` key, which
   hid the entries that were there.
+- A command that stops because it cannot use a local file now exits 2 with a reason
+  on stderr. Examples are invalid UTF-8 and a folder without read permission.
+  4.24.3 could stop with an uncaught error and exit 1.
 - `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
   server that HyoDo did not write. 4.24.3 added a second one, which made the file
   invalid TOML.
@@ -106,6 +109,10 @@ success.
   UTF-8 could stop `hyodo policy check`, `hyodo event` and other commands that
   read local JSON. A host can read that exit 1 as a hook failure and run the
   action. Local JSON readers now report such input.
+- A policy file or `.hyodo/config.toml` with invalid UTF-8 no longer stops
+  `hyodo policy check` and `hyodo event record` with an uncaught error. An invalid
+  policy is `UNOBSERVED`, and an invalid display config is ignored. Any other
+  unexpected error in these two commands now exits 2, or 0 with `--shadow`.
 - `hyodo connect pre-commit` follows the list indentation of the existing file.
   4.24.3 wrote invalid YAML if the `repos` list was not indented by two spaces.
 - A ledger whose last row has no newline stays readable after the next append.

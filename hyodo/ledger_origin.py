@@ -100,9 +100,9 @@ def ledger_origin(root: Path, relative: Path) -> str:
     """Classify the ledger at *root* / *relative* against its local anchor."""
     resolved = root.expanduser().resolve()
     path = resolved / relative
-    if not path.exists():
-        return ORIGIN_ABSENT
     try:
+        if not path.exists():
+            return ORIGIN_ABSENT
         content = path.read_bytes()
     except OSError:
         return ORIGIN_UNVERIFIED
