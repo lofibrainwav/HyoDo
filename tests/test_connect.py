@@ -1128,6 +1128,8 @@ def test_block_text_without_a_final_newline_is_not_changed(header: str) -> None:
         "# note: |",
         "exclude: |\n  ^vendor/\nfail_fast: true",
         "exclude: |-\n  ^vendor/",
+        "exclude: |",
+        "exclude: &q\n  'a b'",
         "exclude: 'a |'",
         'exclude: "a\\"b"',
         "exclude: 'it''s'",
@@ -1140,7 +1142,18 @@ def test_other_files_without_a_final_newline_keep_their_values(text: str) -> Non
     assert merged == (yaml.safe_load(text) or {})
 
 
-@pytest.mark.parametrize("value", ['"a\\"\n  b"', "'it''s\n  b'", '"a\n  b"'])
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"a\\"\n  b"',
+        "'it''s\n  b'",
+        '"a\n  b"',
+        '&q "a\n  b"',
+        "!!str 'a\n  b'",
+        "&q  # c\n\n  # d\n  'a\n  b'",
+        '\n  "a\n  b"',
+    ],
+)
 def test_a_quoted_value_that_spans_lines_is_refused(value: str) -> None:
     with pytest.raises(ValueError, match="next line"):
         connect_mod.build_precommit_config(f"exclude: {value}\n")

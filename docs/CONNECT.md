@@ -198,7 +198,8 @@ depends on cannot be read or safely merged, the preview and `--write` both
 exit 2 and write nothing. This covers JSON that cannot be parsed or has the wrong
 type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
 plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
-top-level key and a quoted top-level value that spans lines are refused too. If the
+top-level key and a quoted top-level value that spans lines are refused too, also
+when an anchor, a tag or a new line is before its first quote. If the
 file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only
 its indent and the plain version in `rev` can differ. An edited entry, a second
 entry, another repo, or a YAML anchor, alias or tag between the markers is refused,

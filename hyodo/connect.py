@@ -214,13 +214,22 @@ _YAML_BLOCK_TEXT = re.compile(
 )
 
 
+_YAML_PROPERTIES = re.compile(r"(?:[&!]\S*(?:[ \t]+|$))*")
+
+
+def _is_open_quote(text: str) -> bool:
+    """Whether *text* starts a quoted value that does not end on the same line."""
+    text = text[_YAML_PROPERTIES.match(text).end() :]  # type: ignore[union-attr]
+    return text[:1] in {"'", '"'} and _YAML_QUOTED.match(text) is None
+
+
 def _ends_in_block_text(lines: list[str]) -> bool:
     """Whether the last lines are the text of a ``|`` or ``>`` value."""
     lowest: int | None = None  # the smallest indent of the lines after the current one
     for line in reversed([line.rstrip() for line in lines if line.strip()]):
         header = _YAML_BLOCK_TEXT.fullmatch(line)
         indent = len(line) - len(line.lstrip(" "))
-        if header is not None and (lowest is None or indent < lowest):
+        if header is not None and lowest is not None and indent < lowest:
             return True
         lowest = indent if lowest is None else min(lowest, indent)
     return False
@@ -250,7 +259,13 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
             if value and not value.startswith("#"):
                 raise ValueError("its repos value is not a block list")
             position = index + 1
-        elif value[:1] in {"'", '"'} and _YAML_QUOTED.match(value) is None:
+        else:
+            if not re.sub(r"(?:^|[ \t])#.*", "", _YAML_PROPERTIES.sub("", value, count=1)).strip():
+                # Only an anchor, a tag or a comment: the value starts on a later line.
+                later = (text.strip() for text in lines[index + 1 :])
+                value = next((text for text in later if text and text[0] != "#"), "")
+            if not _is_open_quote(value):
+                continue
             raise ValueError("it has a quoted value that continues on the next line")
     if position is None:
         if not keys and any(line.strip() and line.startswith(" ") for line in lines):
