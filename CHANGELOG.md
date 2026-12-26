@@ -27,9 +27,10 @@ success.
   only messages. 4.24.3 returned the permission as in enforce mode. A script
   that reads `permission` or `hookSpecificOutput` in shadow mode finds no such
   field.
-- `hyodo policy check --shadow` now exits 0 also when it cannot read or validate
-  the input. 4.24.3 exited 2 for invalid JSON and for invalid events. Shadow
-  mode never blocks, so do not use its exit code as a check.
+- `hyodo policy check --shadow` now exits 0 also when the input is missing,
+  unreadable, or invalid. 4.24.3 exited 2 in these cases. An unsupported option
+  still exits 2. Shadow mode never blocks, so do not use its exit code as a
+  check.
 - `--native-response` now exits 2 with a reason for an event that cannot carry a
   permission, such as a post-action event. `hyodo policy check` and `hyodo event`
   do the same for JSON that is nested too deeply. 4.24.3 stopped with an uncaught
@@ -72,13 +73,12 @@ success.
 ### Fixed
 
 - `hyodo policy check --stdin --hook cursor --native-response --json` exits 0
-  whenever it writes a valid response. The inspected Cursor 3.32.25 code treats exit 1
-  and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
+  whenever it writes a valid response. The inspected Cursor 3.32.25 code treats
+  exit 1 and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
   could therefore let the action run. This was read from the code, not observed
   on a running host. 4.24.0 made the same correction for Codex (#747).
-- `hyodo policy check --shadow` no longer exits 2 when it cannot read or validate
-  the input
-  (#747).
+- `hyodo policy check --shadow` no longer exits 2 when the input is missing,
+  unreadable, or invalid (#747).
 - A Codex native response cannot carry `updatedInput` with a denial (#747).
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
