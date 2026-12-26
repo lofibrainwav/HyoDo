@@ -264,7 +264,7 @@ _LONG_FORCE_FLAGS = frozenset({"--force", "--force-with-lease", "--force-if-incl
 
 def _classify_git_push(match_text: str) -> tuple[str | None, str]:
     """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
-    force = lease = long_force = every_ref = False
+    force = lease = long_force = every_ref = mirror = False
     positional: list[set[str]] = []
     options_done = False
     for raw in match_text.split()[2:]:
@@ -288,6 +288,7 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
                 lease = True
             elif name in ("--all", "--mirror"):
                 every_ref = True
+                mirror = mirror or name == "--mirror"
         elif "f" in token[1:]:  # short cluster such as -f or -fu
             force = True
     if long_force:
@@ -295,6 +296,8 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
     refspecs = positional[1:]  # the first positional argument is the remote
     plus = any(spec.startswith("+") for specs in refspecs for spec in specs)
     if not (force or lease or plus):
+        if mirror:
+            return LEVEL_WARN, "a mirror push overwrites and deletes remote refs"
         return None, "not forced"
     destinations = [
         spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/").removeprefix("heads/")

@@ -624,3 +624,8 @@ def test_a_quoted_feature_branch_still_only_warns() -> None:
 def test_quotes_in_a_push_option_do_not_hide_it(command: str) -> None:
     findings = [f for f in scan_text(command + "\n") if f.label == "git_push_force"]
     assert [f.severity for f in findings] == ["high"]
+
+
+def test_a_mirror_push_warns_without_a_force_flag() -> None:
+    findings = [f for f in scan_text("git push --mirror backup\n") if f.label == "git_push_force"]
+    assert [f.severity for f in findings] == ["medium"]

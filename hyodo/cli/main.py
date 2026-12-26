@@ -3254,8 +3254,9 @@ def score(
     --yeong-evidence FILE --subject-sha SHA optionally adds a sixth, separate
     report: the Eternity/Yeong (永) lens-evidence state for that commit, built
     with the same rules as `hyodo lens-evidence emit`. It never changes F,
-    TOTAL, the band, or the exit code; missing or stale evidence is reported
-    UNOBSERVED, never PASS. Without the flags the output is unchanged.
+    TOTAL, the band, or the exit code. Missing evidence, or evidence for another
+    commit, is reported UNOBSERVED, never PASS. HyoDo does not judge the age of
+    the evidence. Without the flags the output is unchanged.
     """
     from hyodo import calculate_hygook_v5_score
 
