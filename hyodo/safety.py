@@ -7,13 +7,14 @@ SAST, dependency audit, tests, or human security review.
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import os
 import posixpath
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -217,51 +218,107 @@ _BUILD_ARTIFACT_DIRS = frozenset(
 _HOME_SENTINEL = "~"
 
 
-# A quoted part that goes on with the same shell word starts like a path part. What
-# follows the end of a string in source text does not: ``)``, ``,``, ``+``, or a
-# method call such as ``.split()``. A part that a space cuts off has no end quote.
-_NEXT_QUOTED_PART = re.compile(
-    r"""(?:""|'')*(?:
-        (?P<quote>["'])(?P<text>(?:[\w/*?$~-](?:(?!(?P=quote)).)*|\.(?:(?!(?P=quote))[^()])*))(?P=quote)
-        |["'](?P<cut>[\w/][^"'(),]*)$
-        |(?<=["'])(?=[\w/.*]))""",
-    re.VERBOSE,
-)
+#: Letters that can stand before the opening quote of a string, as in ``f"..."``.
+_STRING_PREFIXES = frozenset({"r", "b", "f", "u", "br", "rb", "fr", "rf"})
+_TOKEN_BEFORE = re.compile(r"[^\W\d_]*\Z")
 
 
-def _shell_word(token: str) -> str:
-    """Join the quoted and plain parts of one shell word, as in ``"$HOME"/"x"/y``.
+class _LineQuotes:
+    """Tell which quotes are open before a command on its line, and where the line ends.
 
-    A quote after the start can instead end the source string around the
-    command. Then the word stops there.
+    Such a quote belongs to the text around the command, for example a string in
+    source code, so it ends the command. Every other quote is shell syntax. Ask for
+    ascending positions: each character is then read once.
     """
-    word, rest = "", token
-    if token[:1] in ("'", '"'):
-        word, _, rest = token[1:].partition(token[0])
-        if rest.startswith((",", "]")):
-            return word
-    while rest:
-        plain = re.match(r"[^\"']*", rest)
-        end = plain.end() if plain is not None else 0
-        word, rest = word + rest[:end], rest[end:]
-        part = _NEXT_QUOTED_PART.match(rest)
-        if part is None or not part.end():
-            break
-        word += part.group("text") or part.group("cut") or ""
-        rest = rest[part.end() :]
-        if rest.startswith((",", "]")):
-            break
-    return word
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._pos = 0
+        self._open = ""
+        self.end = -1
+
+    def before(self, pos: int) -> str:
+        """Return the open quotes at *pos*, the outer one first."""
+        text = self._text
+        if pos > self.end:
+            self._pos, self._open = text.rfind("\n", 0, pos) + 1, ""
+            newline = text.find("\n", pos)
+            self.end = len(text) if newline < 0 else newline
+        while self._pos < pos:
+            char = text[self._pos]
+            if char == "\\":
+                self._pos += 1
+            elif char in self._open:
+                self._open = self._open[: self._open.index(char)]
+            elif char == '"' or (char == "'" and not self._is_apostrophe(self._pos)):
+                self._open += char
+            self._pos += 1
+        return self._open
+
+    def _is_apostrophe(self, pos: int) -> bool:
+        """Whether the quote at *pos* is inside a word of prose, as in ``don't``."""
+        found = _TOKEN_BEFORE.search(self._text, max(0, pos - 3), pos)
+        letters = found.group() if found is not None else ""
+        after = self._text[pos + 1 : pos + 2]
+        return bool(letters) and after.isalpha() and letters.lower() not in _STRING_PREFIXES
 
 
-def _rm_target_level(token: str) -> tuple[str | None, str]:
-    """Classify the target of an ``rm`` that reached the detector."""
-    # The detector's `\S*` can carry what surrounds the command in source text
-    # (`os.system("rm -rf /")`, `` `rm -rf ~` ``, `(rm -rf $HOME)`): keep only the path.
-    target = re.split(r"[`;|&)<>]", _shell_word(token), maxsplit=1)[0]
+def _shell_words(text: str, pos: int, limit: int, outer: str) -> Iterator[str]:
+    """Yield the shell words of a command in ``text[pos:limit]``, with quotes removed.
+
+    *outer* holds the quotes that were open before the command. One of them ends the
+    command, and so does a quote that is not closed again, because it closes a string
+    that began on an earlier line. An unclosed quote at the start of a word is skipped.
+    """
+    skip = False  # the next word is the file of a redirection
+    while pos < limit:
+        word, started, done = "", False, False
+        while pos < limit:
+            char = text[pos]
+            if char in outer:
+                # `"rm -rf "$HOME`: the string ends just before the word and goes on with it.
+                if started or not re.match(r"[\w/.$~*{]", text[pos + 1 : limit][:1]):
+                    done = True
+                    break
+                outer = outer[: outer.index(char)]
+                pos += 1
+            elif char in "\"'":
+                found = re.compile(f"[^{char}{outer}]*").match(text, pos + 1, limit)
+                stop = found.end() if found is not None else limit
+                if stop < limit and text[stop] == char:
+                    word, pos = word + text[pos + 1 : stop], stop + 1
+                    if re.compile(r"[,\]](?=[\s)\]]|$)").match(text, pos, limit):
+                        pos += 1  # a list or a sentence goes on, not the word
+                        started = True
+                        break
+                elif started:
+                    done = True
+                    break
+                else:
+                    pos += 1
+            elif char.isspace() or char in "`;|&)<>":
+                break
+            else:
+                found = re.compile(r"[^\s\"'`;|&)<>]+").match(text, pos, limit)
+                stop = found.end() if found is not None else pos + 1
+                word, pos = word + text[pos:stop], stop
+            started = True
+        redirects = not done and text[pos : pos + 1] in ("<", ">") and pos < limit
+        if started and not skip and not (redirects and word.isdigit()):
+            yield word
+        skip = redirects or (skip and not started)
+        if done or (pos < limit and text[pos] in "`;|&)"):
+            return
+        if pos < limit and (redirects or text[pos].isspace()):
+            pos += 1
+
+
+def _rm_target_level(target: str) -> tuple[str | None, str]:
+    """Classify the target of an ``rm``, given as one shell word."""
     home = re.match(r"\$(?:HOME|\{HOME(?::?[-=?+][^}]*)?\})", target)
     if home is not None:
-        if re.match(r"[\w.-]", target[home.end() :]):
+        # A comma, a bracket or an escape can be text that follows the command.
+        if re.match(r"[^/*?,\]}\\:!{\[]", target[home.end() :]):
             return LEVEL_WARN, "a path beside the home folder"
         target = "~" + target[home.end() :]
     wild = False
@@ -293,67 +350,73 @@ def _rm_target_level(token: str) -> tuple[str | None, str]:
     return LEVEL_WARN, "absolute or home path"
 
 
-def _classify_rm(match_text: str) -> tuple[str | None, str]:
-    """``rm`` candidate -> (level, reason). The last token is the matched target."""
-    return _rm_target_level(match_text.split()[-1])
+def _classify_rm(match: re.Match[str], quotes: _LineQuotes) -> tuple[str | None, str]:
+    """``rm`` candidate -> (level, reason). The last token starts the matched target."""
+    outer = quotes.before(match.start())
+    start = match.end() - len(match.group().split()[-1])
+    return _rm_target_level(next(_shell_words(match.string, start, quotes.end, outer), ""))
 
 
 _LONG_FORCE_FLAGS = frozenset({"--force", "--force-with-lease", "--force-if-includes"})
 
 
-def _classify_git_push(match_text: str) -> tuple[str | None, str]:
+#: ``git push`` options whose value can be the next word.
+_PUSH_VALUE_OPTIONS = frozenset(
+    {"--exec", "--push-option", "--receive-pack", "--recurse-submodules", "--repo"}
+)
+
+
+def _classify_git_push(match: re.Match[str], quotes: _LineQuotes) -> tuple[str | None, str]:
     """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
-    force = lease = long_force = every_ref = mirror = False
-    positional: list[set[str]] = []
+    force = long_force = every_ref = mirror = False
+    positional: list[str] = []
     options_done = False
-    for raw in match_text.split()[2:]:
-        # A quote can end the surrounding string or, as in ma"i"n, be part of one
-        # shell word. Text alone does not say which, so read it both ways.
-        token = re.split(r"[\"'`,]", raw.lstrip("\"'"), maxsplit=1)[0]
-        joined = re.sub(r"[\"']", "", raw)
-        if joined.split("=", 1)[0] in _LONG_FORCE_FLAGS:
-            long_force = True
-        if joined.startswith("-") and not options_done:
-            token = joined.rstrip(",`")
-        if options_done or not token.startswith("-") or token == "-":
-            positional.append({token, joined})
-        elif token == "--":
+    outer = quotes.before(match.start())
+    words = _shell_words(match.string, match.start(), match.end(), outer)
+    for raw in itertools.islice(words, 2, None):
+        word = raw.rstrip(",")  # in prose a comma can follow the command
+        if options_done or not word.startswith("-") or word == "-":
+            positional.append(word)
+        elif word == "--":
             options_done = True
-        elif token.startswith("--"):
-            name = token.split("=", 1)[0]
-            if name == "--force":
-                force = True
-            elif name == "--force-with-lease":
-                lease = True
+        elif word.startswith("--"):
+            name = word.split("=", 1)[0]
+            if name in _LONG_FORCE_FLAGS:
+                long_force = True
             elif name in ("--all", "--branches"):  # two names for one option
                 every_ref = True
             elif name in ("--mirror", "--no-mirror"):  # the last one counts
                 mirror = name == "--mirror"
-        elif "f" in token[1:]:  # short cluster such as -f or -fu
-            force = True
+            elif word in _PUSH_VALUE_OPTIONS:
+                next(words, "")
+        else:  # a short cluster such as -f or -fu; `o` takes the rest or the next word
+            flags, option, value = word[1:].partition("o")
+            force = force or "f" in flags
+            if option and not value:
+                next(words, "")
     if long_force:
         return LEVEL_BLOCK, "long force flag"
-    refspecs = positional[1:]  # the first positional argument is the remote
-    plus = any(spec.startswith("+") for specs in refspecs for spec in specs)
-    if not (force or lease or plus):
+    refspecs: list[str] = []
+    rest = iter(positional[1:])  # the first positional argument is the remote
+    for spec in rest:  # `tag <name>` is short for refs/tags/<name>
+        refspecs.append("refs/tags/" + next(rest, "") if spec == "tag" else spec)
+    plus = any(spec.startswith("+") for spec in refspecs)
+    if not (force or plus):
         if mirror:
             return LEVEL_WARN, "a mirror push overwrites and deletes remote refs"
         return None, "not forced"
     destinations = [
         spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/").removeprefix("heads/")
-        for specs in refspecs
-        for spec in specs
+        for spec in refspecs
     ]
     # "*" and a bare ":" stand for several branches, so they can include the default.
     wide = any("*" in dest for dest in destinations) or any(
-        spec.lstrip("+") == ":" for specs in refspecs for spec in specs
+        spec.lstrip("+") == ":" for spec in refspecs
     )
     default = any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations)
     if every_ref or mirror or wide or default:
         return LEVEL_BLOCK, "forced push to the default branch or to every ref"
-    if force or plus:
-        return LEVEL_WARN, "forced push without a lease"
-    return None, "force-with-lease on a feature branch"
+    return LEVEL_WARN, "forced push without a lease"
 
 
 _DANGEROUS_CLASSIFIERS = {
@@ -370,11 +433,13 @@ _FIXED_REASONS = {
 }
 
 
-def _classify_dangerous(label: str, match_text: str) -> tuple[str | None, str]:
+def _classify_dangerous(
+    label: str, match: re.Match[str], quotes: _LineQuotes
+) -> tuple[str | None, str]:
     """Return ``(level, reason)`` for one candidate match; a ``None`` level passes."""
     classifier = _DANGEROUS_CLASSIFIERS.get(label)
     if classifier is not None:
-        return classifier(match_text)
+        return classifier(match, quotes)
     return DANGEROUS_COMMAND_LEVELS[label], _FIXED_REASONS.get(label, "high-risk command")
 
 
@@ -812,8 +877,9 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
 
     for label, pattern in DANGEROUS_COMMAND_PATTERNS:
         worst: tuple[str, str, int] | None = None  # (level, reason, offset) of the first worst hit
+        quotes = _LineQuotes(text)
         for match in pattern.finditer(text):
-            level, reason = _classify_dangerous(label, match.group(0))
+            level, reason = _classify_dangerous(label, match, quotes)
             if level is None:
                 continue
             if worst is None or (level == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):

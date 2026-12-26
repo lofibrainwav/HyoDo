@@ -709,3 +709,54 @@ def test_source_text_after_the_command_does_not_hide_a_home_removal(home: str, t
     text = f'run("rm -rf {home}"{tail}\n'
     findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
     assert [f.severity for f in findings] == ["high"], text
+
+
+@pytest.mark.parametrize(
+    ("command", "severity"),
+    [
+        ('rm -rf "$HOME"/"@scope"/dist', []),
+        ('rm -rf "$HOME"/"+notes"', ["medium"]),
+        ('rm -rf "$HOME"/",x"/"(a)"', ["medium"]),
+        ('rm -rf "$HOME"/"my dir"/dist', []),
+        ('rm -rf "$HOME""@old"', ["medium"]),
+        ("git push -f origin 'main'\"tain\"", ["medium"]),
+        ("git push -f origin tag main", ["medium"]),
+        ("git push origin 'tag' v1 -f", ["medium"]),
+        ("git push -f origin tag v1 main", ["high"]),
+        ("git push -f -o main origin feature", ["medium"]),
+        ("git push -ofix origin main", []),
+        ("git push -f origin feature 2>main", ["medium"]),
+        ("git push -f origin main 2>&1", ["high"]),
+    ],
+)
+def test_a_command_is_read_as_a_shell_reads_it(command: str, severity: list[str]) -> None:
+    quote = "'" if "'" not in command else None
+    texts = [command, f"# don't: {command}"]
+    if quote:
+        texts += [f"run(f{quote}{command}{quote}, check=True)", f"[{quote}{command}{quote},1]"]
+    for text in texts:
+        findings = [f for f in scan_text(text + "\n") if f.category == "dangerous_command"]
+        assert [f.severity for f in findings] == severity, text
+
+
+def test_a_string_that_began_on_an_earlier_line_still_ends_the_command() -> None:
+    for text in ('"""\nrm -rf $HOME""")\n', "'''\ngit push -f origin main''')\n"):
+        findings = [f for f in scan_text(text) if f.category == "dangerous_command"]
+        assert [f.severity for f in findings] == ["high"], text
+
+
+def test_long_lines_with_quotes_are_bounded() -> None:
+    script = textwrap.dedent(
+        """
+        from hyodo.safety import scan_text
+
+        for part in ('rm -rf "$HOME"/"a ', '"rm -rf $HOME ', "rm -rf /\\"' ", "rm -rf $HOME'"):
+            scan_text(part * 30_000)
+        scan_text("'\\"" * 100_000 + "rm -rf $HOME")
+        scan_text('git push -f origin "a' * 30_000)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=20, check=False
+    )
+    assert result.returncode == 0, result.stderr

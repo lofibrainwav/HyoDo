@@ -36,8 +36,10 @@ ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
 command forms the old patterns did not match at all.
 
 The scan reads text and does not run a shell. The lists below mean a command
-written out plainly on one line. Quotes around or inside a `git push` option or
-branch name are read, and so are quotes around an `rm` target. Other spellings
+written out plainly on one line. In `git push` options and names and in an `rm`
+target, quotes are read as a shell reads them: `"$HOME"/"my dir"` is one path and
+`main"tain"` is the branch `maintain`. A quote that was open before the command on
+its line, as in `run("rm -rf $HOME")`, ends the command. Other spellings
 that a shell would treat as the same command, such as a quoted `"rm"` or
 `r"m"`, a quoted `rm` option, `"--hard"`, `"777"`, a backslash, a variable, an
 alias, a line continuation, or `git -C dir push`, can pass with no finding.
@@ -64,6 +66,7 @@ What only warns (exit 0, shown and scored):
 
 - `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
   or `trunk`, or with no branch named, when no long `--force` flag is present.
+  A tag is not a branch, so `tag main` and `refs/tags/main` only warn too.
 - `git push --mirror` without another force flag. Git itself overwrites and
   deletes remote refs in a mirror push. A later `--no-mirror` cancels it. A later
   `--no-force` is not read, so an earlier `-f` still counts.
@@ -74,9 +77,7 @@ What passes with no finding:
 
 - `rm` of a build or test directory under `$HOME` (`node_modules`, `dist`,
   `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`,
-  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`. A path is read
-  up to its first space, so a quoted path that contains one is judged by the part
-  before it.
+  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`.
 - A push with no force flag, `+refspec` or `--mirror`; prose and code that merely say "truncate".
 
 | Label | ALWAYS BLOCK | WARN | passes |
