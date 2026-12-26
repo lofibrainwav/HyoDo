@@ -74,6 +74,20 @@ They can return in a later release after all five are fixed and reviewed:
    `0600`.
 5. `--file` blocks forever on a named pipe that has no writer.
 
+### After 5.0.0: repository preflight
+
+`hyodo inspect --preflight` (#747) was on main but was never published. Release
+review found gaps in several rounds, so 5.0.0 does not contain it. It can return
+in a later release after these points are fixed and reviewed:
+
+1. The walk stops at a bare-repository candidate and still reports complete
+   coverage. A repository or a link inside it is then not reported. Every skipped
+   folder must be walked or named in the report.
+2. The coverage statement needs a test against an independent directory walk, not
+   only against chosen examples.
+3. The Git configuration reader treats some input that Git accepts as a gap. The
+   guide must say so, or the reader must accept it.
+
 ### 4.24.3 (released 2026-12-07 UTC)
 
 Tighten how Skill Eval v1 reads runtime-ownership evidence without changing
