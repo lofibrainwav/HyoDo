@@ -11,9 +11,16 @@ Adds dangerous-command coverage to `hyodo safe`, merge receipts, and
 artifact-bound verification evidence. None of them grants approval or runs
 an agent.
 
-**Before you upgrade:** `hyodo safe --strict` can now exit 1 on commands that
-4.24.3 did not report, such as `git push -f origin main`, `rm -rf "$HOME"`,
-and `TRUNCATE TABLE`. Commands that 4.24.3 blocked are still blocked.
+**Before you upgrade:**
+
+- `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
+  such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
+  Commands that 4.24.3 blocked are still blocked.
+- `hyodo policy check --hook cursor --native-response` now exits 0 when it
+  writes a valid response, including a denial. 4.24.3 exited 1 for `DENY`, 2 for
+  `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response was delivered,
+  not that the action is allowed. Read the `permission` field instead of the
+  exit code. The exit codes without `--native-response` are unchanged.
 
 ### Added
 
@@ -25,12 +32,18 @@ and `TRUNCATE TABLE`. Commands that 4.24.3 blocked are still blocked.
   receipt with the head commit that the caller observed. See
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
-  evidence beside the five-input score. It does not change the score or the
-  exit code (#738).
+  evidence beside the five-input score. With both options
+  valid, the score and its exit code do not change. An incomplete or invalid
+  pair of options exits 2 (#738).
 - `hyodo inspect --preflight` observes known repository configuration without
   writing files, running Git, or invoking hooks (#747).
 - Optional artifact-bound check results for the independent verifier. A pass
   stays within `HOST_REPORTED` and does not prove that a check ran (#747).
+
+### Changed
+
+- Cursor native responses use exit 0 for every valid response, as described
+  above (#747).
 
 ### Fixed
 
@@ -39,7 +52,10 @@ and `TRUNCATE TABLE`. Commands that 4.24.3 blocked are still blocked.
   shadow mode, malformed or unsupported native events exit 2 with a reason on
   stderr (#747).
 - An `ASK` decision becomes `deny` in Cursor `preToolUse` native responses,
-  because Cursor accepts `ask` there but does not enforce it (#747).
+  because the inspected Cursor build accepts `ask` there but does not enforce
+  it. Other Cursor versions were not checked. See the
+  [verification receipt](docs/research/HOST_WRAPPER_CONTRACT_2026-12-14.md)
+  (#747).
 
 ### Evidence
 
