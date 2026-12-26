@@ -636,8 +636,10 @@ def _open_ledger(root: Path, flags: int, *, create_parents: bool = False) -> Bin
         create_parents=create_parents,
     )
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "the merge receipt ledger is not a regular file")
+        info = os.fstat(fd)
+        # A second hard link is another name, maybe outside root, for the same bytes and mode.
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise OSError(errno.EINVAL, "the merge receipt ledger is not one regular file")
         return os.fdopen(fd, "r+b" if flags & os.O_RDWR else "rb")
     except BaseException:
         os.close(fd)

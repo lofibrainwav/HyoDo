@@ -5517,6 +5517,8 @@ def merge_receipt_verify(
             number, _, sha = item.partition("=")
             if re.fullmatch(r"[0-9]{1,20}", number.strip()) is None:
                 raise _fail("--head REQUEST=ID needs a request number before '='")
+            if int(number) in observed:
+                raise _fail(f"--head names request {int(number)} more than once")
             observed[int(number)] = sha
     elif len(head) == 1 and "=" not in head[0]:
         observed = head[0]
@@ -5524,6 +5526,10 @@ def merge_receipt_verify(
         raise _fail("--head: give one bare commit id, or REQUEST=ID for every member")
 
     result = verify_receipt_head(data, observed)
+    if isinstance(observed, dict) and result["verdict"] != HEAD_INVALID:
+        unknown = sorted(set(observed) - {m["request"] for m in result["members"]})
+        if unknown:
+            raise _fail(f"--head names requests that the receipt does not have: {unknown}")
     exit_code = {HEAD_MATCH: 0, HEAD_STALE: 1, HEAD_INVALID: 1}.get(result["verdict"], 2)
     if json_output:
         typer.echo(json.dumps({**result, "exit_code": exit_code}, sort_keys=True))

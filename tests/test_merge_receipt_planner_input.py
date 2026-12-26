@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hyodo.cli import main as cli
-from hyodo.merge_receipt import append_merge_receipt, plan_merge
+from hyodo.merge_receipt import append_merge_receipt, plan_merge, validate_merge_receipt
 
 
 def _receipt(number: int, conclusion: str = "success", **changes: Any) -> dict[str, Any]:
@@ -133,3 +135,50 @@ def test_a_ledger_pipe_is_unobserved_and_does_not_block(tmp_path: Path) -> None:
     (tmp_path / ".hyodo").mkdir()
     os.mkfifo(tmp_path / ".hyodo" / "merge-receipts.jsonl")
     assert append_merge_receipt(tmp_path, _receipt(1)) == (False, "ledger_unobserved")
+
+
+@pytest.mark.parametrize(
+    "heads", [[(1, 1), (1, 9)], [(1, 9), (1, 1)], [(1, 1), (1, 1)], [(1, 1), (7, 7)]]
+)
+def test_verify_refuses_repeated_or_unknown_heads(
+    tmp_path: Path, heads: list[tuple[int, int]]
+) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps(_receipt(1)))
+    args = [part for number, sha in heads for part in ("--head", f"{number}={sha:040x}")]
+    result = CliRunner().invoke(cli.app, ["merge-receipt", "verify", "--file", str(path), *args])
+    assert result.exit_code == 2, result.output
+
+
+def test_a_ledger_with_a_second_hard_link_is_refused(tmp_path: Path) -> None:
+    (tmp_path / ".hyodo").mkdir()
+    outside = tmp_path / "outside"
+    outside.write_text("")
+    outside.chmod(0o644)
+    os.link(outside, tmp_path / ".hyodo" / "merge-receipts.jsonl")
+    assert append_merge_receipt(tmp_path, _receipt(1))[0] is False
+    assert (outside.read_text(), stat.S_IMODE(outside.stat().st_mode)) == ("", 0o644)
+
+
+def test_the_documented_command_lists_paths_that_a_receipt_accepts(tmp_path: Path) -> None:
+    doc = Path(__file__).resolve().parents[1] / "docs" / "MERGE_RECEIPT.md"
+    command = doc.read_text(encoding="utf-8").split("### Listing the paths")[1]
+    command = command.split("```bash\n")[1].split("```")[0]
+    command = command.replace("<base>...<head>", "HEAD~1...HEAD")
+
+    def git(*args: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    names = ['a "quoted" name.md', "caf\u00e9.md", "plain.md"]
+    for name in names:
+        (tmp_path / name).write_text("x")
+    git("add", "-A")
+    git("commit", "-q", "-m", "change")
+    out = subprocess.run(["bash", "-c", command], cwd=tmp_path, check=True, capture_output=True)
+    paths = json.loads(out.stdout)
+    assert {unicodedata.normalize("NFC", p) for p in paths} == set(names)
+    ok, reasons, _ = validate_merge_receipt(_receipt(1, paths=paths))
+    assert ok, reasons

@@ -717,3 +717,17 @@ def test_a_named_pipe_is_refused_and_does_not_block(
         check=False,
     )
     assert result.returncode == 2, result.stdout
+
+
+@pytest.mark.parametrize("target", ["claude-code", "pre-commit", "github-actions"])
+@pytest.mark.parametrize("write", [False, True])
+def test_a_damaged_connect_record_stops_the_preview_and_the_write(
+    tmp_path: Path, target: str, write: bool
+) -> None:
+    (tmp_path / ".hyodo").mkdir()
+    (tmp_path / ".hyodo" / "connect.json").write_text("{")
+    before = _files(tmp_path)
+    args = ["connect", target, "--root", str(tmp_path), "--json"]
+    result = CliRunner().invoke(cli.app, [*args, *(["--write", "--yes"] if write else [])])
+    assert result.exit_code == 2, result.output
+    assert _files(tmp_path) == before

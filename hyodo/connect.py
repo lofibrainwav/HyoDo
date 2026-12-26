@@ -326,6 +326,8 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
 
     import json
 
+    # Every write updates this record, so a damaged one must stop the preview too.
+    state = load_connect_state(root)
     shadow_ignored = False
     extra_files: tuple[PlannedFile, ...] = ()
     if name == "claude-code":
@@ -351,7 +353,7 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
                     will_change=True,
                 ),
             )
-        elif str(POLICY_RELATIVE_PATH) in _tracked_paths(load_connect_state(root)):
+        elif str(POLICY_RELATIVE_PATH) in _tracked_paths(state):
             # HyoDo wrote this policy before (possibly since hand-edited by the
             # operator). Keep tracking it for --status drift, but the content is
             # always exactly what is on disk right now, so this is never a
