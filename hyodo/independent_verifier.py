@@ -108,7 +108,20 @@ def _status_without_repository_programs(root: Path) -> str | None:
             return None
         if any(fields[index] in filters for index in range(2, len(fields), 3)):
             return None
-    return _git(root, "status", "--porcelain", "--ignore-submodules=all")
+    # Status ignores submodules here, so a staged submodule removal needs its own
+    # check. Comparing HEAD with the index reads no file and runs no filter.
+    changed = _git(
+        root,
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--ignore-submodules=none",
+        "HEAD",
+        "--",
+    )
+    status = _git(root, "status", "--porcelain", "--ignore-submodules=all")
+    return None if changed is None or status is None else changed + status
 
 
 def observe_candidate(root: Path) -> dict[str, Any]:

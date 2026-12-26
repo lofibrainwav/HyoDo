@@ -242,3 +242,21 @@ def test_nonempty_unicode_whitespace_filter_is_not_treated_as_disabled(tmp_path:
     (tmp_path / ".git/info/attributes").write_text("x filter=canary\n")
     (tmp_path / "x").write_text("modified tracked bytes")
     assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
+
+
+def test_a_staged_submodule_removal_is_dirty(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    _repo(tmp_path)
+    git("update-index", "--add", "--cacheinfo", f"160000,{git('rev-parse', 'HEAD')},sub")
+    git("commit", "-qm", "add a submodule entry")
+    git("config", "diff.ignoreSubmodules", "all")
+    git("rm", "-q", "--cached", "sub")
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+    git("commit", "-qm", "remove it")
+    assert observe_candidate(tmp_path)["worktree"] == "CLEAN"
