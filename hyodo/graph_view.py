@@ -777,8 +777,10 @@ def _build_routines_ring(row_events: list[dict[str, Any]], root: Path) -> dict[s
 
     from hyodo.connect import load_connect_state
 
-    state = load_connect_state(root)
-    targets = state.get("targets")
+    try:
+        targets = load_connect_state(root).get("targets")
+    except OSError:
+        targets = None
     connect_targets = sorted(targets.keys()) if isinstance(targets, dict) else []
 
     return {

@@ -18,14 +18,12 @@ from typer.testing import CliRunner
 from hyodo import (
     access_ledger,
     admission_observation,
-    connect,
     continuity,
     events,
     friction,
     gates,
     graph_view,
     identity,
-    mcp_config,
     merge_receipt,
     orchestration_observation,
     pillars,
@@ -369,8 +367,6 @@ def test_every_file_reader_reports_unparseable_json(tmp_path: Path, raw: bytes) 
     assert six_lens_runtime._last_history_entry(tmp_path) is None
     assert cli._latest_history_receipt(tmp_path) is None
     assert report._eval_summary(tmp_path) == ("Not measured", None)
-    assert connect._read_json(path) is None
-    assert mcp_config._read_json(path) is None
     assert graph_view._read_json_object(path) is None
     assert gates.read_json(path) == (None, "invalid")
     assert user_state.read_json(path) == (None, "invalid")
@@ -479,3 +475,137 @@ def test_codex_prompt_lookup_reports_a_stored_lone_surrogate(tmp_path: Path) -> 
     event["io"] = {"input_text": "\ud800"}
     ledger.write_text(json.dumps(event) + "\n", encoding="utf-8")
     assert codex._recorded_prompt_id(tmp_path, "r", "t") is None
+
+
+UNREADABLE_FILES = {
+    "syntax": b"{",
+    "nested_too_deeply": b"[" * 200_000 + b"]" * 200_000,
+    "integer_too_long": b'{"a": ' + b"9" * 5_000 + b"}",
+    "not_utf8": b'{"a": "\xff"}',
+    "not_an_object": b"[1]",
+}
+
+
+@pytest.mark.parametrize("content", UNREADABLE_FILES.values(), ids=UNREADABLE_FILES)
+@pytest.mark.parametrize("write", [False, True])
+@pytest.mark.parametrize("name", [".claude/settings.json", ".hyodo/connect.json"])
+def test_connect_does_not_replace_a_file_it_cannot_read(
+    tmp_path: Path, name: str, write: bool, content: bytes
+) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(content)
+    (tmp_path / ".hyodo").mkdir(exist_ok=True)
+    (tmp_path / ".hyodo" / "policy.toml").write_text("schema_version = 1\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    args = ["connect", "claude-code", "--root", str(tmp_path), "--json"]
+    result = CliRunner().invoke(cli.app, [*args, *(["--write", "--yes"] if write else [])])
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout)["status"] == "error"
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_connect_does_not_replace_a_policy_it_cannot_read(tmp_path: Path, write: bool) -> None:
+    policy = tmp_path / ".hyodo" / "policy.toml"
+    policy.parent.mkdir()
+    policy.write_bytes(b"# \xff\nmax_steps = 1\n")
+    args = ["connect", "claude-code", "--root", str(tmp_path), "--json"]
+    result = CliRunner().invoke(cli.app, [*args, *(["--write", "--yes"] if write else [])])
+    assert result.exit_code == 2, result.output
+    assert policy.read_bytes() == b"# \xff\nmax_steps = 1\n"
+    assert not (tmp_path / ".claude").exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [*UNREADABLE_FILES.values(), b"{}", b'{"targets": []}', b'{"targets": {"claude-code": {}}}'],
+)
+def test_connect_status_reports_a_damaged_record(tmp_path: Path, content: bytes) -> None:
+    record = tmp_path / ".hyodo" / "connect.json"
+    record.parent.mkdir()
+    record.write_bytes(content)
+    result = CliRunner().invoke(cli.app, ["connect", "--status", "--root", str(tmp_path), "--json"])
+    assert result.exit_code == 2, result.output
+    payload = json.loads(result.stdout)
+    assert payload["drift"] is True
+    assert payload["targets"][0]["reason"] == "unreadable"
+
+
+def test_connect_status_reports_a_written_file_that_is_not_utf8(tmp_path: Path) -> None:
+    args = ["connect", "claude-code", "--root", str(tmp_path), "--write", "--yes", "--json"]
+    assert CliRunner().invoke(cli.app, args).exit_code == 0
+    (tmp_path / ".claude" / "settings.json").write_bytes(b"\xff")
+    result = CliRunner().invoke(cli.app, ["connect", "--status", "--root", str(tmp_path), "--json"])
+    assert result.exit_code == 2, result.output
+    reasons = {row["path"]: row["reason"] for row in json.loads(result.stdout)["targets"]}
+    assert reasons[str(Path(".claude/settings.json"))] == "unreadable"
+
+
+@pytest.mark.parametrize("content", UNREADABLE_FILES.values(), ids=UNREADABLE_FILES)
+@pytest.mark.parametrize("write", [False, True])
+def test_mcp_config_does_not_replace_a_file_it_cannot_read(
+    tmp_path: Path, write: bool, content: bytes
+) -> None:
+    path = tmp_path / ".mcp.json"
+    path.write_bytes(content)
+    args = ["mcp", "config", "claude-code", "--root", str(tmp_path), "--json"]
+    result = CliRunner().invoke(cli.app, [*args, *(["--write"] if write else [])])
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout)["reasons"] == ["config_error"]
+    assert path.read_bytes() == content
+    assert not (tmp_path / ".mcp.json.bak").exists()
+
+
+@pytest.mark.parametrize("content", UNREADABLE_FILES.values(), ids=UNREADABLE_FILES)
+def test_skill_ingest_does_not_replace_a_manifest_it_cannot_read(
+    tmp_path: Path, content: bytes
+) -> None:
+    manifest = tmp_path / ".hyodo" / "skills" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes(content)
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("# TDD\n## Rules\n- require file: app.py\n", encoding="utf-8")
+    args = ["skills", "ingest", str(skill), "--root", str(tmp_path), "--yes", "--json"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout)["reasons"] == ["manifest_malformed"]
+    assert manifest.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        '{"a": "\udcff"}',
+        b'{"a": "\xff"}',
+        '{"a": "\ud800"}'.encode("utf-16-le", "surrogatepass"),
+        '{"a": "\ud800"}'.encode("utf-32-le", "surrogatepass"),
+    ],
+)
+def test_parse_json_refuses_raw_surrogates_and_undecodable_bytes(data: str | bytes) -> None:
+    with pytest.raises(json.JSONDecodeError):
+        parse_json(data)
+
+
+def test_parse_json_accepts_each_json_encoding() -> None:
+    for encoding in ("utf-8", "utf-8-sig", "utf-16", "utf-32-be"):
+        assert parse_json('{"a": "\u00e9"}'.encode(encoding)) == {"a": "\u00e9"}
+
+
+@pytest.mark.parametrize("command", [["event", "validate"], ["policy", "check"]])
+def test_undecodable_bytes_on_standard_input_are_invalid_json(command: list[str]) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "hyodo.cli.main", *command, "--stdin", "--json"],
+        input=b'{"a": "\xff"}',
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8:surrogateescape"},
+        check=False,
+    )
+    assert result.returncode == 2, result.stdout
+    assert b"invalid_json" in result.stdout
+
+
+def test_event_record_help_does_not_promise_a_host_response() -> None:
+    result = CliRunner().invoke(cli.app, ["event", "record", "--help"])
+    assert "Emit the host-native" not in result.output
+    assert "Ignored" in result.output

@@ -41,7 +41,7 @@ from typing import Any
 from urllib.parse import quote
 
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
-from hyodo.json_input import parse_json
+from hyodo.json_input import read_existing_object, read_existing_text
 
 #: Hosts that get a real, generated MCP client config.
 MCP_HOSTS: tuple[str, ...] = ("claude-code", "claude-desktop", "cursor", "vscode", "codex")
@@ -198,26 +198,6 @@ def host_target(
 # --------------------------------------------------------------------------
 
 
-def _read_text(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return None
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    text = _read_text(path)
-    if text is None:
-        return None
-    try:
-        data = parse_json(text)
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _json_already_owned(existing: dict[str, Any] | None, key_path: tuple[str, str]) -> bool:
     if not isinstance(existing, dict):
         return False
@@ -321,14 +301,14 @@ def plan_host(
     deep_links = {name: _build_deep_link(name, root) for name in DEEP_LINK_HOSTS if name == host}
 
     if target.entry_format == "json":
-        existing = _read_json(target.path)
-        current_text = _read_text(target.path)
+        existing = read_existing_object(target.path)
+        current_text = read_existing_text(target.path)
         already_owned = _json_already_owned(existing, target.key_path)
         entry = build_vscode_server_entry(root) if host == "vscode" else build_server_entry(root)
         new_config = build_json_config(existing, target.key_path, entry)
         content = json.dumps(new_config, indent=2, sort_keys=True) + "\n"
     else:  # toml (codex)
-        current_text = _read_text(target.path)
+        current_text = read_existing_text(target.path)
         already_owned = _toml_already_owned(current_text)
         content = build_codex_config(current_text, root)
 

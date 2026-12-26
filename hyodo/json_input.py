@@ -20,8 +20,12 @@ def parse_json(data: str | bytes) -> Any:
     digest or file can encode it, so it would fail at a later step.
     """
     try:
-        value = json.loads(data)
-        if ("\\u" if isinstance(data, str) else b"\\u") in data:  # type: ignore[operator]
+        # json.loads decodes bytes with "surrogatepass", so decode strictly first.
+        text = data if isinstance(data, str) else data.decode(json.detect_encoding(data))
+        # Standard input may carry undecodable bytes as raw surrogates.
+        text.encode("utf-8")
+        value = json.loads(text)
+        if "\\u" in text:
             json.dumps(value, ensure_ascii=False).encode("utf-8")
     except json.JSONDecodeError:
         raise
@@ -32,6 +36,38 @@ def parse_json(data: str | bytes) -> Any:
     except ValueError as exc:
         raise json.JSONDecodeError("a number is too long", "", 0) from exc
     return value
+
+
+class UnreadableConfigError(OSError):
+    """An existing file cannot be read, so it must not be treated as missing."""
+
+
+def read_existing_text(path: Path) -> str | None:
+    """Return the text of *path*, or ``None`` only when there is no such file.
+
+    A caller that plans to replace the file must be able to tell "missing" from
+    "unreadable": the second one raises :class:`UnreadableConfigError`.
+    """
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise UnreadableConfigError(f"{path} exists but cannot be read ({exc})") from exc
+
+
+def read_existing_object(path: Path) -> dict[str, Any] | None:
+    """Like :func:`read_existing_text`, for a file that must hold a JSON object."""
+    text = read_existing_text(path)
+    if text is None:
+        return None
+    try:
+        data = parse_json(text)
+    except json.JSONDecodeError as exc:
+        raise UnreadableConfigError(f"{path} exists but is not valid JSON ({exc.msg})") from exc
+    if not isinstance(data, dict):
+        raise UnreadableConfigError(f"{path} exists but is not a JSON object")
+    return data
 
 
 def row_separator(existing: bytes) -> str:

@@ -145,6 +145,20 @@ def _new_agent_event(
 _SKILLS_EXIT_CODES = {"ALLOW": 0, "DENY": 1, "UNOBSERVED": 2, "ASK": 3}
 
 
+def _existing_skills(root: Path, *, json_output: bool) -> list[dict[str, Any]]:
+    """Return the stored skills; stop when a damaged manifest would be replaced."""
+    manifest, status = load_manifest(root)
+    if status != "malformed":
+        return list(manifest["skills"]) if manifest is not None else []
+    message = f"{root / SKILLS_MANIFEST_RELATIVE_PATH} exists but cannot be read; not replaced"
+    if json_output:
+        error = {"ok": False, "reasons": ["manifest_malformed"], "message": message, "exit_code": 2}
+        console.print_json(json.dumps(error))
+    else:
+        console.print(message, style="red", markup=False)
+    raise typer.Exit(2)
+
+
 def _skills_ingest_from_node(
     *,
     from_node: str,
@@ -224,12 +238,7 @@ def _skills_ingest_from_node(
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
 
-    manifest_data, manifest_status = load_manifest(root_path)
-    existing_skills = (
-        list(manifest_data.get("skills", []))
-        if manifest_data is not None and manifest_status == "ok"
-        else []
-    )
+    existing_skills = _existing_skills(root_path, json_output=json_output)
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":
@@ -380,12 +389,7 @@ def skills_ingest(
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
 
-    manifest_data, manifest_status = load_manifest(root_path)
-    existing_skills = (
-        list(manifest_data.get("skills", []))
-        if manifest_data is not None and manifest_status == "ok"
-        else []
-    )
+    existing_skills = _existing_skills(root_path, json_output=json_output)
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":

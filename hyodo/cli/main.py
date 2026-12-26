@@ -4692,7 +4692,15 @@ def mcp_config_cmd(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
-    plan = write_host(host, root_path) if write else plan_host(host, root_path)
+    try:
+        plan = write_host(host, root_path) if write else plan_host(host, root_path)
+    except OSError as exc:
+        if json_output:
+            error = {"ok": False, "reasons": ["config_error"], "exit_code": 2, "message": str(exc)}
+            console.print_json(json.dumps(error))
+        else:
+            console.print(f"[red]Not completed: {rich_escape(str(exc))}[/red]")
+        raise typer.Exit(2) from exc
 
     if json_output:
         payload: dict[str, Any] = {
@@ -5632,7 +5640,8 @@ def event_record(
     native_response: bool = typer.Option(
         False,
         "--native-response",
-        help="Emit the host-native response envelope for Cursor or Codex.",
+        help="Ignored. Recording never returns a host permission response; use "
+        "`hyodo policy check --native-response` for that.",
     ),
     shadow: bool = typer.Option(
         False,
@@ -6563,7 +6572,18 @@ def connect(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
-    plan = plan_target(target, root_path, shadow=shadow)
+    def _refuse(exc: OSError, prefix: str) -> None:
+        if json_output:
+            error = {"target": target, "status": "error", "message": str(exc), "exit_code": 2}
+            console.print_json(json.dumps(error))
+        else:
+            console.print(f"[red]{prefix}: {rich_escape(str(exc))}[/red]")
+
+    try:
+        plan = plan_target(target, root_path, shadow=shadow)
+    except OSError as exc:
+        _refuse(exc, "Nothing written")
+        raise typer.Exit(2) from exc
 
     if not write:
         if json_output:
@@ -6620,19 +6640,12 @@ def connect(
                 console.print(f"[yellow]{reason} - nothing written.[/yellow]")
             raise typer.Exit(1)
 
-    state = load_connect_state(root_path)
     try:
+        state = load_connect_state(root_path)
         plan = write_target(target, root_path, shadow=shadow, state=state)
         save_connect_state(root_path, state)
     except OSError as exc:
-        if json_output:
-            console.print_json(
-                json.dumps(
-                    {"target": target, "status": "error", "message": str(exc), "exit_code": 2}
-                )
-            )
-        else:
-            console.print(f"[red]Write failed: {exc}[/red]")
+        _refuse(exc, "Write failed")
         raise typer.Exit(2) from exc
 
     if json_output:
@@ -6843,12 +6856,18 @@ def _connect_host_with_confirm(root: Path, host: str) -> None:
     path).
     """
     console.print(f"\n[bold]Preview for '{host}':[/bold]")
-    connect_plan = plan_target("claude-code", root, shadow=False) if host == "claude-code" else None
+    try:
+        connect_plan = (
+            plan_target("claude-code", root, shadow=False) if host == "claude-code" else None
+        )
+        mcp_plan = plan_host(host, root)
+    except OSError as exc:
+        console.print(f"[red]Nothing written: {rich_escape(str(exc))}[/red]")
+        return
     if connect_plan is not None:
         console.print(f"  connect claude-code: {rich_escape(str(connect_plan.message))}")
         for planned_file in connect_plan.files:
             console.print(f"    {rich_escape(str(planned_file.path))}")
-    mcp_plan = plan_host(host, root)
     console.print(f"  mcp config {rich_escape(str(host))}: {rich_escape(str(mcp_plan.message))}")
     if mcp_plan.path is not None:
         scope = " (global, not project-scoped)" if host in {"codex", "claude-desktop"} else ""

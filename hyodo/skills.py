@@ -563,7 +563,7 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
     """Load ``manifest.json``. Returns ``(manifest_or_none, status)``.
 
     ``status`` is one of ``"ok"``, ``"missing"``, ``"malformed"``. A malformed
-    manifest is treated as empty by callers, never crashed on.
+    manifest is never crashed on, and the ingest commands do not replace it.
     """
     path = root / MANIFEST_RELATIVE_PATH
     if not path.exists():

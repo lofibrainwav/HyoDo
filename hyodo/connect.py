@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 
 from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, content_digest, count_run_events
-from hyodo.json_input import parse_json
+from hyodo.json_input import UnreadableConfigError, read_existing_object, read_existing_text
 from hyodo.policy import POLICY_RELATIVE_PATH, POLICY_SCHEMA_ID
 
 CONNECT_SCHEMA_VERSION = "hyodo.connect/v1"
@@ -308,30 +308,12 @@ class TargetPlan:
     shadow_ignored: bool = False
 
 
-def _read_text(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return None
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    import json
-
-    text = _read_text(path)
-    if text is None:
-        return None
-    try:
-        data = parse_json(text)
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
-    """Compute what ``connect`` would do for *name*, writing nothing."""
+    """Compute what ``connect`` would do for *name*, writing nothing.
+
+    Raises :class:`~hyodo.json_input.UnreadableConfigError` when a file that the
+    plan depends on exists but cannot be read, so it is never replaced as missing.
+    """
     if name in UNOBSERVED_TARGETS:
         return TargetPlan(name=name, status="unobserved", message=UNOBSERVED_MESSAGE)
     if name not in WRITABLE_TARGETS:
@@ -343,15 +325,15 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
     extra_files: tuple[PlannedFile, ...] = ()
     if name == "claude-code":
         path = CLAUDE_SETTINGS_RELATIVE_PATH
-        existing = _read_json(root / path)
-        current_text = _read_text(root / path)
+        existing = read_existing_object(root / path)
+        current_text = read_existing_text(root / path)
         new_settings = build_claude_code_settings(existing, shadow=shadow)
         content = json.dumps(new_settings, indent=2, sort_keys=True) + "\n"
         # A missing policy.toml is what made shadow mode (and every hook) fail
         # closed with nothing to evaluate against -- bootstrap a permissive
         # starter policy alongside the hooks so a fresh `connect` leaves a
         # working policy in place, never leaving the file absent.
-        policy_text = _read_text(root / POLICY_RELATIVE_PATH)
+        policy_text = read_existing_text(root / POLICY_RELATIVE_PATH)
         if policy_text is None:
             extra_files = (
                 PlannedFile(
@@ -380,12 +362,12 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
         # it either.
     elif name == "pre-commit":
         path = PRECOMMIT_CONFIG_RELATIVE_PATH
-        current_text = _read_text(root / path)
+        current_text = read_existing_text(root / path)
         content = build_precommit_config(current_text)
         shadow_ignored = shadow  # pre-commit always enforces; --shadow is a no-op here.
     else:  # github-actions
         path = GITHUB_WORKFLOW_RELATIVE_PATH
-        current_text = _read_text(root / path)
+        current_text = read_existing_text(root / path)
         content = build_github_actions_workflow()
         shadow_ignored = shadow  # CI always enforces; --shadow is a no-op here.
 
@@ -415,11 +397,27 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
 
 
 def load_connect_state(root: Path) -> dict[str, Any]:
-    """Read ``.hyodo/connect.json``, or an empty ``hyodo.connect/v1`` state."""
+    """Read ``.hyodo/connect.json``, or an empty ``hyodo.connect/v1`` state.
+
+    Raises :class:`~hyodo.json_input.UnreadableConfigError` for a damaged file.
+    """
     empty: dict[str, Any] = {"schema_version": CONNECT_SCHEMA_VERSION, "targets": {}}
-    data = _read_json(root / CONNECT_RELATIVE_PATH)
-    if data is None or not isinstance(data.get("targets"), dict):
+    data = read_existing_object(root / CONNECT_RELATIVE_PATH)
+    if data is None:
         return empty
+    targets = data.get("targets")
+    if not isinstance(targets, dict) or not all(
+        isinstance(target, dict)
+        and isinstance(target.get("files"), list)
+        and all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("path"), str)
+            and isinstance(entry.get("digest"), str)
+            for entry in target["files"]
+        )
+        for target in targets.values()
+    ):
+        raise UnreadableConfigError(f"{root / CONNECT_RELATIVE_PATH} is not a valid connect record")
     return data
 
 
@@ -524,8 +522,8 @@ class DriftReport:
 def check_claude_hook_shape(root: Path) -> list[str]:
     """Report an installed enforce-mode PreToolUse hook missing its failure guard."""
     try:
-        settings = _read_json(root / CLAUDE_SETTINGS_RELATIVE_PATH)
-    except UnicodeDecodeError:
+        settings = read_existing_object(root / CLAUDE_SETTINGS_RELATIVE_PATH)
+    except OSError:
         return []
     hooks = settings.get("hooks") if settings else None
     if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse"), list):
@@ -544,7 +542,11 @@ def check_claude_hook_shape(root: Path) -> list[str]:
 
 def check_status(root: Path) -> list[DriftReport]:
     """Compare every file ``connect`` wrote against its recorded digest."""
-    state = load_connect_state(root)
+    try:
+        state = load_connect_state(root)
+    except UnreadableConfigError:
+        path = str(CONNECT_RELATIVE_PATH)
+        return [DriftReport("connect", path, "UNOBSERVED", "unreadable")]
     reports: list[DriftReport] = []
     for target_name, target_state in state.get("targets", {}).items():
         for entry in target_state.get("files", []):
@@ -556,7 +558,7 @@ def check_status(root: Path) -> list[DriftReport]:
                 continue
             try:
                 current = full.read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, UnicodeError):
                 reports.append(DriftReport(target_name, entry["path"], "UNOBSERVED", "unreadable"))
                 continue
             if content_digest(current) != entry["digest"]:
