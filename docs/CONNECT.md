@@ -62,7 +62,9 @@ Both `policy check` native-response modes exit 0 when they emit a valid permissi
   or an uncaught exception. A post-action event cannot grant pre-action
   permission.
 - With `--shadow`, stdout is a message-only object and exit is 0, including
-  handled input errors. No permission or rewrite field is returned. The real
+  input errors, a wrong `HYODO_AUDIENCE` value, a `--root` that cannot be
+  resolved, and an unexpected HyoDo error. An unsupported option still exits 2,
+  and so does a wrong `--audience`. No permission or rewrite field is returned. The real
   decision remains in the message; shadow does not substitute `allow`.
 - Without `--native-response` and `--shadow`, the plain CLI exits 0/1/2/3 are
   unchanged. With `--shadow`, the exit is 0 unless an option is unsupported.
@@ -196,8 +198,10 @@ depends on cannot be read or safely merged, the preview and `--write` both
 exit 2 and write nothing. This covers JSON that cannot be parsed or has the wrong
 type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
 plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
-top-level key, a quoted top-level value that spans lines, and HyoDo markers that are
-not around one entry of that list are refused too. It is
+top-level key and a quoted top-level value that spans lines are refused too. If the
+file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only
+its `rev` and indent can differ. An edited entry, a second entry or another repo
+between the markers is refused, so nothing of yours is replaced. It is
 not a YAML syntax check, so an error elsewhere in the file is not reported.
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
 replaced and kept as `.bak`. `connect cursor` and `connect codex`

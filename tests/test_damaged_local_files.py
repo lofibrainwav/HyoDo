@@ -84,3 +84,11 @@ def test_check_reports_a_damaged_config(tmp_path: Path, name: str, damage: bytes
     result = runner.invoke(cli.app, ["check", str(tmp_path), "--json"])
     assert isinstance(result.exception, SystemExit)
     assert result.exit_code == 2, result.output
+
+
+@pytest.mark.parametrize("command", [["mcp", "rules", "list"], ["graph", "export"], ["connect"]])
+def test_a_link_loop_as_root_is_reported(tmp_path: Path, command: list[str]) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    result = runner.invoke(cli.app, [*command, "--root", str(loop)])
+    assert result.exception is None or isinstance(result.exception, SystemExit)

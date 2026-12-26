@@ -7,9 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.0.0] - 2026-12-26
 
-Adds dangerous-command coverage to `hyodo safe`, a repository preflight, and
-artifact-bound verification evidence. None of them grants approval or runs
-an agent.
+Adds dangerous-command coverage to `hyodo safe` and artifact-bound
+verification evidence. Neither grants approval or runs an agent.
 
 This is a major release because it changes exit codes and results that 4.24.3
 documented or returned. A script that relies on them can read a denial as
@@ -29,7 +28,8 @@ success.
   field.
 - With `--shadow`, `hyodo policy check` and `hyodo event record --policy` now exit
   0 also when the input is missing, unreadable, or invalid. 4.24.3 exited 1 or 2
-  in most of these cases. An unsupported option still exits 2, and so does
+  in most of these cases. The same applies to a wrong `HYODO_AUDIENCE` value. An
+  unsupported option still exits 2, and so does
   `hyodo event record --shadow` without `--policy`. Shadow mode never blocks, so
   do not use its exit code as a check.
 - `hyodo policy check --native-response` now exits 2 with a reason for an event
@@ -69,10 +69,13 @@ success.
   example on a full disk, can still leave some files written.
 - `hyodo connect pre-commit` now exits 2 for a `.pre-commit-config.yaml` layout that
   it cannot extend, such as `repos: []`. 4.24.3 added a second `repos` key, which
-  hid the entries that were there.
-- A command that stops because it cannot use a local file now exits 2 with a reason
-  on stderr. Examples are invalid UTF-8 and a folder without read permission.
-  4.24.3 could stop with an uncaught error and exit 1.
+  hid the entries that were there. It also exits 2 if the entry between the HyoDo
+  markers was edited or is not alone. 4.24.3 replaced everything between them.
+- A command that stops because it cannot use a local file now exits 2 and gives a
+  reason. Examples are invalid UTF-8 and a folder without read permission. The
+  reason is on stdout where the command already reports errors there, such as
+  `hyodo connect --json`, and otherwise on stderr. 4.24.3 could stop with an
+  uncaught error and exit 1.
 - `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
   server that HyoDo did not write. 4.24.3 added a second one, which made the file
   invalid TOML.
@@ -90,8 +93,6 @@ success.
   Eternity is `UNOBSERVED`. HyoDo does not judge the age of the evidence, so check
   its time yourself. If one option is missing or the SHA is not a full commit or
   artifact SHA, the command exits 2 (#738).
-- `hyodo inspect --preflight` observes known repository configuration without
-  writing files, running Git, or invoking hooks (#747).
 - Optional artifact-bound check results for the independent verifier. A pass
   stays within `HOST_REPORTED` and does not prove that a check ran (#747).
 
@@ -123,7 +124,8 @@ success.
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
 - Codex and Cursor native responses in `--shadow` mode return a message without
-  a permission field and exit 0, including for handled input errors. Outside
+  a permission field and exit 0, including for input errors, a wrong
+  `HYODO_AUDIENCE` value and an unexpected HyoDo error. Outside
   shadow mode, malformed or unsupported native events exit 2 with a reason on
   stderr (#747).
 - An `ASK` decision becomes `deny` in Cursor `preToolUse` native responses,

@@ -264,9 +264,9 @@ class _HyodoGroup(TyperGroup):
         """Run the command and report an unusable file on stderr."""
         try:
             return super().invoke(ctx)
-        except BrokenPipeError:
+        except (BrokenPipeError, typer.Exit, typer.Abort):
             raise
-        except (OSError, ValueError, RecursionError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:  # RuntimeError: a link loop
             typer.echo(f"HyoDo stopped: {type(exc).__name__}: {exc}"[:500], err=True)
             raise typer.Exit(2) from exc
 
@@ -286,9 +286,17 @@ def _hook_safe(command: Callable[..., None]) -> Callable[..., None]:
             raise
         except Exception as exc:
             shadow = kwargs.get("shadow") is True
+            reason = f"internal_error:{type(exc).__name__}"
+            code = 0 if shadow else 2
             prefix = "[SHADOW, not blocking] " if shadow else ""
-            typer.echo(f"{prefix}HYODO UNOBSERVED: internal_error:{type(exc).__name__}.", err=True)
-            raise typer.Exit(0 if shadow else 2) from exc
+            typer.echo(f"{prefix}HYODO UNOBSERVED: {reason}.", err=True)
+            if kwargs.get("json_output"):
+                if command.__name__ == "policy_check":
+                    native = kwargs.get("native_response") is True
+                    _emit_json(_policy_error_payload(kwargs.get("hook"), reason, shadow, native))
+                else:
+                    _emit_json({"ok": False, "reasons": [reason], "exit_code": code})
+            raise typer.Exit(code) from exc
 
     return guarded
 
@@ -2169,6 +2177,28 @@ def _resolve_audience_or_exit(
             console.print(f"[red]{reason}[/red] -- expected one of {', '.join(VALID_PROFILES)}.")
             console.print("[yellow]This is not a validation pass.[/yellow]")
         raise typer.Exit(2) from exc
+
+
+def _resolve_hook_audience(
+    root: Path,
+    audience_flag: str | None,
+    command: str,
+    json_output: bool,
+    *,
+    hook: str | None,
+    shadow: bool,
+) -> tuple[AudienceProfile, str | None]:
+    """Resolve the profile, and return a wrong ``HYODO_AUDIENCE`` as a handled error.
+
+    A hook inherits its environment, so a typing error there must follow the hook
+    contract. A wrong ``--audience`` is an unsupported option and always exits 2.
+    """
+    if audience_flag is None and (hook is not None or shadow):
+        try:
+            return resolve_audience(root, env=os.environ.get("HYODO_AUDIENCE")), None
+        except InvalidAudienceError as exc:
+            return AudienceProfile(profile="engineer"), str(exc)
+    return _resolve_audience_or_exit(root, audience_flag, command, json_output), None
 
 
 _TARGET_CHANGES_SHOWN = 5
@@ -5475,9 +5505,12 @@ def event_record(
 
     explicit_root = root is not None
     root_path = Path(root if root is not None else ".").resolve()
-    profile = _resolve_audience_or_exit(root_path, audience, "event record --policy", json_output)
+    profile, audience_error = _resolve_hook_audience(
+        root_path, audience, "event record --policy", json_output, hook=hook, shadow=shadow
+    )
     file_path = Path(file) if file else None
     data, err = _load_event_payload(file_path, stdin_flag)
+    err = audience_error or err
     if err in {"file_and_stdin", "missing_input"} or err is not None:
         if policy is not None and not json_output:
             typer.echo(
@@ -5930,6 +5963,21 @@ def _native_shadow_policy_response(
     return {"user_message": message, "agent_message": message}
 
 
+def _policy_error_payload(
+    hook: str | None, reason: str, shadow: bool, native_response: bool
+) -> dict[str, Any]:
+    """Return the JSON for a policy check that ended before a decision."""
+    if native_response and shadow:
+        return _native_shadow_policy_response(hook, "UNOBSERVED", reason)
+    return {
+        "decision": "UNOBSERVED",
+        "rule_id": None,
+        "reason": reason,
+        "exit_code": 0 if shadow else 2,
+        "shadow": shadow,
+    }
+
+
 def _policy_check_unobserved(
     verdict_state: dict[str, Any],
     reason: str,
@@ -5943,18 +5991,7 @@ def _policy_check_unobserved(
     exit_code = 0 if shadow else 2
     verdict_state.update(decision="UNOBSERVED", detail=reason)
     if json_output:
-        payload = (
-            _native_shadow_policy_response(hook, "UNOBSERVED", reason)
-            if native_response and shadow
-            else {
-                "decision": "UNOBSERVED",
-                "rule_id": None,
-                "reason": reason,
-                "exit_code": exit_code,
-                "shadow": shadow,
-            }
-        )
-        verdict_state["json_payload"] = payload
+        verdict_state["json_payload"] = _policy_error_payload(hook, reason, shadow, native_response)
     else:
         console.print(f"UNOBSERVED: {reason}; policy not evaluated.", markup=False)
     if hook is not None or shadow:
@@ -6034,7 +6071,9 @@ def policy_check(
         raise typer.BadParameter("--native-response requires --json")
     explicit_root = root is not None
     root_path = Path(root if root is not None else ".").resolve()
-    profile = _resolve_audience_or_exit(root_path, audience, "policy check", json_output)
+    profile, audience_error = _resolve_hook_audience(
+        root_path, audience, "policy check", json_output, hook=hook, shadow=shadow
+    )
     verdict_state: dict[str, Any] = {"unit": "surfaces"}
     verdict_state.update(
         decision="UNOBSERVED", detail="trust=UNOBSERVED, required evidence UNOBSERVED"
@@ -6064,6 +6103,7 @@ def policy_check(
             raise typer.Exit(2)
         file_path = Path(file) if file else None
         data, err = _load_event_payload(file_path, stdin_flag)
+        err = audience_error or err
         if err is not None:
             _policy_check_unobserved(
                 verdict_state,
