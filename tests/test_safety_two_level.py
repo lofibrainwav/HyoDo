@@ -648,3 +648,33 @@ def test_a_mirror_push_warns_without_a_force_flag() -> None:
 def test_equal_commands_get_equal_levels(command: str, severity: list[str]) -> None:
     findings = [f for f in scan_text(command + "\n") if f.category == "dangerous_command"]
     assert [f.severity for f in findings] == severity
+
+
+@pytest.mark.parametrize(
+    ("target", "severity"),
+    [
+        ('"$HOME"/projects/*', ["medium"]),
+        ('"${HOME}"/projects', ["medium"]),
+        ('$HOME"/projects/"*', ["medium"]),
+        ('"$HOME"/node_modules', []),
+        ('"$HOME"', ["high"]),
+        ('"$HOME"/*', ["high"]),
+        ('"$HOME"/', ["high"]),
+        ("${HOME:?}", ["high"]),
+        ('"${HOME:?}/projects"', ["medium"]),
+        ("$HOMEWORK", []),
+        ("${HOMEWORK}/x", []),
+        ("$HOME_OLD/*", []),
+        ("$HOME.bak", ["medium"]),
+    ],
+)
+def test_home_targets_are_read_as_one_shell_word(target: str, severity: list[str]) -> None:
+    for text in (f"rm -rf {target}\n", f"run('rm -rf {target}')\n"):
+        findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
+        assert [f.severity for f in findings] == severity, text
+
+
+def test_a_home_removal_inside_a_quoted_command_stays_blocked() -> None:
+    for text in ('sh("rm -rf $HOME")', 'sh(["rm -rf $HOME","/x"])', "sh('rm -rf \"$HOME\"')"):
+        findings = [f for f in scan_text(text + "\n") if f.label == "rm_rf_root"]
+        assert [f.severity for f in findings] == ["high"], text

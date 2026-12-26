@@ -75,7 +75,7 @@ DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
         "rm_rf_root",
         re.compile(
             r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+|--no-preserve-root\s+)*"
-            r"[\"']?(?:[/~]|\$\{?HOME\}?)\S*"
+            r"[\"']?(?:[/~]|\$HOME(?!\w)|\$\{HOME(?!\w))\S*"
         ),
     ),
     ("git_reset_hard", re.compile(r"\bgit\s+reset\s+--hard\b")),
@@ -217,12 +217,38 @@ _BUILD_ARTIFACT_DIRS = frozenset(
 _HOME_SENTINEL = "~"
 
 
+def _shell_word(token: str) -> str:
+    """Join the quoted parts of one shell word, as in ``"$HOME"/projects``.
+
+    A quote after the start can also end the string around the command, so it
+    is joined only when it closes again and holds a further path part.
+    """
+    word, rest = "", token
+    while rest:
+        part = re.match(r"[^\"']*", rest)
+        end = part.end() if part is not None else 0
+        word, rest = word + rest[:end], rest[end:]
+        if not rest:
+            break
+        inner, closed, after = rest[1:].partition(rest[0])
+        if word and not (closed and inner.startswith("/")):
+            break
+        word, rest = word + inner, after
+        if after.startswith(","):
+            break
+    return word
+
+
 def _rm_target_level(token: str) -> tuple[str | None, str]:
     """Classify the target of an ``rm`` that reached the detector."""
     # The detector's `\S*` can carry what surrounds the command in source text
     # (`os.system("rm -rf /")`, `` `rm -rf ~` ``, `(rm -rf $HOME)`): keep only the path.
-    target = re.split(r"[\"'`;|&)<>]", token.lstrip("\"'"), maxsplit=1)[0]
-    target = re.sub(r"^\$\{?HOME\}?", "~", target)
+    target = re.split(r"[`;|&)<>]", _shell_word(token), maxsplit=1)[0]
+    home = re.match(r"\$(?:HOME|\{HOME(?::?[-=?+][^}]*)?\})", target)
+    if home is not None:
+        if re.match(r"[\w.-]", target[home.end() :]):
+            return LEVEL_WARN, "a path beside the home folder"
+        target = "~" + target[home.end() :]
     wild = False
     while True:  # peel trailing slashes and glob tails: `/*`, `/.*`
         stripped = target.rstrip("/")
