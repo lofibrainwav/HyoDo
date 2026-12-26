@@ -24,6 +24,7 @@ from hyodo import (
     gates,
     graph_view,
     identity,
+    mcp_config,
     merge_receipt,
     orchestration_observation,
     pillars,
@@ -609,3 +610,84 @@ def test_event_record_help_does_not_promise_a_host_response() -> None:
     result = CliRunner().invoke(cli.app, ["event", "record", "--help"])
     assert "Emit the host-native" not in result.output
     assert "Ignored" in result.output
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize(
+    "name", [".claude/settings.json", ".hyodo/policy.toml", ".hyodo/connect.json"]
+)
+def test_connect_writes_nothing_when_a_directory_is_in_the_way(tmp_path: Path, name: str) -> None:
+    (tmp_path / ".hyodo").mkdir()
+    (tmp_path / ".hyodo" / "policy.toml").write_text("# mine\n", encoding="utf-8")
+    if name == ".hyodo/policy.toml":
+        (tmp_path / name).unlink()
+    (tmp_path / name).mkdir(parents=True)
+    before = _files(tmp_path)
+    args = ["connect", "claude-code", "--root", str(tmp_path), "--write", "--yes", "--json"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 2, result.output
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("kind", ["directory", "newer_schema"])
+def test_connect_status_reports_a_record_that_it_does_not_support(
+    tmp_path: Path, kind: str
+) -> None:
+    record = tmp_path / ".hyodo" / "connect.json"
+    if kind == "directory":
+        record.mkdir(parents=True)
+    else:
+        record.parent.mkdir()
+        record.write_text('{"schema_version": "hyodo.connect/v2", "targets": {}}')
+    args = ["connect", "--status", "--root", str(tmp_path), "--json"]
+    assert CliRunner().invoke(cli.app, args).exit_code == 2
+
+
+@pytest.mark.parametrize("content", ['{"hooks": []}', '{"hooks": {"PreToolUse": {"a": 1}}}'])
+def test_connect_does_not_discard_hooks_of_an_unexpected_type(tmp_path: Path, content: str) -> None:
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(content)
+    before = _files(tmp_path)
+    args = ["connect", "claude-code", "--root", str(tmp_path), "--write", "--yes", "--json"]
+    assert CliRunner().invoke(cli.app, args).exit_code == 2
+    assert _files(tmp_path) == before
+
+
+def test_mcp_config_does_not_discard_servers_of_an_unexpected_type(tmp_path: Path) -> None:
+    (tmp_path / ".mcp.json").write_text('{"mcpServers": ["mine"]}')
+    args = ["mcp", "config", "claude-code", "--root", str(tmp_path), "--write", "--json"]
+    assert CliRunner().invoke(cli.app, args).exit_code == 2
+    assert (tmp_path / ".mcp.json").read_text() == '{"mcpServers": ["mine"]}'
+
+
+@pytest.mark.parametrize("content", ["[broken", '[mcp_servers.hyodo]\ncommand = "mine"\n'])
+def test_codex_config_is_kept_if_the_result_would_not_be_toml(tmp_path: Path, content: str) -> None:
+    path = tmp_path / ".codex" / "config.toml"
+    path.parent.mkdir()
+    path.write_text(content)
+    with pytest.raises(OSError, match=r"config\.toml"):
+        mcp_config.write_host("codex", tmp_path, home=tmp_path)
+    assert path.read_text() == content
+
+
+@pytest.mark.parametrize("node", [False, True])
+def test_a_refused_skill_ingest_writes_no_ledger_row(tmp_path: Path, node: bool) -> None:
+    manifest = tmp_path / ".hyodo" / "skills" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"schema": "hyodo.skills-manifest/v1", "skills": [1]}')
+    source = tmp_path / "source"
+    if node:
+        payload = {"schema": skills.NODE_RETRIEVAL_SCHEMA, "node": "n", "retrieved": []}
+        source.write_text(json.dumps(payload))
+    else:
+        source.write_text("# TDD\n## Rules\n- require file: app.py\n")
+    before = _files(tmp_path)
+    args = ["skills", "ingest", *(["--from-node"] if node else []), str(source)]
+    result = CliRunner().invoke(cli.app, [*args, "--root", str(tmp_path), "--yes", "--json"])
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout)["reasons"] == ["manifest_malformed"]
+    assert _files(tmp_path) == before

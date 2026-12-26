@@ -48,12 +48,20 @@ def read_existing_text(path: Path) -> str | None:
     A caller that plans to replace the file must be able to tell "missing" from
     "unreadable": the second one raises :class:`UnreadableConfigError`.
     """
-    if not path.is_file():
-        return None
     try:
         return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
     except (OSError, UnicodeError) as exc:
         raise UnreadableConfigError(f"{path} exists but cannot be read ({exc})") from exc
+
+
+def require_type(path: Path, section: dict[str, Any] | None, key: str, kind: type) -> Any:
+    """Return ``section[key]`` or ``None``; refuse a value that a merge would discard."""
+    value = section.get(key) if section else None
+    if value is not None and not isinstance(value, kind):
+        raise UnreadableConfigError(f"{path} has an unexpected value for {key!r}")
+    return value
 
 
 def read_existing_object(path: Path) -> dict[str, Any] | None:

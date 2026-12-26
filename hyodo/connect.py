@@ -36,7 +36,12 @@ from urllib.parse import urlsplit
 
 from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, content_digest, count_run_events
-from hyodo.json_input import UnreadableConfigError, read_existing_object, read_existing_text
+from hyodo.json_input import (
+    UnreadableConfigError,
+    read_existing_object,
+    read_existing_text,
+    require_type,
+)
 from hyodo.policy import POLICY_RELATIVE_PATH, POLICY_SCHEMA_ID
 
 CONNECT_SCHEMA_VERSION = "hyodo.connect/v1"
@@ -327,6 +332,9 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
         path = CLAUDE_SETTINGS_RELATIVE_PATH
         existing = read_existing_object(root / path)
         current_text = read_existing_text(root / path)
+        hooks = require_type(root / path, existing, "hooks", dict)
+        for hook_event in ("PreToolUse", "PostToolUse"):
+            require_type(root / path, hooks, hook_event, list)
         new_settings = build_claude_code_settings(existing, shadow=shadow)
         content = json.dumps(new_settings, indent=2, sort_keys=True) + "\n"
         # A missing policy.toml is what made shadow mode (and every hook) fail
@@ -406,16 +414,21 @@ def load_connect_state(root: Path) -> dict[str, Any]:
     if data is None:
         return empty
     targets = data.get("targets")
-    if not isinstance(targets, dict) or not all(
-        isinstance(target, dict)
-        and isinstance(target.get("files"), list)
-        and all(
-            isinstance(entry, dict)
-            and isinstance(entry.get("path"), str)
-            and isinstance(entry.get("digest"), str)
-            for entry in target["files"]
+    supported = data.get("schema_version") == CONNECT_SCHEMA_VERSION
+    if (
+        not supported
+        or not isinstance(targets, dict)
+        or not all(
+            isinstance(target, dict)
+            and isinstance(target.get("files"), list)
+            and all(
+                isinstance(entry, dict)
+                and isinstance(entry.get("path"), str)
+                and isinstance(entry.get("digest"), str)
+                for entry in target["files"]
+            )
+            for target in targets.values()
         )
-        for target in targets.values()
     ):
         raise UnreadableConfigError(f"{root / CONNECT_RELATIVE_PATH} is not a valid connect record")
     return data

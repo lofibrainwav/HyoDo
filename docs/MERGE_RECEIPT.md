@@ -111,8 +111,14 @@ cannot be read, the latest receipt is unknown: `plan --requests` gives `serial` 
 `ledger_unobserved`, and `verify --request` exits 2.
 
 `plan --file` takes a JSON list. Each item is either a full single receipt or a
-candidate with `request`, `head_sha`, `lane`, `paths` and (for code, required)
-`base_sha`.
+candidate with `request`, `head_sha`, `lane`, `paths`, (for code, required)
+`base_sha` and optionally `repo`. An item with a `schema` must be a valid v1
+receipt. A candidate with any other field, such as `checks`, gives `serial`:
+a candidate carries no check result, so record checks in a receipt.
+
+Pull request numbers belong to one repository. If a ledger holds one number for
+more than one `repo`, `plan --requests` gives `serial` / `repo_differs` and
+`verify --request` exits 2; use `--file` for that request.
 
 ## Planner rules
 
@@ -122,6 +128,7 @@ candidate with `request`, `head_sha`, `lane`, `paths` and (for code, required)
 | all `code`, no shared path, same base | `batch-check` — one combined check, one batch receipt for the combined commit id; on failure split the members in half (`failure_split`) to find the cause |
 | any shared path (exact, case/Unicode-folded, or a directory and something under it) | `serial` |
 | code requests on different bases, or not on `--main` when given | `serial` — update, re-check, ask again |
+| different `repo` values, or `repo` given for only some requests | `serial` |
 | notes and code mixed, duplicate request or head, a non-success check, missing or unsafe paths, fewer than two requests, bad input | `serial` |
 
 Disjoint files do not prove that code is independent, so code is never

@@ -576,7 +576,7 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(data, dict) or data.get("schema") != SKILLS_MANIFEST_SCHEMA:
         return None, "malformed"
     skills = data.get("skills")
-    if not isinstance(skills, list):
+    if not isinstance(skills, list) or not all(isinstance(row, dict) for row in skills):
         return None, "malformed"
     return data, "ok"
 

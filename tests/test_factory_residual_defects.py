@@ -416,6 +416,17 @@ def test_host_matrix_never_claims_a_verified_live_contract(tmp_path: Path) -> No
         assert row["live_contract"] == "UNOBSERVED", host
 
 
+def test_host_matrix_reports_a_config_it_cannot_read_as_unobserved(tmp_path: Path) -> None:
+    factory = _load_factory_module()
+    repo = tmp_path / "workspace"
+    _init_clean_repo(repo)
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text("{", encoding="utf-8")
+    (repo / ".mcp.json").write_text("{", encoding="utf-8")
+    row = factory.verify_host_integrations(repo)["claude-code"]
+    assert (row["hook_enforcement"], row["mcp_stdio"]) == ("UNOBSERVED", "UNOBSERVED")
+
+
 def test_parallel_wave_write_is_not_blamed_on_every_skill(tmp_path: Path) -> None:
     factory = _load_factory_module()
     repo = tmp_path / "workspace"

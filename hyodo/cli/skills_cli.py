@@ -217,6 +217,8 @@ def _skills_ingest_from_node(
                 console.print(f"[red]{message}[/red]")
             raise typer.Exit(2)
 
+    # Before the first ledger row: a refusal must leave every file as it was.
+    existing_skills = _existing_skills(root_path, json_output=json_output)
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
     stamped = apply_decision_to_event(normalized, decision)
@@ -237,8 +239,6 @@ def _skills_ingest_from_node(
             if append_agent_event(root_path, approval_normalized):
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
-
-    existing_skills = _existing_skills(root_path, json_output=json_output)
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":
@@ -368,6 +368,8 @@ def skills_ingest(
                 console.print(f"[red]{message}[/red]")
             raise typer.Exit(2)
 
+    # Before the first ledger row: a refusal must leave every file as it was.
+    existing_skills = _existing_skills(root_path, json_output=json_output)
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
     stamped = apply_decision_to_event(normalized, decision)
@@ -388,8 +390,6 @@ def skills_ingest(
             if append_agent_event(root_path, approval_normalized):
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
-
-    existing_skills = _existing_skills(root_path, json_output=json_output)
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":

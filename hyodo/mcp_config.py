@@ -41,7 +41,17 @@ from typing import Any
 from urllib.parse import quote
 
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
-from hyodo.json_input import read_existing_object, read_existing_text
+from hyodo.json_input import (
+    UnreadableConfigError,
+    read_existing_object,
+    read_existing_text,
+    require_type,
+)
+
+if sys.version_info >= (3, 11):
+    import tomllib  # pyright: ignore[reportMissingImports]
+else:
+    import tomli as tomllib  # pyright: ignore[reportMissingImports]
 
 #: Hosts that get a real, generated MCP client config.
 MCP_HOSTS: tuple[str, ...] = ("claude-code", "claude-desktop", "cursor", "vscode", "codex")
@@ -303,6 +313,7 @@ def plan_host(
     if target.entry_format == "json":
         existing = read_existing_object(target.path)
         current_text = read_existing_text(target.path)
+        require_type(target.path, existing, target.key_path[0], dict)
         already_owned = _json_already_owned(existing, target.key_path)
         entry = build_vscode_server_entry(root) if host == "vscode" else build_server_entry(root)
         new_config = build_json_config(existing, target.key_path, entry)
@@ -311,6 +322,13 @@ def plan_host(
         current_text = read_existing_text(target.path)
         already_owned = _toml_already_owned(current_text)
         content = build_codex_config(current_text, root)
+        # Check the old text and the result: a server table that already exists
+        # without the markers would make the merged file invalid.
+        for text, problem in ((current_text, "is not valid TOML"), (content, "cannot be merged")):
+            try:
+                tomllib.loads(text or "")
+            except (ValueError, RecursionError) as exc:
+                raise UnreadableConfigError(f"{target.path} {problem} ({exc})") from exc
 
     existed_before = current_text is not None
     will_change = current_text != content

@@ -17,7 +17,7 @@ import os
 import socket
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,7 +49,6 @@ from factory.registry import (
     save_registry_state,
     verify_lock_integrity,
 )
-from hyodo.connect import ALL_TARGETS as CONNECT_TARGETS
 from hyodo.connect import plan_target as plan_connect_target
 from hyodo.mcp_config import ALL_HOSTS as MCP_ALL_HOSTS
 from hyodo.mcp_config import plan_host as plan_mcp_host
@@ -1707,6 +1706,14 @@ _LIVE_CONTRACT_UNOBSERVED_REASON = (
 )
 
 
+def _plan_status(plan: Callable[[], Any]) -> str:
+    """The plan's status; a config file that HyoDo refuses to change is `unobserved`."""
+    try:
+        return str(plan().status)
+    except OSError:
+        return "unobserved"
+
+
 def verify_host_integrations(workspace_root: Path) -> dict[str, dict[str, Any]]:
     """Report host connection mechanics and support boundaries across Claude Code, Cursor, Codex, and Antigravity.
 
@@ -1715,8 +1722,11 @@ def verify_host_integrations(workspace_root: Path) -> dict[str, dict[str, Any]]:
     for every host.
     """
     root = workspace_root.resolve()
-    connect_plans = {t: plan_connect_target(t, root, shadow=True) for t in CONNECT_TARGETS}
-    mcp_plans = {h: plan_mcp_host(h, root) for h in MCP_ALL_HOSTS}
+    hook_status = _plan_status(lambda: plan_connect_target("claude-code", root, shadow=True))
+    hook_reasons = {
+        t: plan_connect_target(t, root, shadow=True).message for t in ("cursor", "codex")
+    }
+    mcp_status = {h: _plan_status(lambda h=h: plan_mcp_host(h, root)) for h in MCP_ALL_HOSTS}
     modules = load_registry_state(root)
 
     def _mods_for_host(host: str) -> list[str]:
@@ -1729,13 +1739,9 @@ def verify_host_integrations(workspace_root: Path) -> dict[str, dict[str, Any]]:
 
     return {
         "claude-code": {
-            "hook_enforcement": "OBSERVED"
-            if connect_plans["claude-code"].status != "unobserved"
-            else "UNOBSERVED",
+            "hook_enforcement": "OBSERVED" if hook_status != "unobserved" else "UNOBSERVED",
             "hook_config_path": ".claude/settings.json",
-            "mcp_stdio": "OBSERVED"
-            if mcp_plans["claude-code"].status != "unobserved"
-            else "UNOBSERVED",
+            "mcp_stdio": "OBSERVED" if mcp_status["claude-code"] != "unobserved" else "UNOBSERVED",
             "mcp_config_path": ".mcp.json",
             "skill_directories": (".claude/skills/", ".claude-plugin/plugin.json", "SKILL.md"),
             "verified_live_contract": False,
@@ -1745,8 +1751,8 @@ def verify_host_integrations(workspace_root: Path) -> dict[str, dict[str, Any]]:
         },
         "cursor": {
             "hook_enforcement": "UNOBSERVED",  # HyoDo connect.py explicitly reports cursor hooks UNOBSERVED
-            "hook_reason": connect_plans["cursor"].message,
-            "mcp_stdio": "OBSERVED" if mcp_plans["cursor"].status != "unobserved" else "UNOBSERVED",
+            "hook_reason": hook_reasons["cursor"],
+            "mcp_stdio": "OBSERVED" if mcp_status["cursor"] != "unobserved" else "UNOBSERVED",
             "mcp_config_path": ".cursor/mcp.json",
             "skill_directories": (".cursor/skills/", ".cursor-plugin/plugin.json", "SKILL.md"),
             "verified_live_contract": False,
@@ -1756,7 +1762,7 @@ def verify_host_integrations(workspace_root: Path) -> dict[str, dict[str, Any]]:
         },
         "codex": {
             "hook_enforcement": "UNOBSERVED",  # HyoDo connect.py explicitly reports codex hooks UNOBSERVED
-            "hook_reason": connect_plans["codex"].message,
+            "hook_reason": hook_reasons["codex"],
             "mcp_stdio": "UNVERIFIED_FORMAT",  # Documented ~/.codex/config.toml, not live-verified
             "mcp_config_path": "~/.codex/config.toml",
             "skill_directories": (

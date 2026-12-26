@@ -104,6 +104,9 @@ _BATCH_FIELDS = frozenset(
     }
 )
 _MEMBER_FIELDS = frozenset({"request", "head_sha", "paths", "paths_digest"})
+# A planner candidate carries no checks. An object with any other field is a
+# receipt, or something newer, and must not be read as a candidate without checks.
+_CANDIDATE_FIELDS = frozenset({"repo", "request", "head_sha", "base_sha", "lane", "paths"})
 
 
 def _is_int(value: object, *, minimum: int) -> bool:
@@ -430,7 +433,7 @@ def _candidate(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     """Normalize one planner input: a candidate or a full single receipt."""
     if not isinstance(raw, dict):
         return None, "not_an_object"
-    if raw.get("schema") == MERGE_RECEIPT_SCHEMA_VERSION:
+    if "schema" in raw:
         ok, reasons, normalized = validate_merge_receipt(raw)
         if not ok or normalized is None:
             return None, reasons[0]
@@ -445,8 +448,15 @@ def _candidate(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
             "base_sha": normalized["base_sha"],
             "lane": normalized["lane"],
             "paths": normalized["paths"],
+            "repo": normalized.get("repo"),
             "checks_passed": passed,
         }, None
+    unknown = sorted(set(raw) - _CANDIDATE_FIELDS)
+    if unknown:
+        return None, f"unsupported_field:{unknown[0]}"
+    repo = raw.get("repo")
+    if repo is not None and not (isinstance(repo, str) and _REPO_RE.fullmatch(repo)):
+        return None, "invalid_field:repo"
     if not _is_int(raw.get("request"), minimum=1):
         return None, "invalid_field:request"
     if not _is_sha(raw.get("head_sha")):
@@ -470,6 +480,7 @@ def _candidate(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         "base_sha": base,
         "lane": raw["lane"],
         "paths": sorted({p for p in cleaned if p is not None}),
+        "repo": repo,
         "checks_passed": True,
     }, None
 
@@ -480,8 +491,9 @@ def plan_merge(raw_candidates: Any, *, main_sha: str | None = None) -> dict[str,
     Pure and read-only: it compares declared touched paths and base commits and
     nothing else. Rules, in this order of precedence:
 
-    * fewer than two requests, an unreadable input, a missing or unsafe path
-      list, a duplicate request or head commit, a failed check, mixed lanes,
+    * fewer than two requests, an unreadable input, an unsupported schema or
+      field, requests that do not all name the same ``repo`` (or all omit it),
+      a missing or unsafe path list, a duplicate request or head commit, a failed check, mixed lanes,
       or any shared path -> ``serial``;
     * all ``notes`` with no shared path -> ``parallel`` (no re-check);
     * all ``code`` with no shared path -> ``batch-check``: one combined check,
@@ -511,6 +523,9 @@ def plan_merge(raw_candidates: Any, *, main_sha: str | None = None) -> dict[str,
 
     if len(candidates) < 2:
         return _serial("fewer_than_two_requests", "nothing to merge in parallel", requests)
+    # GitHub names are case-insensitive. One known and one unknown is also a doubt.
+    if len({c["repo"].casefold() if c["repo"] else None for c in candidates}) != 1:
+        return _serial("repo_differs", "requests do not all name the same repository", requests)
     if len(set(requests)) != len(requests):
         return _serial("duplicate_request", "the same request is listed twice", requests)
     if len({c["head_sha"] for c in candidates}) != len(candidates):
@@ -676,6 +691,16 @@ def _scan_merge_receipts(root: Path) -> tuple[list[dict[str, Any]], bool]:
     return rows, intact
 
 
+def ambiguous_requests(root: Path, requests: Iterable[int]) -> list[int]:
+    """Request numbers whose single receipts do not all name the same ``repo``."""
+    repos: dict[int, set[str | None]] = {}
+    for row in _scan_merge_receipts(root)[0]:
+        if row["receipt_kind"] == "single":
+            repo = row.get("repo")
+            repos.setdefault(row["request"], set()).add(repo.casefold() if repo else None)
+    return [n for n in requests if len(repos.get(n, ())) > 1]
+
+
 def latest_single_receipts(
     root: Path, requests: Iterable[int]
 ) -> tuple[list[dict[str, Any]], list[int]]:
@@ -683,6 +708,8 @@ def latest_single_receipts(
 
     If the ledger is not intact, no receipt is called the latest: the row that
     cannot be read may be a newer one. Every request is then returned as missing.
+    A request number that the ledger holds for more than one ``repo`` is returned
+    as missing too, because the number alone does not say which request is meant.
     """
     stored, intact = _scan_merge_receipts(root)
     rows = [r for r in stored if intact and r["receipt_kind"] == "single"]
@@ -691,6 +718,8 @@ def latest_single_receipts(
         best = found.get(row["request"])
         if best is None or _ts_key(row["ts"]) >= _ts_key(best["ts"]):
             found[row["request"]] = row
+    for number in ambiguous_requests(root, found):
+        del found[number]
     wanted = list(requests)
     return [found[n] for n in wanted if n in found], [n for n in wanted if n not in found]
 
@@ -815,6 +844,7 @@ __all__ = [
     "VERDICT_BATCH_CHECK",
     "VERDICT_PARALLEL",
     "VERDICT_SERIAL",
+    "ambiguous_requests",
     "append_merge_receipt",
     "latest_single_receipts",
     "merge_receipt_ledger_intact",

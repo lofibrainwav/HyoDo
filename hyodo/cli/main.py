@@ -198,6 +198,7 @@ from hyodo.merge_receipt import (
     HEAD_INVALID,
     HEAD_MATCH,
     HEAD_STALE,
+    ambiguous_requests,
     append_merge_receipt,
     latest_single_receipts,
     merge_receipt_ledger_intact,
@@ -5433,12 +5434,15 @@ def merge_receipt_plan(
         rows, missing = latest_single_receipts(Path(root), numbers)
         if missing:
             plan = plan_merge([])
-            if merge_receipt_ledger_intact(Path(root)):
-                plan["reason"] = "no_receipt"
-                plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
-            else:
+            if not merge_receipt_ledger_intact(Path(root)):
                 plan["reason"] = "ledger_unobserved"
                 plan["detail"] = _MERGE_LEDGER_DAMAGED
+            elif ambiguous := ambiguous_requests(Path(root), missing):
+                plan["reason"] = "repo_differs"
+                plan["detail"] = f"receipts from more than one repository for: {ambiguous}"
+            else:
+                plan["reason"] = "no_receipt"
+                plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
             plan["requests"] = numbers
         else:
             plan = plan_merge(rows, main_sha=main_sha)
@@ -5493,6 +5497,8 @@ def merge_receipt_verify(
         found, missing = latest_single_receipts(Path(root), [request])
         if missing and not merge_receipt_ledger_intact(Path(root)):
             raise _fail(_MERGE_LEDGER_DAMAGED)
+        if ambiguous_requests(Path(root), missing):
+            raise _fail(f"receipts from more than one repository for request {request}; use --file")
         if missing:
             raise _fail(f"no valid single receipt recorded for request {request}")
         data: object = found[0]
@@ -6861,6 +6867,7 @@ def _connect_host_with_confirm(root: Path, host: str) -> None:
             plan_target("claude-code", root, shadow=False) if host == "claude-code" else None
         )
         mcp_plan = plan_host(host, root)
+        state = load_connect_state(root) if connect_plan is not None else {}
     except OSError as exc:
         console.print(f"[red]Nothing written: {rich_escape(str(exc))}[/red]")
         return
@@ -6880,11 +6887,14 @@ def _connect_host_with_confirm(root: Path, host: str) -> None:
         console.print("[yellow]Declined — nothing written.[/yellow]")
         return
 
-    if connect_plan is not None:
-        state = load_connect_state(root)
-        write_target("claude-code", root, shadow=False, state=state)
-        save_connect_state(root, state)
-    write_host(host, root)
+    try:
+        if connect_plan is not None:
+            write_target("claude-code", root, shadow=False, state=state)
+            save_connect_state(root, state)
+        write_host(host, root)
+    except OSError as exc:
+        console.print(f"[red]Write failed: {rich_escape(str(exc))}[/red]")
+        return
     console.print(f"[green]Connected {host}.[/green]")
 
 
