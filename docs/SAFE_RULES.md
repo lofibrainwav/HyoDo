@@ -35,6 +35,13 @@ never lowers a block.** Anything `hyodo safe` blocked before the two-level check
 ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
 command forms the old patterns did not match at all.
 
+The scan reads text and does not run a shell. The lists below mean a command
+written out plainly on one line. Quotes around or inside a `git push` option or
+branch name are read, and so are quotes around an `rm` target. Other spellings
+that a shell would treat as the same command, such as a quoted `"rm"` or
+`r"m"`, a quoted `rm` option, `"--hard"`, `"777"`, a backslash, a variable, an
+alias, a line continuation, or `git -C dir push`, can pass with no finding.
+
 What blocks (fails `--strict`):
 
 - `rm` of anything that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
@@ -48,8 +55,9 @@ What blocks (fails `--strict`):
   forced push with `--all` or `--mirror`.
 - `git reset --hard`.
 - `chmod 777` and `chmod -R 777`.
-- `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE x`, and
-  `TRUNCATE x;` in SQL upper case.
+- `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE` and
+  `TRUNCATE ONLY` in any case. Also `TRUNCATE x` in SQL upper case when the
+  statement ends there or goes on with `CASCADE`, `RESTART` or `CONTINUE`.
 
 What only warns (exit 0, shown and scored):
 
@@ -69,7 +77,7 @@ What passes with no finding:
 |---|---|---|---|
 | `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); `$HOME`, `${HOME}` and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
 | `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all` or `--mirror` | `-f`, `-fu` or `+refspec` to another branch or with no branch named | a push with no force |
-| `truncate_table` | `TRUNCATE TABLE x` (any case); `TRUNCATE x;` in SQL upper case | — | prose and code that merely say "truncate" |
+| `truncate_table` | `TRUNCATE TABLE` and `TRUNCATE ONLY` (any case); upper-case `TRUNCATE x` at the end of a statement or before `CASCADE`, `RESTART` or `CONTINUE` | — | prose and code that merely say "truncate" |
 | `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
 | `drop_table` | `DROP TABLE` | — | — |
 | `git_reset_hard` | `git reset --hard` | — | — |
