@@ -430,9 +430,9 @@ def _classify_git_push(match: re.Match[str], quotes: _LineQuotes) -> tuple[str |
         if mirror:
             return LEVEL_WARN, "a mirror push overwrites and deletes remote refs"
         return None, "not forced"
+    # Git reads `heads/main` as refs/heads/main if the remote has that branch.
     destinations = [
-        spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/").removeprefix("heads/")
-        for spec in refspecs
+        re.sub(r"^(?:refs/)?heads/", "", spec.lstrip("+").rsplit(":", 1)[-1]) for spec in refspecs
     ]
     # "*" and a bare ":" stand for several branches, so they can include the default.
     wide = any("*" in dest for dest in destinations) or any(

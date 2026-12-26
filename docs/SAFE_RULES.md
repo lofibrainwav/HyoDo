@@ -74,7 +74,9 @@ What only warns (exit 0, shown and scored):
 
 - `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
   or `trunk`, or with no branch named, when no long `--force` flag is present.
-  A tag is not a branch, so `tag main` and `refs/tags/main` only warn too.
+  A tag is not a branch, so `tag main` and `refs/tags/main` only warn too, and so
+  does another ref such as `refs/main`. `heads/main` counts as `main`, because Git
+  reads it as that branch when the remote has it.
 - `git push --mirror` without another force flag. Git itself overwrites and
   deletes remote refs in a mirror push. A later `--no-mirror` cancels it. A later
   `--no-force` is not read, so an earlier `-f` still counts.
