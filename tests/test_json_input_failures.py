@@ -206,6 +206,40 @@ def test_damaged_event_ledger_cannot_free_a_step_budget(tmp_path: Path, line: st
     assert json.loads(blocked.stdout)["decision"] == "UNOBSERVED"
 
 
+@pytest.mark.parametrize(("line", "added"), [("{}", 1), ("{", 0)])
+def test_shadow_record_gives_the_reason_on_stderr(tmp_path: Path, line: str, added: int) -> None:
+    ledger = tmp_path / events.AGENT_EVENTS_RELATIVE_PATH
+    ledger.parent.mkdir(parents=True)
+    policy = ledger.parent / "policy.toml"
+    policy.write_text(
+        'schema = "hyodo.policy/v1"\nallowed_tools = ["Bash"]\nmax_steps = 2\n', encoding="utf-8"
+    )
+    event = {
+        "schema_version": events.AGENT_EVENT_SCHEMA_VERSION,
+        "event_id": "e",
+        "run_id": "r",
+        "ts": "2026-01-01T00:00:00Z",
+        "kind": "tool_call",
+        "actor": "agent",
+        "step_index": 0,
+        "tool": {"name": "Bash"},
+    }
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event), encoding="utf-8")
+    ledger.write_text(line + "\n", encoding="utf-8")
+    command = ["event", "record", "--file", path, "--root", tmp_path, "--policy", policy]
+
+    result = _run(*command, "--shadow", "--json")
+
+    assert result.exit_code == 0
+    assert "[SHADOW, not blocking]" in result.stderr
+    rows = ledger.read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 1 + added
+    if added:
+        assert json.loads(rows[-1])["policy"]["decision"] == "UNOBSERVED"
+        assert json.loads(rows[-1])["policy"]["shadow"] is True
+
+
 def test_line_separator_characters_stay_inside_a_stored_row(tmp_path: Path) -> None:
     event = {"event_id": "e\u2028", "run_id": "r"}
     assert events.append_agent_event(tmp_path, event)

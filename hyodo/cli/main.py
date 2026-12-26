@@ -5697,6 +5697,11 @@ def event_record(
             if shadow:
                 normalized["policy"] = {**normalized["policy"], "shadow": True}
             decision_label = decision.decision
+            if shadow and decision_label == "UNOBSERVED":
+                typer.echo(
+                    f"[SHADOW, not blocking] HYODO UNOBSERVED: {decision.reason or decision.rule_id}",
+                    err=True,
+                )
             if decision.trust_level >= 2:
                 ledger_obligation = {"ledger_write_required": True, "ledger_written": False}
 
