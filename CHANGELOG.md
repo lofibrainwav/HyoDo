@@ -79,7 +79,8 @@ success.
   [rule list](docs/SAFE_RULES.md) (#739, #740).
 - `hyodo merge-receipt validate`, `record`, `plan`, and `verify`. The planner
   only answers `parallel`, `batch-check`, or `serial`; `verify` compares a
-  receipt with the head commit that the caller observed. See
+  receipt with the head commit that the caller observed. The receipt ledger
+  does not work on Windows. See
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
   evidence beside the five-input score. The score and its exit code do not

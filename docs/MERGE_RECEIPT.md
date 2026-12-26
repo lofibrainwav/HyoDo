@@ -50,7 +50,7 @@ Existing event, observation and gate records are unchanged.
 | `request` | integer ≥ 1 |
 | `head_sha`, `base_sha` | 40 lowercase hex |
 | `lane` | `notes` or `code`, declared by the caller |
-| `paths` | repo-relative POSIX paths; list them with `git -c core.quotePath=false diff --name-only --no-renames <base>...<head>` so both sides of a rename appear. `.`/`..` segments, absolute paths, backslashes and control characters are refused |
+| `paths` | repo-relative POSIX paths; use the exact names, as [shown below](#listing-the-paths), so both sides of a rename appear. `.`/`..` segments, absolute paths, backslashes and control characters are refused |
 | `paths_digest` | optional `sha256:<hex>` over the sorted unique paths joined by LF; recomputed when `paths` is present. Give `paths_digest` alone only when the list is too large to store — the planner treats a digest-only receipt as unlistable, so the answer is `serial` |
 | `checks` | at least one; `name` unique, `run_id` integer ≥ 1, `conclusion` one of GitHub's check-run conclusions (`success`, `failure`, `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`, `startup_failure`) |
 | `ts` | ISO-8601 with a timezone |
@@ -60,6 +60,16 @@ Existing event, observation and gate records are unchanged.
 Only `success` counts as passed. A receipt with a failed check is still a valid
 record (so a red run is kept), but `all_checks_passed` is false and the planner
 refuses to merge on it.
+
+### Listing the paths
+
+Plain `git diff --name-only` quotes some names, for example one with a double
+quote. Use `-z` and let a JSON writer do the escaping:
+
+```bash
+git diff -z --name-only --no-renames <base>...<head> |
+  python3 -c 'import json, sys; print(json.dumps([p for p in sys.stdin.read().split("\0") if p]))'
+```
 
 ## Batch receipt
 
@@ -122,8 +132,11 @@ more than one `repo`, `plan --requests` gives `serial` / `repo_differs` and
 different receipts of one request share the newest `ts` (`latest_receipt_tied`):
 the order of the rows does not say which one is newer.
 
-The ledger must be a regular file inside `--root`. A link that leads outside it,
-or a pipe, is refused.
+The ledger must be a regular file inside `--root` with one name. A link that leads
+outside it, a second hard link, or a pipe is refused. `record`, `plan --requests`
+and `verify --request` need POSIX file functions that Python does not offer on
+Windows, so there they refuse (exit 2, or `serial` / `ledger_unobserved`). The
+commands that read only `--file` or `--stdin` do not use the ledger.
 
 ## Planner rules
 
@@ -176,7 +189,8 @@ HyoDo makes no network call, so **you** read the pull request's latest commit
 - An abbreviated commit id never matches, and a missing observation is never a
   match. `stale` wins over `unobserved` in a batch.
 - A bare `--head <sha>` applies to a single receipt only. A batch needs one
-  `--head REQUEST=<sha>` per member.
+  `--head REQUEST=<sha>` per member. A request named twice, or one that the
+  receipt does not have, exits 2.
 - Checks and heads are separate facts: a failed check does not change the head
   verdict (`all_checks_passed` in the JSON reports it), and a `match` is not
   approval, only proof the record is about the commit in front of you.
