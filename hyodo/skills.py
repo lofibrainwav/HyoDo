@@ -568,6 +568,8 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
     path = root / MANIFEST_RELATIVE_PATH
     if not path.exists():
         return None, "missing"
+    if not path.is_file():
+        return None, "malformed"
     try:
         raw_text = path.read_text(encoding="utf-8")
         data = parse_json(raw_text)

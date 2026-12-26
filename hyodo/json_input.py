@@ -9,6 +9,7 @@ that handles only the first stops with a traceback instead of reporting
 from __future__ import annotations
 
 import json
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,11 @@ def read_existing_text(path: Path) -> str | None:
     "unreadable": the second one raises :class:`UnreadableConfigError`.
     """
     try:
+        if not stat.S_ISREG(path.stat().st_mode):  # reading a pipe would block forever
+            raise UnreadableConfigError(f"{path} exists but is not a regular file")
         return path.read_text(encoding="utf-8")
+    except UnreadableConfigError:
+        raise
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError) as exc:

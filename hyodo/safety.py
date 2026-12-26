@@ -757,7 +757,10 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
             if worst is None or (level == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
                 worst = (level, reason, match.start())
         floor_offset = _legacy_floor_hit(label, text)
-        if floor_offset is not None and (worst is None or worst[0] != LEVEL_BLOCK):
+        # Also when a later match blocks by itself: the finding names the first blocked line.
+        if floor_offset is not None and (
+            worst is None or worst[0] != LEVEL_BLOCK or floor_offset < worst[2]
+        ):
             worst = (LEVEL_BLOCK, _LEGACY_FLOOR_REASON, floor_offset)
         if worst is not None:
             level, reason, offset = worst

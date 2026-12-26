@@ -691,3 +691,29 @@ def test_a_refused_skill_ingest_writes_no_ledger_row(tmp_path: Path, node: bool)
     assert result.exit_code == 2, result.output
     assert json.loads(result.stdout)["reasons"] == ["manifest_malformed"]
     assert _files(tmp_path) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [
+        (".claude/settings.json", ["connect", "claude-code"]),
+        (".hyodo/policy.toml", ["connect", "claude-code"]),
+        (".hyodo/connect.json", ["connect", "--status"]),
+        (".mcp.json", ["mcp", "config", "claude-code"]),
+        (".hyodo/skills/manifest.json", ["skills", "lens"]),
+    ],
+)
+def test_a_named_pipe_is_refused_and_does_not_block(
+    tmp_path: Path, name: str, command: list[str]
+) -> None:
+    pipe = tmp_path / name
+    pipe.parent.mkdir(parents=True, exist_ok=True)
+    os.mkfifo(pipe)
+    result = subprocess.run(
+        [sys.executable, "-m", "hyodo.cli.main", *command, "--root", str(tmp_path), "--json"],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 2, result.stdout

@@ -23,6 +23,7 @@ Ledger: ``.hyodo/merge-receipts.jsonl``
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -32,9 +33,10 @@ import unicodedata
 from collections.abc import Container, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from hyodo.json_input import append_json_row, parse_json
+from hyodo.json_input import parse_json, row_separator
+from hyodo.workspace_io import open_workspace_file
 
 MERGE_RECEIPT_SCHEMA_VERSION = "hyodo.merge-receipt/v1"
 MERGE_PLAN_SCHEMA_VERSION = "hyodo.merge-plan/v1"
@@ -621,6 +623,27 @@ def check_receipt_id(root: Path, normalized: Mapping[str, Any]) -> str:
     return RECEIPT_DUPLICATE if any(r["receipt_id"] == wanted for r in rows) else RECEIPT_NEW
 
 
+def _open_ledger(root: Path, flags: int, *, create_parents: bool = False) -> BinaryIO:
+    """Open the ledger without leaving *root*, and refuse anything but a regular file.
+
+    A checkout can ship ``.hyodo`` or the ledger as a link to a file elsewhere, or
+    as a pipe that would block forever.
+    """
+    fd = open_workspace_file(
+        root,
+        MERGE_RECEIPTS_RELATIVE_PATH,
+        flags | getattr(os, "O_NONBLOCK", 0),
+        create_parents=create_parents,
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "the merge receipt ledger is not a regular file")
+        return os.fdopen(fd, "r+b" if flags & os.O_RDWR else "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
     """Validate and append one receipt. Returns ``(recorded, receipt_id_or_reason)``.
 
@@ -630,17 +653,19 @@ def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
     ok, reasons, normalized = validate_merge_receipt(raw)
     if not ok or normalized is None:
         return False, ",".join(reasons)
-    path = root / MERGE_RECEIPTS_RELATIVE_PATH
     verdict = check_receipt_id(root, normalized)
     if verdict == RECEIPT_DUPLICATE:
         return True, normalized["receipt_id"]
     if verdict != RECEIPT_NEW:
         return False, f"ledger_{verdict}"
+    row = json.dumps(normalized, sort_keys=True, ensure_ascii=False)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        append_json_row(path, json.dumps(normalized, sort_keys=True, ensure_ascii=False))
-        if stat.S_IMODE(path.stat().st_mode) != 0o600:
-            os.chmod(path, 0o600)
+        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT
+        with _open_ledger(root, flags, create_parents=True) as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(size - 1, 0))
+            handle.write((row_separator(handle.read(1)) + row + "\n").encode("utf-8"))
+            os.fchmod(handle.fileno(), 0o600)
     except OSError:
         return False, "ledger_unwritable"
     return True, normalized["receipt_id"]
@@ -665,40 +690,67 @@ def merge_receipt_ledger_intact(root: Path) -> bool:
 
 
 def _scan_merge_receipts(root: Path) -> tuple[list[dict[str, Any]], bool]:
-    path = root / MERGE_RECEIPTS_RELATIVE_PATH
     rows: list[dict[str, Any]] = []
     intact = True
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    parsed = parse_json(line)
-                except ValueError:
-                    intact = False
-                    continue
-                ok, _reasons, normalized = validate_merge_receipt(parsed)
-                if ok and normalized is not None and isinstance(parsed.get("receipt_id"), str):
-                    rows.append(normalized)
-                else:
-                    intact = False
+        with _open_ledger(root, os.O_RDONLY) as handle:
+            text = handle.read().decode("utf-8")
     except FileNotFoundError:
         return rows, True
     except (OSError, UnicodeDecodeError):
         return rows, False
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            parsed = parse_json(line)
+        except ValueError:
+            intact = False
+            continue
+        ok, _reasons, normalized = validate_merge_receipt(parsed)
+        if ok and normalized is not None and isinstance(parsed.get("receipt_id"), str):
+            rows.append(normalized)
+        else:
+            intact = False
     return rows, intact
 
 
-def ambiguous_requests(root: Path, requests: Iterable[int]) -> list[int]:
-    """Request numbers whose single receipts do not all name the same ``repo``."""
-    repos: dict[int, set[str | None]] = {}
-    for row in _scan_merge_receipts(root)[0]:
-        if row["receipt_kind"] == "single":
-            repo = row.get("repo")
-            repos.setdefault(row["request"], set()).add(repo.casefold() if repo else None)
-    return [n for n in requests if len(repos.get(n, ())) > 1]
+UNRESOLVED_REPO = "repo_differs"  # receipts from more than one repository
+UNRESOLVED_TIE = "latest_receipt_tied"  # different receipts share the newest time
+
+
+def _resolve_single_receipts(
+    root: Path, requests: Iterable[int]
+) -> tuple[dict[int, dict[str, Any]], dict[int, str]]:
+    stored, intact = _scan_merge_receipts(root)
+    by_request: dict[int, dict[str, dict[str, Any]]] = {}
+    for row in stored:
+        if intact and row["receipt_kind"] == "single":
+            by_request.setdefault(row["request"], {})[row["receipt_id"]] = row
+    found: dict[int, dict[str, Any]] = {}
+    unresolved: dict[int, str] = {}
+    for number in requests:
+        rows = list(by_request.get(number, {}).values())
+        if not rows:
+            continue
+        newest = max(_ts_key(row["ts"]) for row in rows)
+        latest = [row for row in rows if _ts_key(row["ts"]) == newest]
+        if len({str(row.get("repo")).casefold() for row in rows}) > 1:
+            unresolved[number] = UNRESOLVED_REPO
+        elif len(latest) > 1:
+            unresolved[number] = UNRESOLVED_TIE
+        else:
+            found[number] = latest[0]
+    return found, unresolved
+
+
+def unresolved_requests(root: Path, requests: Iterable[int]) -> dict[int, str]:
+    """Requests that have receipts, but none that is certainly the latest, with the reason.
+
+    A number alone does not name the repository, and the order of rows in the file
+    does not say which of two receipts with one ``ts`` is newer.
+    """
+    return _resolve_single_receipts(root, requests)[1]
 
 
 def latest_single_receipts(
@@ -708,19 +760,10 @@ def latest_single_receipts(
 
     If the ledger is not intact, no receipt is called the latest: the row that
     cannot be read may be a newer one. Every request is then returned as missing.
-    A request number that the ledger holds for more than one ``repo`` is returned
-    as missing too, because the number alone does not say which request is meant.
+    Requests in :func:`unresolved_requests` are returned as missing too.
     """
-    stored, intact = _scan_merge_receipts(root)
-    rows = [r for r in stored if intact and r["receipt_kind"] == "single"]
-    found: dict[int, dict[str, Any]] = {}
-    for row in rows:
-        best = found.get(row["request"])
-        if best is None or _ts_key(row["ts"]) >= _ts_key(best["ts"]):
-            found[row["request"]] = row
-    for number in ambiguous_requests(root, found):
-        del found[number]
     wanted = list(requests)
+    found, _unresolved = _resolve_single_receipts(root, wanted)
     return [found[n] for n in wanted if n in found], [n for n in wanted if n not in found]
 
 
@@ -844,7 +887,6 @@ __all__ = [
     "VERDICT_BATCH_CHECK",
     "VERDICT_PARALLEL",
     "VERDICT_SERIAL",
-    "ambiguous_requests",
     "append_merge_receipt",
     "latest_single_receipts",
     "merge_receipt_ledger_intact",
@@ -855,6 +897,7 @@ __all__ = [
     "receipt_id_for",
     "receipt_passed",
     "shared_paths",
+    "unresolved_requests",
     "validate_merge_receipt",
     "verify_receipt_head",
 ]

@@ -198,12 +198,12 @@ from hyodo.merge_receipt import (
     HEAD_INVALID,
     HEAD_MATCH,
     HEAD_STALE,
-    ambiguous_requests,
     append_merge_receipt,
     latest_single_receipts,
     merge_receipt_ledger_intact,
     plan_merge,
     receipt_passed,
+    unresolved_requests,
     validate_merge_receipt,
     verify_receipt_head,
 )
@@ -4655,8 +4655,9 @@ def mcp_config_cmd(
     first write; running ``--write`` twice with no other change makes no
     further edits.
 
-    Exit codes: print-only is always 0 unless the host is unknown or
-    ``chatgpt`` (2, UNOBSERVED - the remote connector is not live).
+    Exit codes: print-only is 0 unless the host is unknown or ``chatgpt`` (2,
+    UNOBSERVED - the remote connector is not live), or the host's config file
+    exists but cannot be read or safely merged (2, nothing written).
     ``--write``: 0 on success (including "already up to date"), 2 on an
     unknown/unobserved host or a write error.
     """
@@ -5437,9 +5438,9 @@ def merge_receipt_plan(
             if not merge_receipt_ledger_intact(Path(root)):
                 plan["reason"] = "ledger_unobserved"
                 plan["detail"] = _MERGE_LEDGER_DAMAGED
-            elif ambiguous := ambiguous_requests(Path(root), missing):
-                plan["reason"] = "repo_differs"
-                plan["detail"] = f"receipts from more than one repository for: {ambiguous}"
+            elif unresolved := unresolved_requests(Path(root), missing):
+                plan["reason"] = next(iter(unresolved.values()))
+                plan["detail"] = f"no receipt is certainly the latest for: {unresolved}"
             else:
                 plan["reason"] = "no_receipt"
                 plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
@@ -5497,8 +5498,10 @@ def merge_receipt_verify(
         found, missing = latest_single_receipts(Path(root), [request])
         if missing and not merge_receipt_ledger_intact(Path(root)):
             raise _fail(_MERGE_LEDGER_DAMAGED)
-        if ambiguous_requests(Path(root), missing):
-            raise _fail(f"receipts from more than one repository for request {request}; use --file")
+        if unresolved := unresolved_requests(Path(root), missing):
+            raise _fail(
+                f"{unresolved[request]}: request {request} has no latest receipt; use --file"
+            )
         if missing:
             raise _fail(f"no valid single receipt recorded for request {request}")
         data: object = found[0]
@@ -6484,13 +6487,15 @@ def connect(
     Default is dry run — prints the exact files a target would create or
     modify. ``--write`` performs the writes; a file `connect` did not create
     itself gets a ``.bak`` alongside it on its first write. Running
-    ``--write`` twice with no other change makes no further edits.
+    ``--write`` twice with no other change edits only HyoDo's own record.
 
     Exit: dry run 0, except 2 for an unobserved target (``cursor``,
-    ``codex``) that writes nothing. ``--write``: 0 on success (including "already up
+    ``codex``) or for an existing file that HyoDo cannot safely change; both
+    write nothing. ``--write``: 0 on success (including "already up
     to date"), 1 if a confirmation was declined without ``--yes``, 2 on an
     unknown/unsupported target or a write error. ``--status``: 0 in sync, 2
-    when a written file has drifted from its recorded digest (UNOBSERVED).
+    when a written file has drifted from its recorded digest or the record
+    itself is unreadable (UNOBSERVED).
     """
     root_path = Path(root).resolve()
 

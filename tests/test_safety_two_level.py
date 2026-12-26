@@ -582,3 +582,15 @@ def test_the_linear_force_push_floor_accepts_exactly_what_the_old_regex_accepted
         )
         match = _OLD_PATTERNS["git_push_force"].search(text)
         assert _legacy_push_force_hit(text) == (None if match is None else match.start()), text
+
+
+@pytest.mark.parametrize(
+    ("label", "first", "second"),
+    [
+        ("rm_rf_root", "rm -rf /opt/app/data", "rm -rf /"),
+        ("git_push_force", "git push --force origin feature", "git push -f origin main"),
+    ],
+)
+def test_finding_names_the_first_line_that_is_blocked(label: str, first: str, second: str) -> None:
+    findings = [f for f in scan_text(f"echo a\n{first}\n{second}\n") if f.label == label]
+    assert [(f.severity, f.line) for f in findings] == [("high", 2)]

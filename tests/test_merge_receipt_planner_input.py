@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -82,4 +84,52 @@ def test_one_number_from_two_repositories_is_not_resolved(tmp_path: Path) -> Non
     head = ["--request", "1", "--head", f"{1:040x}"]
     verify = CliRunner().invoke(cli.app, ["merge-receipt", "verify", *head, *args])
     assert verify.exit_code == 2
-    assert "more than one repository" in verify.stdout
+    assert "repo_differs" in verify.stdout
+
+
+@pytest.mark.parametrize("order", [("failure", "success"), ("success", "failure")])
+def test_two_receipts_with_one_time_are_not_resolved_by_row_order(
+    tmp_path: Path, order: tuple[str, str]
+) -> None:
+    same_moment = ("2026-01-01T09:00:00+09:00", "2026-01-01T00:00:00Z")
+    for conclusion, ts in zip(order, same_moment, strict=True):
+        assert append_merge_receipt(tmp_path, _receipt(1, conclusion, ts=ts))[0]
+    assert append_merge_receipt(tmp_path, _receipt(2))[0]
+    args = ["--root", str(tmp_path), "--json"]
+    plan = CliRunner().invoke(cli.app, ["merge-receipt", "plan", "--requests", "1,2", *args])
+    assert (plan.exit_code, json.loads(plan.stdout)["reason"]) == (1, "latest_receipt_tied")
+    head = ["--request", "1", "--head", f"{1:040x}"]
+    assert CliRunner().invoke(cli.app, ["merge-receipt", "verify", *head, *args]).exit_code == 2
+    newest = _receipt(1, ts="2026-01-02T00:00:00Z")
+    assert append_merge_receipt(tmp_path, newest)[0]
+    plan = CliRunner().invoke(cli.app, ["merge-receipt", "plan", "--requests", "1,2", *args])
+    assert plan.exit_code == 0
+
+
+@pytest.mark.parametrize("linked", ["file", "directory", "dangling"])
+def test_a_ledger_link_out_of_the_root_is_refused(tmp_path: Path, linked: str) -> None:
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    target = outside / "merge-receipts.jsonl"
+    if linked != "dangling":
+        target.write_text("")
+        target.chmod(0o644)
+    if linked == "directory":
+        (root / ".hyodo").symlink_to(outside)
+    else:
+        (root / ".hyodo").mkdir()
+        (root / ".hyodo" / "merge-receipts.jsonl").symlink_to(target)
+    assert append_merge_receipt(root, _receipt(1))[0] is False
+    if linked == "dangling":
+        assert not target.exists()
+    else:
+        assert target.read_text() == ""
+        assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_ledger_pipe_is_unobserved_and_does_not_block(tmp_path: Path) -> None:
+    (tmp_path / ".hyodo").mkdir()
+    os.mkfifo(tmp_path / ".hyodo" / "merge-receipts.jsonl")
+    assert append_merge_receipt(tmp_path, _receipt(1)) == (False, "ledger_unobserved")
