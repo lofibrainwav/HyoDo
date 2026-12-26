@@ -200,8 +200,9 @@ type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
 plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
 top-level key and a quoted top-level value that spans lines are refused too. If the
 file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only
-its `rev` and indent can differ. An edited entry, a second entry or another repo
-between the markers is refused, so nothing of yours is replaced. It is
+its indent and the plain version in `rev` can differ. An edited entry, a second
+entry, another repo, or a YAML anchor, alias or tag between the markers is refused,
+so nothing of yours is replaced or left without its anchor. It is
 not a YAML syntax check, so an error elsewhere in the file is not reported.
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
 replaced and kept as `.bak`. `connect cursor` and `connect codex`

@@ -252,11 +252,12 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
     return position, "  "
 
 
-#: The entry exactly as HyoDo writes it. Only ``rev`` and the indent can differ.
+#: The entry exactly as HyoDo writes it. Only the indent and the version in ``rev`` can
+#: differ. An anchor or a tag there is refused: another entry can refer to it.
 _PRECOMMIT_OWNED = re.compile(
     rf"""[ ]*\#[ ]hyodo:connect:begin[ ]*\n
     (?P<indent>[ ]*)-[ ]repo:[ ]{re.escape(HYODO_REPO_URL)}[ ]*\n
-    (?P=indent)[ ]{{2}}rev:[ ][^\n]+\n
+    (?P=indent)[ ]{{2}}rev:[ ]+(?P<quote>["']?)\w[\w.+/-]*(?P=quote)(?:[ ]+\#[^\n]*)?[ ]*\n
     (?P=indent)[ ]{{2}}hooks:[ ]*\n
     (?P=indent)[ ]{{2,}}-[ ]id:[ ]hyodo-check[ ]*\n
     [ ]*\#[ ]hyodo:connect:end[ ]*""",

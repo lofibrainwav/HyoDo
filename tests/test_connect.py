@@ -1105,7 +1105,17 @@ def test_a_list_under_a_later_key_does_not_set_the_indent() -> None:
     assert connect_mod.build_precommit_config(merged) == merged
 
 
-def test_a_changed_rev_in_the_marked_entry_is_updated() -> None:
+@pytest.mark.parametrize("rev", ["v4.0.0  # frozen", "'v4.0.0'", '"v4.0.0"', "0a1b2c3"])
+def test_a_changed_rev_in_the_marked_entry_is_updated(rev: str) -> None:
     text = "repos:\n" + _MARKED + "  - repo: local\n    hooks: []\n"
-    old = re.sub(r"rev: \S+", "rev: v4.0.0  # frozen", text)
+    old = re.sub(r"rev: \S+", f"rev: {rev}", text)
     assert connect_mod.build_precommit_config(old) == text
+
+
+@pytest.mark.parametrize("rev", ["&v v4.24.3", "*v", "!!str v1", ">-", "{a: 1}", "'v1"])
+def test_a_rev_that_is_not_a_plain_version_is_refused(rev: str) -> None:
+    """Another entry can use the anchor, so replacing the line would break the file."""
+    text = "repos:\n" + re.sub(r"rev: \S+", f"rev: {rev}", _MARKED)
+    text += "  - repo: local\n    hooks:\n      - id: a\n        name: *v\n"
+    with pytest.raises(ValueError, match="markers"):
+        connect_mod.build_precommit_config(text)
