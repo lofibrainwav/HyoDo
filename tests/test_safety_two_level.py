@@ -629,3 +629,22 @@ def test_quotes_in_a_push_option_do_not_hide_it(command: str) -> None:
 def test_a_mirror_push_warns_without_a_force_flag() -> None:
     findings = [f for f in scan_text("git push --mirror backup\n") if f.label == "git_push_force"]
     assert [f.severity for f in findings] == ["medium"]
+
+
+@pytest.mark.parametrize(
+    ("command", "severity"),
+    [
+        ("git push --mirror --no-mirror backup", []),
+        ("git push --no-mirror --mirror backup", ["medium"]),
+        ("git push -f --branches origin", ["high"]),
+        ("git push origin '+refs/heads/*:refs/heads/*'", ["high"]),
+        ("git push -f origin :", ["high"]),
+        ('rm -rf "$HOME/project/"*', ["medium"]),
+        ("rm -rf $HOME/project/*", ["medium"]),
+        ("rm -rf $HOME/*", ["high"]),
+        ("rm -rf $HOME/project/node_modules/*", []),
+    ],
+)
+def test_equal_commands_get_equal_levels(command: str, severity: list[str]) -> None:
+    findings = [f for f in scan_text(command + "\n") if f.category == "dangerous_command"]
+    assert [f.severity for f in findings] == severity

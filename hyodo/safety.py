@@ -244,8 +244,6 @@ def _rm_target_level(token: str) -> tuple[str | None, str]:
         return LEVEL_BLOCK, "system or home-parent directory"
     if parts[0] in ("Users", "home") and len(parts) == 2:
         return LEVEL_BLOCK, "home folder"
-    if parts[0] in ("Users", "home") and len(parts) == 3 and wild:
-        return LEVEL_BLOCK, "contents of a home folder"
     last = parts[-1]
     if last in _SKIPPED_DIR_NAMES or last in _BUILD_ARTIFACT_DIRS or last.endswith(".egg-info"):
         return None, "build artifact"
@@ -286,9 +284,10 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
                 force = True
             elif name == "--force-with-lease":
                 lease = True
-            elif name in ("--all", "--mirror"):
+            elif name in ("--all", "--branches"):  # two names for one option
                 every_ref = True
-                mirror = mirror or name == "--mirror"
+            elif name in ("--mirror", "--no-mirror"):  # the last one counts
+                mirror = name == "--mirror"
         elif "f" in token[1:]:  # short cluster such as -f or -fu
             force = True
     if long_force:
@@ -304,7 +303,12 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
         for specs in refspecs
         for spec in specs
     ]
-    if every_ref or any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations):
+    # "*" and a bare ":" stand for several branches, so they can include the default.
+    wide = any("*" in dest for dest in destinations) or any(
+        spec.lstrip("+") == ":" for specs in refspecs for spec in specs
+    )
+    default = any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations)
+    if every_ref or mirror or wide or default:
         return LEVEL_BLOCK, "forced push to the default branch or to every ref"
     if force or plus:
         return LEVEL_WARN, "forced push without a lease"

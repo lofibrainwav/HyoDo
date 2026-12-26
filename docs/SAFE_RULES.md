@@ -52,7 +52,7 @@ What blocks (fails `--strict`):
 - `git push` with a long `--force` flag on any branch, including
   `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.
   Also `-f`, `-fu` or `+refspec` aimed at `main`, `master` or `trunk`, and any
-  forced push with `--all` or `--mirror`.
+  forced push with `--all`, `--branches`, `--mirror`, a `*` refspec or a bare `:`.
 - `git reset --hard`.
 - `chmod 777` and `chmod -R 777`.
 - `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE` and
@@ -64,7 +64,8 @@ What only warns (exit 0, shown and scored):
 - `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
   or `trunk`, or with no branch named, when no long `--force` flag is present.
 - `git push --mirror` without another force flag. Git itself overwrites and
-  deletes remote refs in a mirror push.
+  deletes remote refs in a mirror push. A later `--no-mirror` cancels it. A later
+  `--no-force` is not read, so an earlier `-f` still counts.
 - `rm` of a `$HOME`, `${HOME}`, quoted or `--no-preserve-root` target that is
   not the home folder itself or a build directory.
 
@@ -72,13 +73,15 @@ What passes with no finding:
 
 - `rm` of a build or test directory under `$HOME` (`node_modules`, `dist`,
   `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`,
-  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`.
+  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`. A path is read
+  up to its first space, so a quoted path that contains one is judged by the part
+  before it.
 - A push with no force flag, `+refspec` or `--mirror`; prose and code that merely say "truncate".
 
 | Label | ALWAYS BLOCK | WARN | passes |
 |---|---|---|---|
 | `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); `$HOME`, `${HOME}` and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
-| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all` or `--mirror` | `-f`, `-fu` or `+refspec` to another branch or with no branch named; `--mirror` alone | a push with no force flag, `+refspec` or `--mirror` |
+| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all`, `--branches`, `--mirror`, a `*` refspec or a bare `:` | `-f`, `-fu` or `+refspec` to another branch or with no branch named; `--mirror` alone | a push with no force flag, `+refspec` or `--mirror` |
 | `truncate_table` | `TRUNCATE TABLE` and `TRUNCATE ONLY` (any case); upper-case `TRUNCATE x` at the end of a statement or before `CASCADE`, `RESTART` or `CONTINUE` | — | prose and code that merely say "truncate" |
 | `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
 | `drop_table` | `DROP TABLE` | — | — |
