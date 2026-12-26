@@ -27,10 +27,11 @@ success.
   only messages. 4.24.3 returned the permission as in enforce mode. A script
   that reads `permission` or `hookSpecificOutput` in shadow mode finds no such
   field.
-- With `--shadow`, `hyodo policy check` and `hyodo event record` now exit 0 also
-  when the input is missing, unreadable, or invalid. 4.24.3 exited 1 or 2 in most
-  of these cases. An unsupported option still exits 2. Shadow mode never blocks,
-  so do not use its exit code as a check.
+- With `--shadow`, `hyodo policy check` and `hyodo event record --policy` now exit
+  0 also when the input is missing, unreadable, or invalid. 4.24.3 exited 1 or 2
+  in most of these cases. An unsupported option still exits 2, and so does
+  `hyodo event record --shadow` without `--policy`. Shadow mode never blocks, so
+  do not use its exit code as a check.
 - `--native-response` now exits 2 with a reason for an event that cannot carry a
   permission, such as a post-action event. 4.24.3 stopped with an uncaught error
   and exit 1.
@@ -38,7 +39,12 @@ success.
   or use, and exit 2 outside shadow mode. Examples are JSON that is nested too
   deeply, an integer that is too long, an invalid Unicode character, and a
   working directory that is not a valid path. 4.24.3 could stop with an uncaught
-  error and exit 1 for such input.
+  error and exit 1 for such input. JSON that can be read but is not a valid event
+  keeps its exit code outside shadow mode.
+- A line that cannot be read in `.hyodo/agent-events.jsonl` now makes the step
+  count unknown. With `max_steps`, or at trust level 2 and higher where the count
+  is required, the decision is then `UNOBSERVED`. 4.24.3 skipped such a line and
+  could count too few steps.
 - An `ASK` decision is now `deny` instead of `ask` in Cursor `preToolUse` native
   responses.
 - `map_codex_permission_response` now raises `ValueError` if `updated_input` is
@@ -48,8 +54,8 @@ success.
   file uses an executable Git filter, such as Git LFS, or if the repository has
   a submodule. 4.24.3 ran Git status there and could report a pass.
 - The independent verifier now reads the `verification` key of its evidence in a
-  defined format and returns `BLOCK` for any other value. It also returns
-  `BLOCK` if the input contains `verification_summary`, which is for output only.
+  defined format and never returns `PASS` for any other value. The same applies
+  if the input contains `verification_summary`, which is for output only.
   4.24.3 did not check these two keys. Move free text to another key.
 - `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
   such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
@@ -66,8 +72,9 @@ success.
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
   evidence beside the five-input score. The score and its exit code do not
-  change. If the evidence file is missing, unreadable, or stale, Eternity is
-  `UNOBSERVED`. If one option is missing or the SHA is not a full commit or
+  change. If the evidence file is missing, unreadable, or about another commit,
+  Eternity is `UNOBSERVED`. HyoDo does not judge the age of the evidence, so check
+  its time yourself. If one option is missing or the SHA is not a full commit or
   artifact SHA, the command exits 2 (#738).
 - `hyodo inspect --preflight` observes known repository configuration without
   writing files, running Git, or invoking hooks (#747).
@@ -86,6 +93,7 @@ success.
 - Input that Python cannot parse no longer stops `hyodo policy check`, `hyodo
   event`, or the readers of the event and merge receipt ledgers with an uncaught
   error. A host can read that exit 1 as a hook failure and run the action.
+- A damaged line in the event ledger can no longer keep a run below `max_steps`.
 - A Codex native response cannot carry `updatedInput` with a denial (#747).
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
