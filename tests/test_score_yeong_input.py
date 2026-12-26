@@ -13,6 +13,7 @@ Two promises are pinned here:
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -210,6 +211,21 @@ def test_evidence_that_never_ran_the_gate_is_unobserved(
 def test_missing_evidence_file_is_unobserved_not_a_crash(tmp_path: Path) -> None:
     result = runner.invoke(app, _yeong(tmp_path / "nope.json", "a" * 40))
     _assert_unobserved(result, "yeong_evidence_unreadable")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_as_evidence_is_unobserved_and_does_not_block(tmp_path: Path) -> None:
+    pipe = tmp_path / "evidence"
+    os.mkfifo(pipe)
+    result = subprocess.run(
+        [sys.executable, "-m", "hyodo.cli.main", *_yeong(pipe, "a" * 40, "--json")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "yeong_evidence_unreadable" in result.stdout
 
 
 @pytest.mark.parametrize("body", ["{not json", "[]", '{"schema_version": "other"}'])

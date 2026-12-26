@@ -181,7 +181,7 @@ from hyodo.host_adapters.cursor_response import (
 )
 from hyodo.identity import build_runtime_identity, write_runtime_identity
 from hyodo.input_snapshot import git_input_digest
-from hyodo.json_input import parse_json
+from hyodo.json_input import parse_json, read_existing_text
 from hyodo.lens_evidence import emit_lens_evidence
 from hyodo.mcp_config import (
     ALL_HOSTS,
@@ -3214,8 +3214,11 @@ def _yeong_receipt(evidence_path: str, subject_sha: str) -> dict[str, Any]:
     problem: str | None = None
     evidence: Any = None
     try:
-        evidence = parse_json(Path(evidence_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        # Only a regular file: a named pipe without a writer would block the score.
+        text = read_existing_text(Path(evidence_path))
+        evidence = parse_json(text) if text is not None else None
+        problem = "yeong_evidence_unreadable" if text is None else None
+    except (OSError, ValueError):
         problem = "yeong_evidence_unreadable"
     if problem is None and (
         not isinstance(evidence, dict)

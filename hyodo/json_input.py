@@ -93,8 +93,21 @@ def row_separator(existing: bytes) -> str:
 
 
 def append_json_row(path: Path, row: str) -> None:
-    """Append one serialized row to a JSON Lines file. Raises ``OSError``."""
-    with path.open("a+b") as handle:
-        size = handle.seek(0, 2)
-        handle.seek(max(size - 1, 0))
-        handle.write((row_separator(handle.read(1)) + row + "\n").encode("utf-8"))
+    """Append one serialized row to a JSON Lines file. Raises ``OSError``.
+
+    Only the write must succeed. If the last row cannot be read, as in a ledger that
+    this user may only write, the row starts on a new line: readers skip empty lines.
+    """
+    separator = ""
+    try:
+        info = path.stat()
+        if stat.S_ISREG(info.st_mode) and info.st_size:
+            with path.open("rb") as existing:
+                existing.seek(-1, 2)
+                separator = row_separator(existing.read(1))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        separator = "\n"
+    with path.open("ab") as handle:
+        handle.write((separator + row + "\n").encode("utf-8"))

@@ -309,6 +309,15 @@ def test_append_json_row_separates_an_unfinished_row(tmp_path: Path) -> None:
     assert path.read_bytes() == b"1\n2\n"
 
 
+def test_append_json_row_needs_only_write_permission(tmp_path: Path) -> None:
+    path = tmp_path / "rows.jsonl"
+    path.write_bytes(b"1")
+    path.chmod(0o200)
+    append_json_row(path, "2")
+    path.chmod(0o600)
+    assert [line for line in path.read_text(encoding="utf-8").split("\n") if line] == ["1", "2"]
+
+
 def _event(event_id: str, **extra: object) -> dict[str, object]:
     return {
         "schema_version": events.AGENT_EVENT_SCHEMA_VERSION,
@@ -369,6 +378,13 @@ def test_an_unfinished_row_survives_the_next_append_in_each_ledger(tmp_path: Pat
         rows = path.read_text(encoding="utf-8").split("\n")
         assert len([json.loads(row) for row in rows if row]) == 2, relative
     assert events.count_run_events(tmp_path, "r") == 2
+    # 4.24.3 could add an admission row to a ledger that it may only write.
+    path = tmp_path / admission_observation.ADMISSION_OBSERVATIONS_RELATIVE_PATH
+    path.chmod(0o200)
+    assert admission_observation.append_admission_observation(tmp_path, admission(3))
+    path.chmod(0o600)
+    rows = path.read_text(encoding="utf-8").split("\n")
+    assert len([json.loads(row) for row in rows if row]) == 3
 
 
 def test_codex_prompt_lookup_reports_a_stored_lone_surrogate(tmp_path: Path) -> None:
