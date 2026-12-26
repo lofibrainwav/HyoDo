@@ -60,7 +60,8 @@ Both native-response modes exit 0 when they emit a valid permission envelope:
 - With `--shadow`, stdout is a message-only object and exit is 0, including
   handled input errors. No permission or rewrite field is returned. The real
   decision remains in the message; shadow does not substitute `allow`.
-- Without `--native-response`, the plain CLI exits 0/1/2/3 are unchanged.
+- Without `--native-response` and `--shadow`, the plain CLI exits 0/1/2/3 are
+  unchanged. With `--shadow`, the exit is 0.
 
 A hook that cannot start or is killed has no completed HyoDo response.
 Codex's own sandbox/approval policy remains necessary; Cursor's
