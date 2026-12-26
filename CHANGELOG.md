@@ -16,11 +16,12 @@ an agent.
 - `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
   such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
   Commands that 4.24.3 blocked are still blocked.
-- `hyodo policy check --hook cursor --native-response` now exits 0 when it
-  writes a valid response, including a denial. 4.24.3 exited 1 for `DENY`, 2 for
-  `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response was delivered,
-  not that the action is allowed. Read the `permission` field instead of the
-  exit code. The exit codes without `--native-response` are unchanged.
+- `hyodo policy check --hook cursor --native-response --json` now exits 0 when
+  it writes a valid response, including a denial. 4.24.3 exited 1 for `DENY`, 2
+  for `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response was
+  delivered, not that the action is allowed. If a script reads this exit code,
+  read the `permission` field instead. The exit codes without
+  `--native-response` are unchanged.
 
 ### Added
 
@@ -32,21 +33,22 @@ an agent.
   receipt with the head commit that the caller observed. See
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
-  evidence beside the five-input score. With both options
-  valid, the score and its exit code do not change. An incomplete or invalid
-  pair of options exits 2 (#738).
+  evidence beside the five-input score. The score and
+  its exit code do not change. If the evidence file is missing, unreadable, or
+  stale, Eternity is `UNOBSERVED`. If one option is missing or the SHA is not a
+  full commit or artifact SHA, the command exits 2 (#738).
 - `hyodo inspect --preflight` observes known repository configuration without
   writing files, running Git, or invoking hooks (#747).
 - Optional artifact-bound check results for the independent verifier. A pass
   stays within `HOST_REPORTED` and does not prove that a check ran (#747).
 
-### Changed
-
-- Cursor native responses use exit 0 for every valid response, as described
-  above (#747).
-
 ### Fixed
 
+- `hyodo policy check --hook cursor --native-response --json` exits 0 whenever
+  it writes a valid response. The inspected Cursor 3.32.25 code treats exit 1
+  and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
+  could therefore let the action run. This was read from the code, not observed
+  on a running host. 4.24.0 made the same correction for Codex (#747).
 - Codex and Cursor native responses in `--shadow` mode return a message without
   a permission field and exit 0, including for handled input errors. Outside
   shadow mode, malformed or unsupported native events exit 2 with a reason on
