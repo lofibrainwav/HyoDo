@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -247,22 +248,45 @@ def _codex_toml_block(root: Path) -> str:
     )
 
 
+_CODEX_OWNED = re.compile(
+    rf"^{_TOML_MARKER_BEGIN}\n.*\n.*\nargs = (\[.*\])\n{_TOML_MARKER_END}(?:\n|\Z)", re.MULTILINE
+)
+
+
+def _codex_owned_span(text: str) -> tuple[int, int] | None:
+    """Where the block that HyoDo wrote is, or ``None`` if *text* has no markers."""
+    if _TOML_MARKER_BEGIN not in text and _TOML_MARKER_END not in text:
+        return None
+    problem = ValueError("its HyoDo markers are not around the one entry that HyoDo wrote")
+    match = _CODEX_OWNED.search(text)
+    if match is None or text.count(_TOML_MARKER_BEGIN) + text.count(_TOML_MARKER_END) != 2:
+        raise problem
+    try:
+        args = tomllib.loads(f"args = {match[1]}")["args"]
+        block = _codex_toml_block(Path(str(args[-1]) if args else ""))
+        rest = tomllib.loads(text[: match.start()] + text[match.end() :], parse_float=str)
+        servers = {**rest.get("mcp_servers", {}), **tomllib.loads(block)["mcp_servers"]}
+        whole = tomllib.loads(text, parse_float=str)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise problem from exc
+    # The same text inside a string, or a key after the end marker, changes the result.
+    if match[0].rstrip("\n") != block.rstrip("\n") or {**rest, "mcp_servers": servers} != whole:
+        raise problem
+    return match.start(), match.end()
+
+
 def build_codex_config(existing_text: str | None, root: Path) -> str:
     """Return the full ``~/.codex/config.toml`` content, marker-merged.
 
-    Same technique as ``hyodo/connect.py``'s ``.pre-commit-config.yaml``
-    merge: only the text between the marker comments is ever replaced,
-    everything else in the file is left byte-for-byte untouched.
+    Only a block that is exactly what HyoDo writes is replaced; the text around
+    it stays. ``ValueError`` if markers are there, but not around such a block.
     """
     block = _codex_toml_block(root)
     if existing_text is None:
         return block
-    if _TOML_MARKER_BEGIN in existing_text and _TOML_MARKER_END in existing_text:
-        start = existing_text.index(_TOML_MARKER_BEGIN)
-        end = existing_text.index(_TOML_MARKER_END) + len(_TOML_MARKER_END)
-        if end < len(existing_text) and existing_text[end] == "\n":
-            end += 1
-        return existing_text[:start] + block + existing_text[end:]
+    owned = _codex_owned_span(existing_text)
+    if owned is not None:
+        return existing_text[: owned[0]] + block + existing_text[owned[1] :]
     separator = "" if existing_text == "" or existing_text.endswith("\n") else "\n"
     return existing_text + separator + block
 
@@ -321,14 +345,16 @@ def plan_host(
     else:  # toml (codex)
         current_text = read_existing_text(target.path)
         already_owned = _toml_already_owned(current_text)
-        content = build_codex_config(current_text, root)
         # Check the old text and the result: a server table that already exists
         # without the markers would make the merged file invalid.
-        for text, problem in ((current_text, "is not valid TOML"), (content, "cannot be merged")):
-            try:
-                tomllib.loads(text or "")
-            except (ValueError, RecursionError) as exc:
-                raise UnreadableConfigError(f"{target.path} {problem} ({exc})") from exc
+        problem = "is not valid TOML"
+        try:
+            tomllib.loads(current_text or "")
+            problem = "cannot be merged"
+            content = build_codex_config(current_text, root)
+            tomllib.loads(content)
+        except (ValueError, RecursionError) as exc:
+            raise UnreadableConfigError(f"{target.path} {problem} ({exc})") from exc
 
     existed_before = current_text is not None
     will_change = current_text != content

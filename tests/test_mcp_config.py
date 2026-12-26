@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from hyodo.cli import main as cli_main
 from hyodo.cli.main import app
+from hyodo.json_input import UnreadableConfigError
 from hyodo.mcp_config import (
     ALL_HOSTS,
     CHATGPT_UNOBSERVED_MESSAGE,
@@ -417,3 +418,40 @@ def test_global_hosts_are_labelled_in_the_preview(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["mcp", "config", "codex", "--root", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert "(global, not project-scoped)" in result.output
+
+
+OWNED = (
+    '# hyodo:mcp-config:begin\n[mcp_servers.hyodo]\ncommand = "hyodo"\n'
+    'args = ["mcp", "stdio", "--root", "/old"]\n# hyodo:mcp-config:end\n'
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        OWNED.replace("args", "startup_timeout_sec = 20\nargs"),
+        OWNED.replace('"hyodo"', '"/opt/hyodo"'),
+        OWNED + "startup_timeout_sec = 20\n",
+        OWNED + OWNED.replace("mcp_servers.hyodo", "mcp_servers.other"),
+        "note = '''\n" + OWNED + "'''\n",
+        OWNED.replace("# hyodo:mcp-config:end\n", ""),
+    ],
+)
+def test_codex_entry_that_hyodo_did_not_write_is_refused(tmp_path: Path, text: str) -> None:
+    config = tmp_path / ".codex" / "config.toml"
+    config.parent.mkdir()
+    config.write_text(text, encoding="utf-8")
+    with pytest.raises(UnreadableConfigError, match="cannot be merged"):
+        write_host("codex", tmp_path, home=tmp_path)
+    assert config.read_text(encoding="utf-8") == text
+
+
+def test_codex_entry_that_hyodo_wrote_is_updated_in_place(tmp_path: Path) -> None:
+    config = tmp_path / ".codex" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('model = "m"\n' + OWNED + "[other]\nx = nan\n", encoding="utf-8")
+    write_host("codex", tmp_path, home=tmp_path)
+    text = config.read_text(encoding="utf-8")
+    assert text.startswith('model = "m"\n# hyodo:mcp-config:begin\n')
+    assert text.endswith("# hyodo:mcp-config:end\n[other]\nx = nan\n")
+    assert str(tmp_path) in text
