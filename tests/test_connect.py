@@ -1112,6 +1112,15 @@ def test_a_changed_rev_in_the_marked_entry_is_updated(rev: str) -> None:
     assert connect_mod.build_precommit_config(old) == text
 
 
+@pytest.mark.parametrize("header", ["exclude: |", "exclude: >  # c", "ci:\n  a: |2"])
+def test_block_text_without_a_final_newline_is_not_changed(header: str) -> None:
+    text = f"{header}\n    ^vendor/"
+    with pytest.raises(ValueError, match="newline"):
+        connect_mod.build_precommit_config(text)
+    assert connect_mod.build_precommit_config(text + "\n").startswith(text + "\nrepos:\n")
+    assert connect_mod.build_precommit_config("exclude: ^vendor/").startswith("exclude: ^vendor/\n")
+
+
 @pytest.mark.parametrize("rev", ["&v v4.24.3", "*v", "!!str v1", ">-", "{a: 1}", "'v1"])
 def test_a_rev_that_is_not_a_plain_version_is_refused(rev: str) -> None:
     """Another entry can use the anchor, so replacing the line would break the file."""

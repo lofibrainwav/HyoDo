@@ -207,6 +207,8 @@ def _precommit_block(indent: str = "  ") -> str:
 
 _YAML_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?")
 _YAML_ITEM = re.compile(r"( *)-(?:[ \t]|$)")
+#: The header of a ``|`` or ``>`` text whose value depends on the newline at its end.
+_YAML_BLOCK_TEXT = re.compile(r"(?:^|[\s:-])[|>][+0-9]*(?:[ \t]+#.*)?$")
 
 
 def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
@@ -238,6 +240,10 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
     if position is None:
         if not keys and any(line.strip() and line.startswith(" ") for line in lines):
             raise ValueError("it is not one plain YAML block mapping")
+        open_end = bool(lines) and not lines[-1].endswith(("\n", "\r"))
+        if open_end and any(_YAML_BLOCK_TEXT.search(line.rstrip()) for line in lines):
+            # The new key needs a newline before it, and the text could gain it.
+            raise ValueError("it has block text and no newline at the end of the file")
         return None, "  "
     for raw in lines[position:]:
         line = raw.rstrip()
