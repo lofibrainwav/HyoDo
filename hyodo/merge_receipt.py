@@ -586,43 +586,22 @@ def plan_merge(raw_candidates: Any, *, main_sha: str | None = None) -> dict[str,
 
 RECEIPT_NEW = "new"
 RECEIPT_DUPLICATE = "duplicate"  # same id, same payload -> already recorded
-RECEIPT_CONFLICT = "conflict"  # same id, different payload -> refuse
 RECEIPT_UNOBSERVED = "unobserved"  # ledger unreadable -> cannot tell
 
 
 def check_receipt_id(root: Path, normalized: Mapping[str, Any]) -> str:
     """Classify *normalized* against stored rows sharing its ``receipt_id``.
 
-    Same attitude as the observation ledger: a row that cannot be read may be
-    this receipt, so uniqueness is unproven and the answer is ``unobserved``.
+    Uses the same reading of the ledger as ``latest_single_receipts``: if any row
+    is not a valid stored receipt, that row may be this receipt, so uniqueness is
+    unproven and the answer is ``unobserved``. The id is derived from the content,
+    so two valid rows with one id are the same receipt.
     """
-    path = root / MERGE_RECEIPTS_RELATIVE_PATH
-    if not path.exists():
-        return RECEIPT_NEW
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+    rows, intact = _scan_merge_receipts(root)
+    if not intact:
         return RECEIPT_UNOBSERVED
     wanted = normalized.get("receipt_id")
-    match: dict[str, Any] | None = None
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            parsed = json.loads(line)
-        except (ValueError, RecursionError):
-            return RECEIPT_UNOBSERVED
-        if not isinstance(parsed, dict) or not isinstance(parsed.get("receipt_id"), str):
-            return RECEIPT_UNOBSERVED
-        if match is None and parsed["receipt_id"] == wanted:
-            match = parsed
-    if match is None:
-        return RECEIPT_NEW
-    same = json.dumps(match, sort_keys=True, ensure_ascii=False) == json.dumps(
-        normalized, sort_keys=True, ensure_ascii=False
-    )
-    return RECEIPT_DUPLICATE if same else RECEIPT_CONFLICT
+    return RECEIPT_DUPLICATE if any(r["receipt_id"] == wanted for r in rows) else RECEIPT_NEW
 
 
 def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
@@ -642,7 +621,10 @@ def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
         return False, f"ledger_{verdict}"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # A last row without its newline would otherwise swallow this one.
+        torn = path.exists() and path.stat().st_size > 0 and path.read_bytes()[-1:] != b"\n"
         with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n" if torn else "")
             handle.write(json.dumps(normalized, sort_keys=True, ensure_ascii=False) + "\n")
         if stat.S_IMODE(path.stat().st_mode) != 0o600:
             os.chmod(path, 0o600)
@@ -685,7 +667,7 @@ def _scan_merge_receipts(root: Path) -> tuple[list[dict[str, Any]], bool]:
                     intact = False
                     continue
                 ok, _reasons, normalized = validate_merge_receipt(parsed)
-                if ok and normalized is not None:
+                if ok and normalized is not None and "receipt_id" in parsed:
                     rows.append(normalized)
                 else:
                     intact = False

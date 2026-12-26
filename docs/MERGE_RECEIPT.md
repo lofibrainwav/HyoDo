@@ -103,7 +103,8 @@ hyodo merge-receipt verify --file batch.json --head 1331=<sha> --head 1326=<sha>
 
 `validate` and `plan` never write. `record` refuses a receipt that does not
 validate and stores the normalized form with mode `0600`. Replaying the same
-receipt is a no-op; a damaged ledger blocks a write instead of guessing.
+receipt is a no-op; a damaged ledger blocks a write instead of guessing. Reads and writes use the
+same check: each row must be a valid receipt with its `receipt_id`.
 `plan --requests` uses each request's latest single receipt (by `ts`) in the
 ledger; a request with no valid receipt gives `serial` / `no_receipt`. If any row
 cannot be read, the latest receipt is unknown: `plan --requests` gives `serial` /

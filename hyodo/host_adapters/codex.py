@@ -52,7 +52,7 @@ def _recorded_prompt_id(root: Path, session_id: str, turn_id: str) -> str | None
     """Return an existing matching prompt id; never synthesize one from a hook."""
     ledger = root / ".hyodo" / "agent-events.jsonl"
     try:
-        lines = ledger.read_text(encoding="utf-8").splitlines()
+        lines = ledger.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeError):
         return None
     expected = f"codex:{CODEX_PROMPT_EVENT}:{session_id}:{turn_id}"

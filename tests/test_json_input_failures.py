@@ -164,7 +164,7 @@ def test_ledger_readers_survive_an_unparseable_line(tmp_path: Path, kind: str) -
     assert not merge_receipt.merge_receipt_ledger_intact(tmp_path)
 
 
-@pytest.mark.parametrize("line", ["{", "[]", "1"])
+@pytest.mark.parametrize("line", ["{", "[]", "1", "{}", '{"run_id": 7}', '{"run_id": " "}'])
 def test_damaged_event_ledger_cannot_free_a_step_budget(tmp_path: Path, line: str) -> None:
     ledger = tmp_path / events.AGENT_EVENTS_RELATIVE_PATH
     ledger.parent.mkdir(parents=True)
@@ -226,11 +226,17 @@ def test_merge_receipt_field_types_are_reported(tmp_path: Path, field: str, valu
     assert json.loads(plan.stdout)["verdict"] == "serial"
 
 
-@pytest.mark.parametrize("line", ["{", "[]", '{"receipt_id": "mr-1"}'])
+def _stored(receipt: dict[str, object]) -> str:
+    ok, reasons, normalized = merge_receipt.validate_merge_receipt(receipt)
+    assert ok, reasons
+    return json.dumps(normalized, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("line", ["{", "[]", '{"receipt_id": "mr-1"}', json.dumps(_receipt(3))])
 def test_damaged_receipt_ledger_has_no_latest_receipt(tmp_path: Path, line: str) -> None:
     ledger = tmp_path / merge_receipt.MERGE_RECEIPTS_RELATIVE_PATH
     ledger.parent.mkdir(parents=True)
-    rows = "".join(json.dumps(_receipt(n)) + "\n" for n in (1, 2))
+    rows = "".join(_stored(_receipt(n)) + "\n" for n in (1, 2))
     plan = ["merge-receipt", "plan", "--requests", "1,2", "--root", tmp_path, "--json"]
     verify = ["merge-receipt", "verify", "--request", "1", "--root", tmp_path, "--json"]
     verify += ["--head", f"{1:040x}"]
@@ -241,6 +247,53 @@ def test_damaged_receipt_ledger_has_no_latest_receipt(tmp_path: Path, line: str)
     planned = _run(*plan)
     assert (planned.exit_code, _run(*verify).exit_code) == (1, 2)
     assert json.loads(planned.stdout)["reason"] == "ledger_unobserved"
+
+    # Reading and writing agree: a ledger that names no latest receipt takes no new one.
+    before = ledger.read_bytes()
+    recorded = merge_receipt.append_merge_receipt(tmp_path, _receipt(4))
+    assert recorded == (False, "ledger_unobserved")
+    assert ledger.read_bytes() == before
+
+
+def test_line_separator_characters_stay_inside_a_stored_row(tmp_path: Path) -> None:
+    checks = [{"name": "ci\u2028\x85unit", "run_id": 1, "conclusion": "success"}]
+    first = _receipt(1, checks=checks)
+    assert merge_receipt.append_merge_receipt(tmp_path, first)[0]
+    assert merge_receipt.append_merge_receipt(tmp_path, first)[0]
+    assert merge_receipt.append_merge_receipt(tmp_path, _receipt(2))[0]
+    assert len(merge_receipt.read_merge_receipts(tmp_path)) == 2
+
+    event = {"event_id": "e\u2028", "run_id": "r"}
+    assert events.append_agent_event(tmp_path, event)
+    assert events.check_event_id(tmp_path, event) == events.EVENT_ID_DUPLICATE
+
+
+def test_a_row_without_its_newline_does_not_swallow_the_next(tmp_path: Path) -> None:
+    ledger = tmp_path / merge_receipt.MERGE_RECEIPTS_RELATIVE_PATH
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(_stored(_receipt(1)), encoding="utf-8")
+    assert merge_receipt.append_merge_receipt(tmp_path, _receipt(2))[0]
+    assert len(merge_receipt.read_merge_receipts(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("decision", [[], {}, [["ALLOW"]], 1, "allow"])
+@pytest.mark.parametrize("shadow", [False, True])
+def test_policy_decision_types_are_reported(tmp_path: Path, decision: object, shadow: bool) -> None:
+    event = {
+        "schema_version": events.AGENT_EVENT_SCHEMA_VERSION,
+        "event_id": "e",
+        "run_id": "r",
+        "ts": "2026-01-01T00:00:00Z",
+        "kind": "tool_call",
+        "actor": "agent",
+        "step_index": 0,
+        "policy": {"decision": decision},
+    }
+    assert events.validate_event(event)[1] == ["invalid_field:policy.decision"]
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event), encoding="utf-8")
+    result = _run("policy", "check", "--file", path, *(["--shadow"] if shadow else []))
+    assert (result.exit_code == 0) is shadow
 
 
 @pytest.mark.parametrize(

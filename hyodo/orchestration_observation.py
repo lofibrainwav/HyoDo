@@ -247,10 +247,10 @@ def check_observation_id(root: Path, normalized: Mapping[str, Any]) -> str:
     blocks the write rather than only one that happens to come first.
     """
     path = root / ORCHESTRATION_OBSERVATIONS_RELATIVE_PATH
-    if not path.exists():
-        return OBSERVATION_ID_NEW
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except FileNotFoundError:
+        return OBSERVATION_ID_NEW
     except (OSError, UnicodeDecodeError):
         return OBSERVATION_ID_UNOBSERVED
 
@@ -267,7 +267,7 @@ def check_observation_id(root: Path, normalized: Mapping[str, Any]) -> str:
             continue
         try:
             parsed = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return OBSERVATION_ID_UNOBSERVED
         if not isinstance(parsed, dict):
             return OBSERVATION_ID_UNOBSERVED
