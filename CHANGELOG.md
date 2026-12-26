@@ -37,7 +37,7 @@ success.
 - `hyodo policy check` and `hyodo event` now report input that they cannot parse
   or use, and exit 2 outside shadow mode. Examples are JSON that is nested too
   deeply, an integer that is too long, an invalid Unicode character, and a
-  working directory that is not a valid path. 4.24.3 stopped with an uncaught
+  working directory that is not a valid path. 4.24.3 could stop with an uncaught
   error and exit 1 for such input.
 - An `ASK` decision is now `deny` instead of `ask` in Cursor `preToolUse` native
   responses.
