@@ -5459,8 +5459,8 @@ def event_record(
     shadow: bool = typer.Option(
         False,
         "--shadow",
-        help="Stamp policy.shadow=true on the recorded event (shadow-mode "
-        "on-ramp installed by `hyodo connect --shadow`)",
+        help="Stamp policy.shadow=true on the recorded event and exit 0, also when the "
+        "input is invalid (shadow-mode on-ramp installed by `hyodo connect --shadow`)",
     ),
     actor_id: str | None = typer.Option(
         None,
@@ -5479,14 +5479,15 @@ def event_record(
 
     With --policy: evaluate policy, stamp policy.* on the event, always try to
     append (including DENY) for audit continuity. Exit 1 on DENY or invalid
-    event; exit 2 when input/policy path is unreadable or policy is unobserved;
-    exit 3 on ASK (operator decision required). With ``--hook claude-code``
-    this command plays the fire-and-forget PostToolUse role: it always exits 0
-    once the event is appended (regardless of the recorded decision), and
-    non-zero only when the ledger append itself fails. ``--shadow`` requires
-    ``--policy`` (there is no decision to shadow-stamp without one) and stamps
-    ``policy.shadow: true`` instead of changing the exit code — the honest exit
-    for a fire-and-forget hook is already 0.
+    event; exit 2 when the input, the policy or the ledger cannot be used or the
+    policy is unobserved; exit 3 on ASK (operator decision required). With
+    ``--hook claude-code`` this command plays the fire-and-forget PostToolUse
+    role: it exits 0 once the event is appended, regardless of the recorded
+    decision, and non-zero when the input cannot be used or the append fails.
+    ``--shadow`` requires ``--policy`` (there is no decision to shadow-stamp
+    without one). It stamps ``policy.shadow: true`` and exits 0 whatever the
+    decision is, also when the input cannot be used or the append fails. An
+    unsupported option exits 2 in every mode.
 
     HyoDo is a gate, not an agent runtime — callers must enforce DENY.
     """
