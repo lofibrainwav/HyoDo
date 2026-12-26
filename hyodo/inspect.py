@@ -229,6 +229,10 @@ def run_inspect(
 
     remote_rows: list[dict[str, Any]] = []
     for inv_path in remote_inventory_paths or []:
+        if any(_same_file(inv_path, output) for output in manifest_paths(base_root)):
+            raise RemoteInventoryError(
+                f"remote inventory is a file that inspect writes: {inv_path}"
+            )
         doc = load_remote_inventory(inv_path)
         remote_rows.append(_summarize_remote_inventory(doc))
 
@@ -431,12 +435,23 @@ def run_inspect(
     )
 
 
+def manifest_paths(root: str | Path) -> tuple[Path, Path]:
+    """The two files that :func:`write_manifests` creates or replaces."""
+    hyodo_dir = Path(root) / ".hyodo"
+    return hyodo_dir / "folder-manifest.json", hyodo_dir / "chunks-manifest.json"
+
+
+def _same_file(first: str | Path, second: Path) -> bool:
+    try:
+        return second.samefile(first)
+    except (OSError, ValueError):
+        return False
+
+
 def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:
     """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure."""
-    hyodo_dir = Path(root) / ".hyodo"
-    hyodo_dir.mkdir(parents=True, exist_ok=True)
-    folder_path = hyodo_dir / "folder-manifest.json"
-    chunks_path = hyodo_dir / "chunks-manifest.json"
+    folder_path, chunks_path = manifest_paths(root)
+    folder_path.parent.mkdir(parents=True, exist_ok=True)
     folder_path.write_text(json.dumps(result.folder_manifest, indent=2) + "\n", encoding="utf-8")
     chunks_path.write_text(json.dumps(result.chunks_manifest, indent=2) + "\n", encoding="utf-8")
     return folder_path, chunks_path
