@@ -6,6 +6,7 @@ claude-code``).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -1064,6 +1065,7 @@ def test_precommit_layout_that_cannot_be_extended_is_refused(tmp_path: Path, tex
 
 
 _MARKED = connect_mod.build_precommit_config(None).removeprefix("repos:\n")
+_END = "  # hyodo:connect:end\n"
 
 
 @pytest.mark.parametrize(
@@ -1077,6 +1079,11 @@ _MARKED = connect_mod.build_precommit_config(None).removeprefix("repos:\n")
         "repos:\n  - repo: local\n    x: |\n      # hyodo:connect:begin\n      - a\n"
         "      # hyodo:connect:end\n    hooks: []\n",
         "repos: []\n" + _MARKED,
+        # A second entry, another entry, an edited entry, and an entry that goes on.
+        "repos:\n" + _MARKED.replace(_END, "  - repo: local\n    hooks: []\n" + _END),
+        "repos:\n  # hyodo:connect:begin\n  - repo: local\n    hooks: []\n" + _END,
+        "repos:\n" + _MARKED.replace(_END, "        args: [--json]\n" + _END),
+        "repos:\n" + _MARKED + "      - id: other\n",
     ],
 )
 def test_misplaced_precommit_markers_are_refused(text: str) -> None:
@@ -1096,3 +1103,9 @@ def test_a_list_under_a_later_key_does_not_set_the_indent() -> None:
     text = "repos:\ndefault_stages:\n- commit\n"
     merged = connect_mod.build_precommit_config(text)
     assert connect_mod.build_precommit_config(merged) == merged
+
+
+def test_a_changed_rev_in_the_marked_entry_is_updated() -> None:
+    text = "repos:\n" + _MARKED + "  - repo: local\n    hooks: []\n"
+    old = re.sub(r"rev: \S+", "rev: v4.0.0  # frozen", text)
+    assert connect_mod.build_precommit_config(old) == text

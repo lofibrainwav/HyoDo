@@ -252,9 +252,21 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
     return position, "  "
 
 
+#: The entry exactly as HyoDo writes it. Only ``rev`` and the indent can differ.
+_PRECOMMIT_OWNED = re.compile(
+    rf"""[ ]*\#[ ]hyodo:connect:begin[ ]*\n
+    (?P<indent>[ ]*)-[ ]repo:[ ]{re.escape(HYODO_REPO_URL)}[ ]*\n
+    (?P=indent)[ ]{{2}}rev:[ ][^\n]+\n
+    (?P=indent)[ ]{{2}}hooks:[ ]*\n
+    (?P=indent)[ ]{{2,}}-[ ]id:[ ]hyodo-check[ ]*\n
+    [ ]*\#[ ]hyodo:connect:end[ ]*""",
+    re.VERBOSE,
+)
+
+
 def _precommit_owned_lines(lines: list[str], position: int | None) -> tuple[int, int]:
     """Return the first and last line index of the block that HyoDo wrote."""
-    problem = ValueError("its HyoDo markers are not around one entry of the repos list")
+    problem = ValueError("its HyoDo markers are not around the one entry that HyoDo wrote")
     bare = [line.strip() for line in lines]
     begin, end = _PRECOMMIT_MARKER_BEGIN.strip(), _PRECOMMIT_MARKER_END.strip()
     if position is None or sum("hyodo:connect:" in line for line in lines) != 2:
@@ -266,11 +278,17 @@ def _precommit_owned_lines(lines: list[str], position: int | None) -> tuple[int,
         raise problem
     if any(_YAML_KEY.fullmatch(line.rstrip()) for line in lines[position : last + 1]):
         raise problem
-    owned = next((line for line in lines[first:last] if not line.lstrip().startswith("#")), "")
-    item = _YAML_ITEM.match(owned.rstrip())
+    owned = _PRECOMMIT_OWNED.fullmatch("\n".join(line.rstrip() for line in lines[first : last + 1]))
+    if owned is None:
+        raise problem
+    indent = owned.group("indent")
+    # A deeper line after the end marker still belongs to the entry.
+    after = next((line for line in lines[last + 1 :] if line.strip(" #\r\n")), "")
+    if after.startswith(indent + " ") and not after.lstrip().startswith("#"):
+        raise problem
     before = (_YAML_ITEM.match(line.rstrip()) for line in lines[position:first])
     listed = next((found.group(1) for found in before if found is not None), None)
-    if item is None or (listed is not None and item.group(1) != listed):
+    if listed is not None and indent != listed:
         raise problem
     return first, last
 
