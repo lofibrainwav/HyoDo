@@ -44,11 +44,11 @@ alias, a line continuation, or `git -C dir push`, can pass with no finding.
 
 What blocks (fails `--strict`):
 
-- `rm` of anything that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
+- `rm` of an unquoted path that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
   folder, a system directory, and also `/tmp/x`, `~/projects/old`, or a build
   directory such as `/work/app/node_modules`. Also `$HOME`, `${HOME}`, `"$HOME"`
-  when it is the whole home folder or its contents (`"$HOME"/x` is read as one path,
-  and `$HOMEWORK` is another variable), and the `--no-preserve-root`
+  when it is the whole home folder or its contents (`"$HOME"/x` and
+  `"$HOME"/"x"` are read as one path, and `$HOMEWORK` is another variable), and the `--no-preserve-root`
   forms of `/`.
 - `git push` with a long `--force` flag on any branch, including
   `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.

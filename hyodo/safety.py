@@ -217,24 +217,39 @@ _BUILD_ARTIFACT_DIRS = frozenset(
 _HOME_SENTINEL = "~"
 
 
-def _shell_word(token: str) -> str:
-    """Join the quoted parts of one shell word, as in ``"$HOME"/projects``.
+# A quoted part that goes on with the same shell word starts like a path part. What
+# follows the end of a string in source text does not: ``)``, ``,``, ``+``, or a
+# method call such as ``.split()``. A part that a space cuts off has no end quote.
+_NEXT_QUOTED_PART = re.compile(
+    r"""(?:""|'')*(?:
+        (?P<quote>["'])(?P<text>(?:[\w/*?$~-](?:(?!(?P=quote)).)*|\.(?:(?!(?P=quote))[^()])*))(?P=quote)
+        |["'](?P<cut>[\w/][^"'(),]*)$
+        |(?<=["'])(?=[\w/.*]))""",
+    re.VERBOSE,
+)
 
-    A quote after the start can also end the string around the command, so it
-    is joined only when it closes again and holds a further path part.
+
+def _shell_word(token: str) -> str:
+    """Join the quoted and plain parts of one shell word, as in ``"$HOME"/"x"/y``.
+
+    A quote after the start can instead end the source string around the
+    command. Then the word stops there.
     """
     word, rest = "", token
+    if token[:1] in ("'", '"'):
+        word, _, rest = token[1:].partition(token[0])
+        if rest.startswith((",", "]")):
+            return word
     while rest:
-        part = re.match(r"[^\"']*", rest)
-        end = part.end() if part is not None else 0
+        plain = re.match(r"[^\"']*", rest)
+        end = plain.end() if plain is not None else 0
         word, rest = word + rest[:end], rest[end:]
-        if not rest:
+        part = _NEXT_QUOTED_PART.match(rest)
+        if part is None or not part.end():
             break
-        inner, closed, after = rest[1:].partition(rest[0])
-        if word and not (closed and inner.startswith("/")):
-            break
-        word, rest = word + inner, after
-        if after.startswith(","):
+        word += part.group("text") or part.group("cut") or ""
+        rest = rest[part.end() :]
+        if rest.startswith((",", "]")):
             break
     return word
 

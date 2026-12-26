@@ -678,3 +678,34 @@ def test_a_home_removal_inside_a_quoted_command_stays_blocked() -> None:
     for text in ('sh("rm -rf $HOME")', 'sh(["rm -rf $HOME","/x"])', "sh('rm -rf \"$HOME\"')"):
         findings = [f for f in scan_text(text + "\n") if f.label == "rm_rf_root"]
         assert [f.severity for f in findings] == ["high"], text
+
+
+@pytest.mark.parametrize(
+    ("target", "severity"),
+    [
+        ('"$HOME"/"projects"', ["medium"]),
+        ('"$HOME"/"projects"/*', ["medium"]),
+        ('"$HOME"/".cache"', []),
+        ('"$HOME"/"node_modules"', []),
+        ('"$HOME"/pro"jects"/"a"', ["medium"]),
+        ('"$HOME""/projects"', ["medium"]),
+        ('"$HOME"""/projects', ["medium"]),
+        ('"$HOME"/"*"', ["high"]),
+        ('"$HOME""/"', ["high"]),
+        ('"$HOME"/"My Files"', ["medium"]),
+    ],
+)
+def test_every_quoted_part_of_a_home_target_is_read(target: str, severity: list[str]) -> None:
+    for text in (f"rm -rf {target}\n", f"run('rm -rf {target}')\n", f"['rm -rf {target}',1]\n"):
+        findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
+        assert [f.severity for f in findings] == severity, text
+
+
+@pytest.mark.parametrize(
+    "tail", [")", ".split())", '.split("x"))', '+"/x")', ',"/x")', ',"a b")', "%x)", "]", "}", "/>"]
+)
+@pytest.mark.parametrize("home", ["$HOME", "$HOME/", "$HOME/*", "'$HOME'", "'$HOME'/*"])
+def test_source_text_after_the_command_does_not_hide_a_home_removal(home: str, tail: str) -> None:
+    text = f'run("rm -rf {home}"{tail}\n'
+    findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
+    assert [f.severity for f in findings] == ["high"], text
