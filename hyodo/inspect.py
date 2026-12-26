@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo.events import content_digest
+from hyodo.json_input import parse_json
 from hyodo.safety import _SKIPPED_DIR_NAMES, scan_text
 
 FOLDER_MANIFEST_SCHEMA = "hyodo.folder-manifest/v1"
@@ -146,10 +147,10 @@ def load_remote_inventory(path: str) -> dict[str, Any]:
     file_path = Path(path)
     try:
         raw = file_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise RemoteInventoryError(f"cannot read remote inventory file: {path} ({exc})") from exc
     try:
-        doc = json.loads(raw)
+        doc = parse_json(raw)
     except json.JSONDecodeError as exc:
         raise RemoteInventoryError(f"remote inventory is not valid JSON: {path} ({exc})") from exc
     if not isinstance(doc, dict):

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo.graph_parenting import hyo_chain_all_parents, parent_sets, single_parent_map
+from hyodo.json_input import parse_json
 from hyodo.policy import path_outside_root
 
 #: Fixed evidence-column order (spec section 2): Truth, Goodness, Beauty,
@@ -654,10 +655,10 @@ def _read_json_object(path: Path) -> dict[str, Any] | None:
     """Read one JSON object from *path*; absent/unreadable/malformed -> `None`."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None

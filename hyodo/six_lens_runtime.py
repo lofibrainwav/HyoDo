@@ -12,6 +12,7 @@ from hyodo.evidence_plate import (
     extract_lens_evidence,
     make_evidence_plate,
 )
+from hyodo.json_input import parse_json
 from hyodo.lens_evidence import _measurement_time
 
 DIMENSIONS = (
@@ -82,7 +83,7 @@ def _last_history_entry(root: Path) -> dict[str, Any] | None:
     try:
         lines = [
             line.strip()
-            for line in history_path.read_text(encoding="utf-8").splitlines()
+            for line in history_path.read_text(encoding="utf-8").split("\n")
             if line.strip()
         ]
     except (OSError, UnicodeError):
@@ -92,7 +93,7 @@ def _last_history_entry(root: Path) -> dict[str, Any] | None:
     # A broken newest receipt must not silently fall back to an older row.
     # That row may have matched the same SHA but cannot certify the latest run.
     try:
-        latest = json.loads(lines[-1])
+        latest = parse_json(lines[-1])
     except json.JSONDecodeError:
         return None
     return latest if isinstance(latest, dict) else None
@@ -204,10 +205,10 @@ def collect_workspace_six_lens_envelope(root: Path) -> dict[str, Any]:
     skills_lock = root / ".hyodo" / "skills" / "lock.json"
     if skills_lock.is_file():
         try:
-            lock_data = json.loads(skills_lock.read_text(encoding="utf-8"))
+            lock_data = parse_json(skills_lock.read_text(encoding="utf-8"))
             if isinstance(lock_data, dict) and isinstance(lock_data.get("skills"), list):
                 impact_signals["locked_skills"] = len(lock_data["skills"])
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
     if impact_signals:
         envelope["impact"] = impact_signals
@@ -223,10 +224,10 @@ def collect_workspace_six_lens_envelope(root: Path) -> dict[str, Any]:
     gates_trust = root / ".hyodo" / "gates-trust.json"
     if gates_trust.is_file():
         try:
-            trust_data = json.loads(gates_trust.read_text(encoding="utf-8"))
+            trust_data = parse_json(gates_trust.read_text(encoding="utf-8"))
             if isinstance(trust_data, dict) and isinstance(trust_data.get("digest"), str):
                 consent_signals["gates_trust_digest"] = trust_data["digest"]
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
     if consent_signals:
         envelope["consent"] = consent_signals

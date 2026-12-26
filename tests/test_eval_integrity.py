@@ -202,13 +202,19 @@ def test_comparators_do_not_conflate_booleans_and_numbers(
 # --- review follow-ups: no crash paths, nested booleans --------------------
 
 
+def _nested(depth: int, *inner: object) -> list[object]:
+    # Built in a loop: on Python 3.11, json.loads cannot parse this depth itself.
+    value: list[object] = list(inner)
+    for _ in range(depth - 1):
+        value = [value]
+    return value
+
+
 def test_deeply_nested_values_compare_without_recursion_error() -> None:
-    deep = json.loads("[" * 5000 + "]" * 5000)
-    other = json.loads("[" * 5000 + "1" + "]" * 5000)
+    deep = _nested(5000)
     assert score_case("exact", deep, deep)[0] is True
-    assert score_case("exact", deep, other)[0] is False
-    nested_list = json.loads("[" * 5000 + "]" * 5000)
-    assert score_case("custom", nested_list, {"path": "$", "operator": "gt", "value": []})[0] in (
+    assert score_case("exact", deep, _nested(5000, 1))[0] is False
+    assert score_case("custom", deep, {"path": "$", "operator": "gt", "value": []})[0] in (
         True,
         False,
     )

@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from hyodo.events import content_digest
+from hyodo.json_input import parse_json
 from hyodo.virtues import CANONICAL_VIRTUE_KEYS
 
 SKILLS_MANIFEST_SCHEMA = "hyodo.skills-manifest/v1"
@@ -340,10 +341,10 @@ def parse_node_retrieval_file(path: Path) -> tuple[dict[str, Any] | None, list[s
     """
     try:
         raw_text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None, ["file_unreadable"]
     try:
-        data = json.loads(raw_text)
+        data = parse_json(raw_text)
     except json.JSONDecodeError:
         return None, ["invalid_json"]
     if not isinstance(data, dict):
@@ -569,8 +570,8 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
         return None, "missing"
     try:
         raw_text = path.read_text(encoding="utf-8")
-        data = json.loads(raw_text)
-    except (OSError, json.JSONDecodeError):
+        data = parse_json(raw_text)
+    except (OSError, ValueError):
         return None, "malformed"
     if not isinstance(data, dict) or data.get("schema") != SKILLS_MANIFEST_SCHEMA:
         return None, "malformed"

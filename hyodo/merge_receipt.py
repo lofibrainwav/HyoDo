@@ -34,6 +34,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import append_json_row, parse_json
+
 MERGE_RECEIPT_SCHEMA_VERSION = "hyodo.merge-receipt/v1"
 MERGE_PLAN_SCHEMA_VERSION = "hyodo.merge-plan/v1"
 MERGE_RECEIPTS_RELATIVE_PATH = Path(".hyodo") / "merge-receipts.jsonl"
@@ -621,11 +623,7 @@ def append_merge_receipt(root: Path, raw: Any) -> tuple[bool, str]:
         return False, f"ledger_{verdict}"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        # A last row without its newline would otherwise swallow this one.
-        torn = path.exists() and path.stat().st_size > 0 and path.read_bytes()[-1:] != b"\n"
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write("\n" if torn else "")
-            handle.write(json.dumps(normalized, sort_keys=True, ensure_ascii=False) + "\n")
+        append_json_row(path, json.dumps(normalized, sort_keys=True, ensure_ascii=False))
         if stat.S_IMODE(path.stat().st_mode) != 0o600:
             os.chmod(path, 0o600)
     except OSError:
@@ -662,12 +660,12 @@ def _scan_merge_receipts(root: Path) -> tuple[list[dict[str, Any]], bool]:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except (ValueError, RecursionError):
+                    parsed = parse_json(line)
+                except ValueError:
                     intact = False
                     continue
                 ok, _reasons, normalized = validate_merge_receipt(parsed)
-                if ok and normalized is not None and "receipt_id" in parsed:
+                if ok and normalized is not None and isinstance(parsed.get("receipt_id"), str):
                     rows.append(normalized)
                 else:
                     intact = False

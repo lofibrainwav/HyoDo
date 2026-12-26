@@ -179,6 +179,7 @@ from hyodo.host_adapters.cursor_response import (
 )
 from hyodo.identity import build_runtime_identity, write_runtime_identity
 from hyodo.input_snapshot import git_input_digest
+from hyodo.json_input import parse_json
 from hyodo.lens_evidence import emit_lens_evidence
 from hyodo.mcp_config import (
     ALL_HOSTS,
@@ -1007,13 +1008,13 @@ def _latest_history_receipt(root: Path) -> _HistoryReceipt | None:
     """
     path = root / HISTORY_RELATIVE_PATH
     try:
-        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except OSError:
+        lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    except (OSError, UnicodeError):
         return None
     if not lines:
         return None
     try:
-        row = json.loads(lines[-1])
+        row = parse_json(lines[-1])
     except json.JSONDecodeError:
         return None
     if not isinstance(row, dict):
@@ -3158,7 +3159,7 @@ def _yeong_receipt(evidence_path: str, subject_sha: str) -> dict[str, Any]:
     problem: str | None = None
     evidence: Any = None
     try:
-        evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
+        evidence = parse_json(Path(evidence_path).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         problem = "yeong_evidence_unreadable"
     if problem is None and (
@@ -4567,7 +4568,7 @@ def mcp_doctor(
         ts_result = None
     if ts_result is not None and ts_result.returncode == 0:
         try:
-            ts_data = json.loads(ts_result.stdout)
+            ts_data = parse_json(ts_result.stdout)
             tailscale_up = ts_data.get("Online", False)
             tailscale_ip = ts_data.get("TailscaleIPs", [None])[0]
         except (json.JSONDecodeError, TypeError):
@@ -5054,7 +5055,7 @@ def skill_eval_command(
 ):
     """Evaluate one Skill Eval v1 case from observed evidence only."""
     try:
-        payload = json.loads(Path(input_file).read_text(encoding="utf-8"))
+        payload = parse_json(Path(input_file).read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("input must be a JSON object")
         verdict = evaluate_skill_case(
@@ -5560,7 +5561,7 @@ def observation_record(
         raise typer.Exit(2) from None
 
     try:
-        raw = json.loads(payload_text)
+        raw = parse_json(payload_text)
     except (ValueError, RecursionError):
         typer.echo("ERROR: observation is not valid JSON", err=True)
         raise typer.Exit(2) from None

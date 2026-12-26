@@ -20,6 +20,7 @@ from hyodo.events import (
     unevaluated_policy,
     validate_event,
 )
+from hyodo.json_input import parse_json
 from hyodo.policy import (
     POLICY_RELATIVE_PATH,
     POLICY_SCHEMA_ID,
@@ -96,7 +97,7 @@ def admission_record(
         else:
             assert file is not None
             text = Path(file).read_text(encoding="utf-8")
-        payload = json.loads(text)
+        payload = parse_json(text)
         normalized = append_admission_observation(Path(root).resolve(), payload)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         result = {"ok": False, "reasons": [str(error)], "exit_code": 2}

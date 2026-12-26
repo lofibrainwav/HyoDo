@@ -41,6 +41,7 @@ from typing import Any
 from urllib.parse import quote
 
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
+from hyodo.json_input import parse_json
 
 #: Hosts that get a real, generated MCP client config.
 MCP_HOSTS: tuple[str, ...] = ("claude-code", "claude-desktop", "cursor", "vscode", "codex")
@@ -202,7 +203,7 @@ def _read_text(path: Path) -> str | None:
         return None
     try:
         return path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
 
@@ -211,7 +212,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     if text is None:
         return None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo.intent_review import normalize_intent_review
+from hyodo.json_input import parse_json
 from hyodo.ledger_origin import anchored_append
 from hyodo.retrieval_provenance import normalize_event_provenance
 
@@ -585,8 +586,8 @@ def check_event_id(root: Path, event: dict[str, Any]) -> str:
         if not line:
             continue
         try:
-            parsed = json.loads(line)
-        except (ValueError, RecursionError):
+            parsed = parse_json(line)
+        except ValueError:
             continue
         if isinstance(parsed, dict) and parsed.get("event_id") == event_id:
             existing = json.dumps(parsed, sort_keys=True, ensure_ascii=False)
@@ -642,8 +643,8 @@ def count_run_events(root: Path, run_id: str) -> int | None:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except (ValueError, RecursionError):
+                    parsed = parse_json(line)
+                except ValueError:
                     return None
                 row_run_id = parsed.get("run_id") if isinstance(parsed, dict) else None
                 if not isinstance(row_run_id, str) or not row_run_id.strip():
@@ -681,8 +682,8 @@ def read_agent_events(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except (ValueError, RecursionError):
+                    parsed = parse_json(line)
+                except ValueError:
                     corrupt += 1
                     continue
                 if isinstance(parsed, dict):
@@ -706,10 +707,6 @@ def load_event_from_path(path: Path) -> tuple[Any | None, str | None]:
 def load_event_from_text(text: str) -> tuple[Any | None, str | None]:
     """Parse JSON object from a string. Returns ``(data, error_code)``."""
     try:
-        data = json.loads(text)
-        # A lone surrogate (JSON "\\ud800") parses, but no digest, ledger line, or
-        # receipt can encode it. Refuse it here instead of failing later.
-        json.dumps(data, ensure_ascii=False).encode("utf-8")
-    except (ValueError, RecursionError):  # also an integer above the digit limit
+        return parse_json(text), None
+    except ValueError:
         return None, "invalid_json"
-    return data, None

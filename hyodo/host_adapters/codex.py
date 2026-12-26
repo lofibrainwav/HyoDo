@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from hyodo.events import (
     validate_event,
 )
 from hyodo.host_adapters._common import map_tool_payload
+from hyodo.json_input import parse_json
 
 CODEX_PRE_EVENTS = frozenset({"PreToolUse"})
 CODEX_POST_EVENTS = frozenset({"PostToolUse"})
@@ -61,8 +61,8 @@ def _recorded_prompt_id(root: Path, session_id: str, turn_id: str) -> str | None
         if not line.strip():
             continue
         try:
-            candidate = json.loads(line)
-        except (ValueError, RecursionError, TypeError):
+            candidate = parse_json(line)
+        except ValueError:
             return None
         if not isinstance(candidate, dict):
             return None

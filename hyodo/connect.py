@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, content_digest, count_run_events
+from hyodo.json_input import parse_json
 from hyodo.policy import POLICY_RELATIVE_PATH, POLICY_SCHEMA_ID
 
 CONNECT_SCHEMA_VERSION = "hyodo.connect/v1"
@@ -312,7 +313,7 @@ def _read_text(path: Path) -> str | None:
         return None
     try:
         return path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
 
@@ -323,7 +324,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     if text is None:
         return None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None

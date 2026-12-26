@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
+from hyodo.json_input import parse_json
 from hyodo.user_state import (
     USER_STATE_ENV_VAR,
     checkout_shadow,
@@ -1552,7 +1553,7 @@ def _read_package_json(
     if text is None:
         return None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None

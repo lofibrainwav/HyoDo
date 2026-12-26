@@ -23,6 +23,7 @@ from hyodo.exceptions import (
     load_scan_exceptions,
     safety_exception_reason,
 )
+from hyodo.json_input import parse_json
 from hyodo.workspace_io import open_workspace_file, open_workspace_root
 
 # Secret-like patterns (high signal, intentionally narrow to limit false positives).
@@ -1029,9 +1030,9 @@ def _run_external_scanner(
 
     try:
         if raw.startswith("["):
-            items = json.loads(raw)
+            items = parse_json(raw)
         else:
-            items = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            items = [parse_json(line) for line in raw.split("\n") if line.strip()]
     except json.JSONDecodeError:
         # Unparseable output means we do not know what the scanner saw. That is an
         # unobserved scan, not an informational note. Only the byte count is reported —

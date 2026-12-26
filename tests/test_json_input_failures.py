@@ -15,8 +15,29 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from hyodo import events, merge_receipt
+from hyodo import (
+    access_ledger,
+    admission_observation,
+    connect,
+    continuity,
+    events,
+    friction,
+    gates,
+    graph_view,
+    identity,
+    mcp_config,
+    merge_receipt,
+    orchestration_observation,
+    pillars,
+    report,
+    schema,
+    six_lens_runtime,
+    skills,
+    user_state,
+)
 from hyodo.cli import main as cli
+from hyodo.host_adapters import codex
+from hyodo.json_input import append_json_row, parse_json
 
 ROOT = Path(__file__).resolve().parents[1]
 UNPARSEABLE = {
@@ -321,3 +342,140 @@ def test_undecodable_stdin_is_reported(
         )
         assert result.returncode == expected, result.stderr
         assert b"Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("raw", UNPARSEABLE.values(), ids=UNPARSEABLE)
+def test_every_file_reader_reports_unparseable_json(tmp_path: Path, raw: bytes) -> None:
+    path = tmp_path / "input.json"
+    path.write_bytes(raw)
+    for relative in (
+        access_ledger.ACCESS_LEDGER_PATH,
+        orchestration_observation.ORCHESTRATION_OBSERVATIONS_RELATIVE_PATH,
+        identity.CONNECT_RELATIVE_PATH,
+        friction.FRICTION_STATE_RELATIVE_PATH,
+        Path(".hyodo/history.jsonl"),
+        Path(".hyodo/eval-runs.jsonl"),
+    ):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw + b"\n")
+
+    assert access_ledger.read_access_log_result(tmp_path).state == "UNOBSERVED"
+    assert continuity._read_access_entries(tmp_path) in (([], 1), (None, 0))
+    assert orchestration_observation.read_orchestration_observations(tmp_path) == []
+    assert identity._connect_identity(tmp_path)["state"] == "UNOBSERVED"
+    assert friction.load_friction_state(tmp_path).state == "unobserved"
+    assert pillars.collect_yeong_evidence(tmp_path) == {"sources": [], "metrics": {}}
+    assert six_lens_runtime._last_history_entry(tmp_path) is None
+    assert cli._latest_history_receipt(tmp_path) is None
+    assert report._eval_summary(tmp_path) == ("Not measured", None)
+    assert connect._read_json(path) is None
+    assert mcp_config._read_json(path) is None
+    assert graph_view._read_json_object(path) is None
+    assert gates.read_json(path) == (None, "invalid")
+    assert user_state.read_json(path) == (None, "invalid")
+    assert skills.parse_node_retrieval_file(path)[0] is None
+    assert schema._load_json(path, kind="payload")[0] is None
+
+
+@pytest.mark.parametrize("raw", UNPARSEABLE.values(), ids=UNPARSEABLE)
+def test_parse_json_raises_one_error_type(raw: bytes) -> None:
+    try:
+        parse_json(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return
+    pytest.fail("unparseable input was accepted")
+
+
+def test_append_json_row_separates_an_unfinished_row(tmp_path: Path) -> None:
+    path = tmp_path / "rows.jsonl"
+    append_json_row(path, "1")
+    append_json_row(path, "2")
+    assert path.read_bytes() == b"1\n2\n"
+    path.write_bytes(b"1")
+    append_json_row(path, "2")
+    assert path.read_bytes() == b"1\n2\n"
+
+
+def _event(event_id: str, **extra: object) -> dict[str, object]:
+    return {
+        "schema_version": events.AGENT_EVENT_SCHEMA_VERSION,
+        "event_id": event_id,
+        "run_id": "r",
+        "ts": "2026-01-01T00:00:00Z",
+        "kind": "tool_call",
+        "actor": "agent",
+        "step_index": 0,
+        **extra,
+    }
+
+
+def test_an_unfinished_row_survives_the_next_append_in_each_ledger(tmp_path: Path) -> None:
+    def observation(number: int) -> dict[str, object]:
+        return {
+            "schema": orchestration_observation.ORCHESTRATION_OBSERVATION_SCHEMA_VERSION,
+            "observation_id": f"o{number}",
+            "run_id": "r",
+            "event_id": "e",
+            "ts": "2026-01-01T00:00:00Z",
+            "node_id": "n",
+            "execution": "serial",
+            "state": "completed",
+        }
+
+    def admission(number: int) -> dict[str, object]:
+        return {
+            "schema": admission_observation.ADMISSION_OBSERVATION_SCHEMA_VERSION,
+            "observation_id": f"a{number}",
+            "decision_id": "d",
+            "run_id": "r",
+            "source": "s",
+            "ts": "2026-01-01T00:00:00Z",
+            "decision": "BLOCK",
+            "observed": True,
+            "admitted": False,
+            "execution_attempted": False,
+            "execution_observed": False,
+        }
+
+    writers = {
+        events.AGENT_EVENTS_RELATIVE_PATH: lambda n: events.append_agent_event(
+            tmp_path, _event(f"e{n}")
+        ),
+        orchestration_observation.ORCHESTRATION_OBSERVATIONS_RELATIVE_PATH: lambda n: (
+            orchestration_observation.append_orchestration_observation(tmp_path, observation(n))
+        ),
+        admission_observation.ADMISSION_OBSERVATIONS_RELATIVE_PATH: lambda n: (
+            admission_observation.append_admission_observation(tmp_path, admission(n))
+        ),
+    }
+    for relative, write in writers.items():
+        assert write(1)
+        path = tmp_path / relative
+        path.write_bytes(path.read_bytes().rstrip(b"\n"))
+        assert write(2)
+        rows = path.read_text(encoding="utf-8").split("\n")
+        assert len([json.loads(row) for row in rows if row]) == 2, relative
+    assert events.count_run_events(tmp_path, "r") == 2
+
+
+def test_a_stored_receipt_with_a_null_id_is_not_intact(tmp_path: Path) -> None:
+    ledger = tmp_path / merge_receipt.MERGE_RECEIPTS_RELATIVE_PATH
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(json.dumps({**_receipt(1), "receipt_id": None}) + "\n", encoding="utf-8")
+    assert not merge_receipt.merge_receipt_ledger_intact(tmp_path)
+    assert merge_receipt.append_merge_receipt(tmp_path, _receipt(2)) == (
+        False,
+        "ledger_unobserved",
+    )
+
+
+def test_codex_prompt_lookup_reports_a_stored_lone_surrogate(tmp_path: Path) -> None:
+    ledger = tmp_path / events.AGENT_EVENTS_RELATIVE_PATH
+    ledger.parent.mkdir(parents=True)
+    event = _event("codex:UserPromptSubmit:r:t", kind="prompt", actor="human")
+    ledger.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    assert codex._recorded_prompt_id(tmp_path, "r", "t") == event["event_id"]
+    event["io"] = {"input_text": "\ud800"}
+    ledger.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    assert codex._recorded_prompt_id(tmp_path, "r", "t") is None

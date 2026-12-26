@@ -9,6 +9,7 @@ from typing import Annotated, Any
 import typer
 
 from hyodo.dashboard_contract import EVIDENCE_SCHEMA_VERSION
+from hyodo.json_input import parse_json
 from hyodo.lens_evidence import emit_all_lens_evidence
 
 app = typer.Typer(
@@ -29,7 +30,7 @@ def emit(
 ) -> None:
     """Print the six canonical lens-evidence receipts as JSON."""
     try:
-        evidence: Any = json.loads(file.read_text(encoding="utf-8"))
+        evidence: Any = parse_json(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read dashboard evidence JSON: {exc}", err=True)
         raise typer.Exit(code=2) from exc
