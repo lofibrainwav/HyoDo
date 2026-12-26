@@ -251,7 +251,8 @@ Git's own line grammar; includes and `config.worktree` are never followed. Findi
 cover hooks paths, fsmonitor, filters, pagers, editors, credential helpers, SSH
 commands, and diff, merge and signing programs, not every Git setting that can run
 a program. A setting is reported only in the form that Git uses and by its last
-value in the file. A finding says that the file declares a program, not that Git
+value in the file; `core.gitProxy` is reported if any of its values names a
+command. A finding says that the file declares a program, not that Git
 will run it. Unsupported syntax, unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
 explicit observation gaps. Global/system Git configuration and host settings are
 outside this scope. This command is not a complete project or machine scanner.

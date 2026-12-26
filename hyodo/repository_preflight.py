@@ -45,7 +45,6 @@ _GIT_PLAIN_PROGRAM_KEYS = frozenset(
     {
         ("core", "askpass"),
         ("core", "editor"),
-        ("core", "gitproxy"),
         ("core", "pager"),
         ("core", "sshcommand"),
         ("credential", "helper"),
@@ -65,9 +64,7 @@ _GIT_NAMED_PROGRAM_KEYS = frozenset(
 _GIT_SIGNATURE_FORMATS = frozenset({"openpgp", "ssh", "x509"})
 #: Values with which Git starts no program.
 _GIT_NO_PROGRAM = {"pager": "cat", "editor": ":"}
-_GIT_INTEGER = re.compile(
-    r"[ \t\n\v\f\r]*([+-]?)(0x[0-9a-f]{1,16}|0[0-7]{0,20}|[1-9][0-9]{0,18})([kmg]?)"
-)
+_GIT_INTEGER = re.compile(r"[ \t\n\v\f\r]*[+-]?(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]{0,18})([kmg]?)")
 _DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -201,9 +198,9 @@ def _git_bool(value: str | None) -> bool | None:
     number = _GIT_INTEGER.fullmatch(text)
     if number is None:
         return None
-    digits = number.group(2)
+    digits = number.group(1)
     base = 16 if digits.startswith("0x") else 8 if digits.startswith("0") else 10
-    size = int(digits, base) << {"": 0, "k": 10, "m": 20, "g": 30}[number.group(3)]
+    size = int(digits, base) << {"": 0, "k": 10, "m": 20, "g": 30}[number.group(2)]
     return None if size > 2**31 - 1 else size != 0
 
 
@@ -213,7 +210,8 @@ def _git_findings(data: bytes) -> tuple[list[dict[str, str]], list[str]]:
     codes: set[str] = set()
     gaps: set[str] = set()
     # Git uses the last value of a setting.
-    settings = {(group, sub, key): value for group, sub, key, value in _git_entries(data)}
+    entries = _git_entries(data)
+    settings = {(group, sub, key): value for group, sub, key, value in entries}
     for (group, sub, key), value in settings.items():
         switch = _git_bool(value)
         # Git ignores core.hooksPath under [core "x"], and filter.clean without a name.
@@ -233,12 +231,17 @@ def _git_findings(data: bytes) -> tuple[list[dict[str, str]], list[str]]:
             # A boolean only turns the usual pager on or off, and "cat" means no pager.
             if switch is None and value != "cat":
                 codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+        elif plain == ("core", "gitproxy"):
+            continue  # read below: Git keeps every value of this setting
         elif value and (
             (plain in _GIT_PLAIN_PROGRAM_KEYS and value != _GIT_NO_PROGRAM.get(key))
             or named in _GIT_NAMED_PROGRAM_KEYS
             or (named == ("gpg", "program") and sub in _GIT_SIGNATURE_FORMATS)
         ):
             codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+    proxies = [row[3] for row in entries if row[:3] == ("core", None, "gitproxy")]
+    if any(proxy and proxy.split(" for ")[0] != "none" for proxy in proxies):
+        codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
     return [_finding(".git/config", code) for code in sorted(codes)], sorted(gaps)
 
 
