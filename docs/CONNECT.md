@@ -33,17 +33,21 @@ A dual-host `allowed_tools` copy file (Claude Code names plus Cursor/demo
 names) lives at [`examples/host-policies/`](../examples/host-policies/). It
 is an allowlist, not a hook adapter — copying it does not make a live
 Cursor/Codex canary observed. For a native hook command, pipe the host payload
-to `hyodo event record --stdin --hook cursor` or `--hook codex` (and use
-`hyodo policy check --stdin --hook ...` to calculate the HyoDo decision for a
-pre-action payload). Add `--native-response --json` when the caller is a
-Cursor or Codex command hook and needs the host-native response envelope.
+to one of these two commands:
+
+- To record what happened: `hyodo event record --stdin --hook cursor` (or
+  `--hook codex`). This never returns a host permission response.
+- To answer the host before an action:
+  `hyodo policy check --stdin --hook cursor --native-response --json` (or
+  `--hook codex`). Only `policy check` has `--native-response`.
+
 Serialization is verified by fixtures; live host enforcement remains
 `UNOBSERVED` until a real callback receipt is captured. The Codex canary
 (codex-cli 0.154.0) observed *recording*, not enforcement: it ran `event
 record`, and that canary did not observe a host honoring a returned decision.
 Later runs on codex-cli 0.172.0 did observe blocking (below).
 
-Both native-response modes exit 0 when they emit a valid permission envelope:
+Both `policy check` native-response modes exit 0 when they emit a valid permission envelope:
 
 - `--hook codex --native-response --json`: `ALLOW` becomes `allow`;
   `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex consumes the

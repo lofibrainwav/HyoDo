@@ -90,9 +90,14 @@ success.
   on a running host. 4.24.0 made the same correction for Codex (#747).
 - `hyodo policy check --shadow` no longer exits 2 when the input is missing,
   unreadable, or invalid (#747). `hyodo event record --shadow` now does the same.
-- Input that Python cannot parse no longer stops `hyodo policy check`, `hyodo
-  event`, or the readers of the event and merge receipt ledgers with an uncaught
-  error. A host can read that exit 1 as a hook failure and run the action.
+- JSON that Python cannot parse no longer stops HyoDo with an uncaught error.
+  Before, a file or ledger with deep nesting, a very long integer or invalid
+  UTF-8 could stop `hyodo policy check`, `hyodo event` and other commands that
+  read local JSON. A host can read that exit 1 as a hook failure and run the
+  action. Local JSON readers now report such input.
+- A ledger whose last row has no newline stays readable after the next append.
+  Before, the event, orchestration observation, admission, access and eval
+  ledgers joined the two rows and damaged both.
 - A damaged line in the event ledger can no longer keep a run below `max_steps`.
 - A Codex native response cannot carry `updatedInput` with a denial (#747).
 - The independent verifier does not run repository filter programs or the
