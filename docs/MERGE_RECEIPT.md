@@ -50,7 +50,7 @@ Existing event, observation and gate records are unchanged.
 | `request` | integer ≥ 1 |
 | `head_sha`, `base_sha` | 40 lowercase hex |
 | `lane` | `notes` or `code`, declared by the caller |
-| `paths` | repo-relative POSIX paths; list them with `git diff --name-only --no-renames <base>...<head>` so both sides of a rename appear. `.`/`..` segments, absolute paths, backslashes and control characters are refused |
+| `paths` | repo-relative POSIX paths; list them with `git -c core.quotePath=false diff --name-only --no-renames <base>...<head>` so both sides of a rename appear. `.`/`..` segments, absolute paths, backslashes and control characters are refused |
 | `paths_digest` | optional `sha256:<hex>` over the sorted unique paths joined by LF; recomputed when `paths` is present. Give `paths_digest` alone only when the list is too large to store — the planner treats a digest-only receipt as unlistable, so the answer is `serial` |
 | `checks` | at least one; `name` unique, `run_id` integer ≥ 1, `conclusion` one of GitHub's check-run conclusions (`success`, `failure`, `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`, `startup_failure`) |
 | `ts` | ISO-8601 with a timezone |
@@ -118,7 +118,12 @@ a candidate carries no check result, so record checks in a receipt.
 
 Pull request numbers belong to one repository. If a ledger holds one number for
 more than one `repo`, `plan --requests` gives `serial` / `repo_differs` and
-`verify --request` exits 2; use `--file` for that request.
+`verify --request` exits 2; use `--file` for that request. The same applies when
+different receipts of one request share the newest `ts` (`latest_receipt_tied`):
+the order of the rows does not say which one is newer.
+
+The ledger must be a regular file inside `--root`. A link that leads outside it,
+or a pipe, is refused.
 
 ## Planner rules
 

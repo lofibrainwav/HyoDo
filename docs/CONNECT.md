@@ -191,13 +191,15 @@ see, and what the host still has to enforce are in
 ## Exit codes
 
 `connect` with no target, or a `<target>` preview for `claude-code`,
-`pre-commit`, or `github-actions`: 0. `connect cursor` and `connect codex`
+`pre-commit`, or `github-actions`: 0. If an existing file that the target
+depends on cannot be read or safely merged, the preview and `--write` both
+exit 2 and write nothing. `connect cursor` and `connect codex`
 write nothing and exit 2 (`status: unobserved`), with or without `--write`.
 `connect <target> --write`: 0 on success (including "already up to date"), 1
 if a per-target confirmation was declined without `--yes`, 2 on an
 unknown/unsupported target or a write error. `connect --status`: 0 in
-sync, 2 when a written file has drifted from its recorded digest
-(`UNOBSERVED`).
+sync, 2 when a written file has drifted from its recorded digest or
+`.hyodo/connect.json` itself cannot be read (`UNOBSERVED`).
 
 State lives at `.hyodo/connect.json` (schema `hyodo.connect/v1`): which
 targets were written, when, shadow or enforced, and the digest of every file
