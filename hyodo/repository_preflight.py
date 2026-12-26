@@ -7,7 +7,6 @@ Host boundary receipts remain host reports; a digest does not authenticate them.
 
 from __future__ import annotations
 
-import configparser
 import hashlib
 import json
 import os
@@ -37,6 +36,26 @@ EXCLUDED_DIRS = frozenset(
     {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "build"}
 )
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
+_GIT_BLANK = " \t\r"
+_GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
+_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"(?:[^"\\\n]|\\[^\n])*")?\]')
+_GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
+_GIT_PROGRAM_KEYS = frozenset(
+    {
+        ("core", "askpass"),
+        ("core", "editor"),
+        ("core", "gitproxy"),
+        ("core", "pager"),
+        ("core", "sshcommand"),
+        ("credential", "helper"),
+        ("diff", "command"),
+        ("diff", "external"),
+        ("diff", "textconv"),
+        ("gpg", "program"),
+        ("merge", "driver"),
+        ("sequence", "editor"),
+    }
+)
 _DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -81,35 +100,101 @@ def _json_findings(path: str, data: bytes) -> list[dict[str, str]]:
     return findings
 
 
-def _git_findings(data: bytes) -> tuple[list[dict[str, str]], bool]:
-    # A conservative INI subset only. Unsupported Git syntax is an observation
-    # gap, never a reason to invoke Git or follow include paths.
-    parser = configparser.ConfigParser(interpolation=None, allow_no_value=True, strict=False)
-    parser.read_string(data.decode("utf-8"))
-    codes: set[str] = set()
-    includes = False
-    for section in parser.sections():
-        group = section.partition(" ")[0].lower()
-        for key, value in parser.items(section):
-            if group in {"include", "includeif"} and key == "path":
-                includes = True
-            if group == "core" and key == "fsmonitor" and value is None:
-                codes.add("GIT_FSMONITOR_DECLARED")
-            if not value or value.strip().lower() in {"false", "no", "off", "0", '""'}:
+def _git_value(text: str, pos: int) -> tuple[str, int]:
+    """Read one value from *pos* with Git's quoting; return it and the next line's offset."""
+    out: list[str] = []
+    kept = 0  # length up to the last character that is not trailing blank space
+    quoted = False
+    while pos < len(text) and text[pos] != "\n":
+        char = text[pos]
+        pos += 1
+        if char == "\\":
+            escape = text[pos : pos + 1]
+            pos += 1
+            if escape == "\n":
                 continue
-            if group == "core" and key == "fsmonitor":
-                codes.add("GIT_FSMONITOR_DECLARED")
-            elif group == "core" and key == "hookspath":
-                codes.add("GIT_HOOKS_PATH_DECLARED")
-            elif (group, key) in {("diff", "external"), ("gpg", "program"), ("core", "pager")} or (
-                group == "diff" and key in {"command", "textconv"}
-            ):
-                codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
-            elif group == "filter" and key in {"clean", "smudge", "process"}:
-                codes.add("GIT_FILTER_DECLARED")
-            elif group == "pager":
-                codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
-    return [_finding(".git/config", code) for code in sorted(codes)], includes
+            if escape not in _GIT_ESCAPES:
+                raise ValueError("unsupported Git escape")
+            out.append(_GIT_ESCAPES[escape])
+            kept = len(out)
+        elif char == '"':
+            quoted = not quoted
+            kept = len(out)
+        elif char in "#;" and not quoted:
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end
+        elif quoted or char not in _GIT_BLANK:
+            out.append(char)
+            kept = len(out)
+        elif out:
+            out.append(char)
+    if quoted:
+        raise ValueError("unterminated Git quote")
+    return "".join(out[:kept]), pos + 1
+
+
+def _git_entries(data: bytes) -> list[tuple[str, str, str | None]]:
+    """``(section, key, value)`` rows of a Git config file; ``None`` is a bare key.
+
+    This follows Git's own grammar. An INI parser reads an indented key as part of
+    the value above it and drops a key written after ``[section]``, so it can miss
+    a declaration that Git uses. Anything else raises ``ValueError``.
+    """
+    text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    if "\0" in text:
+        raise ValueError("NUL in Git config")
+    rows: list[tuple[str, str, str | None]] = []
+    section: str | None = None
+    pos = 0
+    while pos < len(text):
+        char = text[pos]
+        if char == "\n" or char in _GIT_BLANK:
+            pos += 1
+        elif char in "#;":
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end
+        elif char == "[":
+            header = _GIT_SECTION.match(text, pos)
+            if header is None:
+                raise ValueError("unsupported Git section header")
+            section = header.group(1).partition(".")[0].lower()
+            pos = header.end()
+        else:
+            name = _GIT_KEY.match(text, pos)
+            if name is None or section is None:
+                raise ValueError("unsupported Git config line")
+            pos = name.end()
+            if text[pos : pos + 1] == "=":
+                value, pos = _git_value(text, pos + 1)
+                rows.append((section, name.group(1).lower(), value))
+            elif text[pos : pos + 1] in {"", "\n"}:
+                rows.append((section, name.group(1).lower(), None))
+            else:
+                raise ValueError("unsupported Git config line")
+    return rows
+
+
+def _git_findings(data: bytes) -> tuple[list[dict[str, str]], list[str]]:
+    # Unsupported Git syntax is an observation gap, never a reason to invoke Git
+    # or follow include paths.
+    codes: set[str] = set()
+    gaps: set[str] = set()
+    for group, key, value in _git_entries(data):
+        off = value is not None and value.lower() in {"", "false", "no", "off", "0"}
+        if group in {"include", "includeif"} and key == "path":
+            gaps.add("GIT_INCLUDED_CONFIG_UNOBSERVED")
+        elif (group, key) == ("extensions", "worktreeconfig") and not off:
+            gaps.add("GIT_WORKTREE_CONFIG_UNOBSERVED")
+        elif (group, key) == ("core", "hookspath"):
+            # A path, not a boolean: Git uses a directory named "off" too.
+            codes.add("GIT_HOOKS_PATH_DECLARED")
+        elif (group, key) == ("core", "fsmonitor") and not off:
+            codes.add("GIT_FSMONITOR_DECLARED")
+        elif group == "filter" and key in {"clean", "smudge", "process"} and value:
+            codes.add("GIT_FILTER_DECLARED")
+        elif (group == "pager" and not off) or (value and (group, key) in _GIT_PROGRAM_KEYS):
+            codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
+    return [_finding(".git/config", code) for code in sorted(codes)], sorted(gaps)
 
 
 def _nested_bare(root_fd: int) -> tuple[list[dict[str, str]], dict[str, Any]]:
@@ -284,15 +369,14 @@ def inspect_repository_preflight(
                 if relative.endswith(".json"):
                     findings.extend(_json_findings(relative, data))
                 elif relative == ".git/config":
-                    git_findings, includes = _git_findings(data)
+                    git_findings, git_gaps = _git_findings(data)
                     findings.extend(git_findings)
-                    if includes:
-                        gaps.append("GIT_INCLUDED_CONFIG_UNOBSERVED")
+                    gaps.extend(git_gaps)
                 else:
                     findings.append(_finding(relative, "REPOSITORY_INSTRUCTIONS_PRESENT"))
             except FileNotFoundError:
                 pass
-            except (OSError, ValueError, UnicodeError, RecursionError, configparser.Error):
+            except (OSError, ValueError, UnicodeError, RecursionError):
                 record["status"] = "UNOBSERVED"
                 gaps.append("CONFIGURATION_UNOBSERVED")
             files.append(record)

@@ -3196,7 +3196,7 @@ def _print_yeong_receipt(receipt: dict[str, Any]) -> None:
     if state == "UNOBSERVED":
         console.print(
             "[yellow]  UNOBSERVED: not enough evidence to say pass or fail "
-            "(missing, stale, or for another commit).[/yellow]"
+            "(missing, unusable, or for another commit).[/yellow]"
         )
     console.print("[dim]  Evidence only; authority stays with the host.[/dim]")
 

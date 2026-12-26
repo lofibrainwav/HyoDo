@@ -262,12 +262,14 @@ def _classify_rm(match_text: str) -> tuple[str | None, str]:
 def _classify_git_push(match_text: str) -> tuple[str | None, str]:
     """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
     force = lease = every_ref = False
-    positional: list[str] = []
+    positional: list[set[str]] = []
     options_done = False
     for raw in match_text.split()[2:]:
         token = re.split(r"[\"'`,]", raw.lstrip("\"'"), maxsplit=1)[0]
         if options_done or not token.startswith("-") or token == "-":
-            positional.append(token)
+            # A quote can end the surrounding string or, as in ma"i"n, be part of
+            # one shell word. Text alone does not say which, so read it both ways.
+            positional.append({token, re.sub(r"[\"']", "", raw)})
         elif token == "--":
             options_done = True
         elif token.startswith("--"):
@@ -281,11 +283,13 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
         elif "f" in token[1:]:  # short cluster such as -f or -fu
             force = True
     refspecs = positional[1:]  # the first positional argument is the remote
-    plus = any(spec.startswith("+") for spec in refspecs)
+    plus = any(spec.startswith("+") for specs in refspecs for spec in specs)
     if not (force or lease or plus):
         return None, "not forced"
     destinations = [
-        spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/heads/") for spec in refspecs
+        spec.lstrip("+").rsplit(":", 1)[-1].removeprefix("refs/").removeprefix("heads/")
+        for specs in refspecs
+        for spec in specs
     ]
     if every_ref or any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations):
         return LEVEL_BLOCK, "forced push to the default branch or to every ref"

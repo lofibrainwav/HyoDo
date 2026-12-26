@@ -594,3 +594,17 @@ def test_the_linear_force_push_floor_accepts_exactly_what_the_old_regex_accepted
 def test_finding_names_the_first_line_that_is_blocked(label: str, first: str, second: str) -> None:
     findings = [f for f in scan_text(f"echo a\n{first}\n{second}\n") if f.label == label]
     assert [(f.severity, f.line) for f in findings] == [("high", 2)]
+
+
+@pytest.mark.parametrize(
+    "refspec",
+    ['ma"i"n', "'main'", "HEAD:ma'i'n", 'HEAD:"main"', '"HEAD:refs/heads/"main', "HEAD:heads/main"],
+)
+def test_quotes_in_a_branch_name_do_not_hide_the_default_branch(refspec: str) -> None:
+    findings = scan_text(f"git push -f origin {refspec}\n")
+    assert [f.severity for f in findings if f.label == "git_push_force"] == ["high"]
+
+
+def test_a_quoted_feature_branch_still_only_warns() -> None:
+    findings = scan_text('git push -f origin "feature"\n')
+    assert [f.severity for f in findings if f.label == "git_push_force"] == ["medium"]

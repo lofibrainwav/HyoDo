@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -327,3 +329,77 @@ def test_decoder_recursion_failure_remains_an_observation_gap(tmp_path, monkeypa
         "BOUNDARY_EVIDENCE_UNOBSERVED" if target == "boundary.json" else "CONFIGURATION_UNOBSERVED"
     )
     assert expected in result["coverage"]["gaps"]
+
+
+@pytest.mark.parametrize(
+    ("config", "code"),
+    [
+        ("[core]\n\thooksPath = off\n", "GIT_HOOKS_PATH_DECLARED"),
+        ("[core]\n\thooksPath =\n", "GIT_HOOKS_PATH_DECLARED"),
+        ("[core] hooksPath = x\n", "GIT_HOOKS_PATH_DECLARED"),
+        ("[core]\n\tfsmonitor = false\n\t\thooksPath = x\n", "GIT_HOOKS_PATH_DECLARED"),
+        ("[core]\n\tfsmonitor\n\t\thooksPath = x\n", "GIT_HOOKS_PATH_DECLARED"),
+        ("[CORE]\r\n\tHooksPath = x # note\r\n", "GIT_HOOKS_PATH_DECLARED"),
+        ('[filter "a.b"]\n\tclean = "run ; it"\n', "GIT_FILTER_DECLARED"),
+        ("[diff.x]\n\ttextconv = off\n", "GIT_EXTERNAL_PROGRAM_DECLARED"),
+        ("[core]\n\tsshCommand = ssh -v\n", "GIT_EXTERNAL_PROGRAM_DECLARED"),
+    ],
+)
+def test_git_declarations_are_read_as_git_reads_them(
+    tmp_path: Path, config: str, code: str
+) -> None:
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    (root / ".git/config").write_bytes(config.encode())
+    result = preflight.inspect_repository_preflight(root)
+    assert code in {row["code"] for row in result["findings"]}
+    assert result["status"] == "OBSERVED"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "[core\nx = 1\n",
+        "x = 1\n",
+        '[core]\n\tx = "open\n',
+        "[core]\n\tx = \\q\n",
+        "[core]\n\tx y\n",
+        "[extensions]\n\tworktreeConfig = true\n",
+    ],
+)
+def test_git_config_that_is_not_read_in_full_is_partial(tmp_path: Path, config: str) -> None:
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    (root / ".git/config").write_text(config)
+    assert preflight.inspect_repository_preflight(root)["status"] == "PARTIAL"
+
+
+def test_git_entries_agree_with_git(tmp_path: Path) -> None:
+    pieces = [
+        "[core]", '[a "b.C"]', '[a "q\\"x"]', "[a.B]", "\n", "\n", "\n\t", "\r\n", " ", "\t\t",
+        "hooksPath", "x-1", " = ", "=", "off", "a  b ", '"', '"a # b"', "\\\n", "\\t", "\\q",
+        "#", "; note", "]", "[", "1",
+    ]  # fmt: skip
+    rng = random.Random(5)
+    path = tmp_path / "config"
+    accepted = 0
+    for _ in range(600):
+        body = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 5)))
+        text = "[core]\n" + body + "\n"
+        path.write_bytes(text.encode())
+        git = subprocess.run(
+            ["git", "config", "--file", str(path), "--list", "-z"], capture_output=True, check=False
+        )
+        try:
+            rows = preflight._git_entries(text.encode())
+        except ValueError:
+            continue  # reported as a gap, never as a clean observation
+        assert git.returncode == 0, text
+        expected = []
+        for item in git.stdout.decode().split("\0")[:-1]:
+            name, newline, value = item.partition("\n")
+            key = name.rpartition(".")[2]
+            expected.append((name.partition(".")[0], key, value if newline else None))
+        assert rows == expected, text
+        accepted += bool(rows)
+    assert accepted > 40
