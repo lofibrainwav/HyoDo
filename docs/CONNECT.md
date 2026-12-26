@@ -204,8 +204,8 @@ its indent and the plain version in `rev` can differ. An edited entry, a second
 entry, another repo, or a YAML anchor, alias or tag between the markers is refused,
 so no entry or setting of yours is replaced or left without its anchor. The `rev`
 line itself is rewritten: a comment on it is removed. A file without `repos` that
-has block text (`|` or `>`) and no newline at its end is refused, because the added
-newline could become a part of that text. It is
+ends with block text (`|` or `>`) and has no newline at its end is refused, because the
+added newline could become a part of that text. It is
 not a YAML syntax check, so an error elsewhere in the file is not reported.
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
 replaced and kept as `.bak`. `connect cursor` and `connect codex`

@@ -207,8 +207,23 @@ def _precommit_block(indent: str = "  ") -> str:
 
 _YAML_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?")
 _YAML_ITEM = re.compile(r"( *)-(?:[ \t]|$)")
+_YAML_QUOTED = re.compile(r"""\"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'(?!')""")
 #: The header of a ``|`` or ``>`` text whose value depends on the newline at its end.
-_YAML_BLOCK_TEXT = re.compile(r"(?:^|[\s:-])[|>][+0-9]*(?:[ \t]+#.*)?$")
+_YAML_BLOCK_TEXT = re.compile(
+    r"( *)(?:- +)*(?:[^\s#-][^#]*?:[ \t]+)?(?:[&!]\S*[ \t]+)*[|>][+0-9]*(?:[ \t]+#.*)?"
+)
+
+
+def _ends_in_block_text(lines: list[str]) -> bool:
+    """Whether the last lines are the text of a ``|`` or ``>`` value."""
+    lowest: int | None = None  # the smallest indent of the lines after the current one
+    for line in reversed([line.rstrip() for line in lines if line.strip()]):
+        header = _YAML_BLOCK_TEXT.fullmatch(line)
+        indent = len(line) - len(line.lstrip(" "))
+        if header is not None and (lowest is None or indent < lowest):
+            return True
+        lowest = indent if lowest is None else min(lowest, indent)
+    return False
 
 
 def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
@@ -235,13 +250,13 @@ def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
             if value and not value.startswith("#"):
                 raise ValueError("its repos value is not a block list")
             position = index + 1
-        elif value[:1] in {"'", '"'} and value[0] not in value[1:]:
+        elif value[:1] in {"'", '"'} and _YAML_QUOTED.match(value) is None:
             raise ValueError("it has a quoted value that continues on the next line")
     if position is None:
         if not keys and any(line.strip() and line.startswith(" ") for line in lines):
             raise ValueError("it is not one plain YAML block mapping")
         open_end = bool(lines) and not lines[-1].endswith(("\n", "\r"))
-        if open_end and any(_YAML_BLOCK_TEXT.search(line.rstrip()) for line in lines):
+        if open_end and _ends_in_block_text(lines):
             # The new key needs a newline before it, and the text could gain it.
             raise ValueError("it has block text and no newline at the end of the file")
         return None, "  "

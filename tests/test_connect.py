@@ -1121,6 +1121,31 @@ def test_block_text_without_a_final_newline_is_not_changed(header: str) -> None:
     assert connect_mod.build_precommit_config("exclude: ^vendor/").startswith("exclude: ^vendor/\n")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "exclude: ^vendor/  # a |",
+        "# note: |",
+        "exclude: |\n  ^vendor/\nfail_fast: true",
+        "exclude: |-\n  ^vendor/",
+        "exclude: 'a |'",
+        'exclude: "a\\"b"',
+        "exclude: 'it''s'",
+    ],
+)
+def test_other_files_without_a_final_newline_keep_their_values(text: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    merged = yaml.safe_load(connect_mod.build_precommit_config(text))
+    merged.pop("repos")
+    assert merged == (yaml.safe_load(text) or {})
+
+
+@pytest.mark.parametrize("value", ['"a\\"\n  b"', "'it''s\n  b'", '"a\n  b"'])
+def test_a_quoted_value_that_spans_lines_is_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="next line"):
+        connect_mod.build_precommit_config(f"exclude: {value}\n")
+
+
 @pytest.mark.parametrize("rev", ["&v v4.24.3", "*v", "!!str v1", ">-", "{a: 1}", "'v1"])
 def test_a_rev_that_is_not_a_plain_version_is_refused(rev: str) -> None:
     """Another entry can use the anchor, so replacing the line would break the file."""
