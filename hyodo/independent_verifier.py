@@ -62,6 +62,20 @@ def _status_without_repository_programs(root: Path) -> str | None:
     configured but unused global filter does not block an unrelated checkout.
     This does not establish isolation from concurrent changes by another actor.
     """
+    # Comparing HEAD with the index reads no work file and runs no filter, so a
+    # staged change is known even where the rest of the state stays unobserved.
+    staged_change = _git(
+        root,
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--ignore-submodules=none",
+        "HEAD",
+        "--",
+    )
+    if staged_change is None or staged_change:
+        return staged_change
     config = _git(
         root,
         "config",
@@ -108,20 +122,7 @@ def _status_without_repository_programs(root: Path) -> str | None:
             return None
         if any(fields[index] in filters for index in range(2, len(fields), 3)):
             return None
-    # Status ignores submodules here, so a staged submodule removal needs its own
-    # check. Comparing HEAD with the index reads no file and runs no filter.
-    changed = _git(
-        root,
-        "diff-index",
-        "--cached",
-        "--name-only",
-        "-z",
-        "--ignore-submodules=none",
-        "HEAD",
-        "--",
-    )
-    status = _git(root, "status", "--porcelain", "--ignore-submodules=all")
-    return None if changed is None or status is None else changed + status
+    return _git(root, "status", "--porcelain", "--ignore-submodules=all")
 
 
 def observe_candidate(root: Path) -> dict[str, Any]:

@@ -227,6 +227,8 @@ def test_gitlink_is_unobserved_without_entering_submodule(tmp_path: Path) -> Non
         ],
         check=True,
     )
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "add entry"], check=True)
     assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
 
 
@@ -258,5 +260,11 @@ def test_a_staged_submodule_removal_is_dirty(tmp_path: Path) -> None:
     git("config", "diff.ignoreSubmodules", "all")
     git("rm", "-q", "--cached", "sub")
     assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+    head = git("rev-parse", "HEAD")
     git("commit", "-qm", "remove it")
     assert observe_candidate(tmp_path)["worktree"] == "CLEAN"
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},one")
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},two")
+    git("commit", "-qm", "two entries")
+    git("rm", "-q", "--cached", "one")
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
