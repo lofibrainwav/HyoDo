@@ -6,6 +6,7 @@ authorize, or turn a missing observation into a pass.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from collections.abc import Mapping
@@ -30,10 +31,8 @@ def _git(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
             check=False,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            input=input_text,
+            # Bytes, because text mode would change a carriage return in a file name.
+            input=None if input_text is None else os.fsencode(input_text),
             timeout=5,
             env=clean_git_env(),
         )
@@ -41,7 +40,7 @@ def _git(
         return None
     if result.returncode == 1 and empty_exit_one:
         return ""
-    return result.stdout.strip() if result.returncode == 0 else None
+    return os.fsdecode(result.stdout).strip() if result.returncode == 0 else None
 
 
 def _contains_forbidden_input(value: Any) -> bool:

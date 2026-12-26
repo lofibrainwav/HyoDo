@@ -268,3 +268,20 @@ def test_a_staged_submodule_removal_is_dirty(tmp_path: Path) -> None:
     git("commit", "-qm", "two entries")
     git("rm", "-q", "--cached", "one")
     assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+
+
+def test_active_filter_is_found_for_a_name_with_a_carriage_return(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+    path = tmp_path / "a\rb.bin"
+    path.write_text("tracked")
+    subprocess.run([*git, "add", "--", path.name], check=True)
+    subprocess.run([*git, "commit", "-qm", "add"], check=True)
+    subprocess.run([*git, "config", "filter.canary.clean", "never-run-this"], check=True)
+    (tmp_path / ".git/info/attributes").write_text("*.bin filter=canary\n")
+    path.write_text("changed bytes")
+    assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
