@@ -38,9 +38,10 @@ EXCLUDED_DIRS = frozenset(
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
 _GIT_BLANK = " \t\r"
 _GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
-_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"(?:[^"\\\n]|\\[^\n])*")?\]')
+_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\[^\n])*)")?\]')
 _GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
-_GIT_PROGRAM_KEYS = frozenset(
+_GIT_FILTER_KEYS = frozenset({("filter", "clean"), ("filter", "smudge"), ("filter", "process")})
+_GIT_PLAIN_PROGRAM_KEYS = frozenset(
     {
         ("core", "askpass"),
         ("core", "editor"),
@@ -48,12 +49,18 @@ _GIT_PROGRAM_KEYS = frozenset(
         ("core", "pager"),
         ("core", "sshcommand"),
         ("credential", "helper"),
-        ("diff", "command"),
         ("diff", "external"),
+        ("gpg", "program"),
+        ("sequence", "editor"),
+    }
+)
+_GIT_NAMED_PROGRAM_KEYS = frozenset(
+    {
+        ("credential", "helper"),
+        ("diff", "command"),
         ("diff", "textconv"),
         ("gpg", "program"),
         ("merge", "driver"),
-        ("sequence", "editor"),
     }
 )
 _DIGEST = re.compile(r"[a-f0-9]{64}\Z")
@@ -133,8 +140,8 @@ def _git_value(text: str, pos: int) -> tuple[str, int]:
     return "".join(out[:kept]), pos + 1
 
 
-def _git_entries(data: bytes) -> list[tuple[str, str, str | None]]:
-    """``(section, key, value)`` rows of a Git config file; ``None`` is a bare key.
+def _git_entries(data: bytes) -> list[tuple[str, str | None, str, str | None]]:
+    """``(section, subsection, key, value)`` rows; the value ``None`` is a bare key.
 
     This follows Git's own grammar. An INI parser reads an indented key as part of
     the value above it and drops a key written after ``[section]``, so it can miss
@@ -143,8 +150,9 @@ def _git_entries(data: bytes) -> list[tuple[str, str, str | None]]:
     text = data.decode("utf-8-sig").replace("\r\n", "\n")
     if "\0" in text:
         raise ValueError("NUL in Git config")
-    rows: list[tuple[str, str, str | None]] = []
+    rows: list[tuple[str, str | None, str, str | None]] = []
     section: str | None = None
+    sub: str | None = None
     pos = 0
     while pos < len(text):
         char = text[pos]
@@ -157,7 +165,11 @@ def _git_entries(data: bytes) -> list[tuple[str, str, str | None]]:
             header = _GIT_SECTION.match(text, pos)
             if header is None:
                 raise ValueError("unsupported Git section header")
-            section = header.group(1).partition(".")[0].lower()
+            section, dot, old_style = header.group(1).lower().partition(".")
+            sub = old_style if dot else None
+            if header.group(2) is not None:
+                quoted_name = re.sub(r"\\(.)", r"\1", header.group(2))
+                sub = quoted_name if sub is None else f"{sub}.{quoted_name}"
             pos = header.end()
         else:
             name = _GIT_KEY.match(text, pos)
@@ -166,9 +178,9 @@ def _git_entries(data: bytes) -> list[tuple[str, str, str | None]]:
             pos = name.end()
             if text[pos : pos + 1] == "=":
                 value, pos = _git_value(text, pos + 1)
-                rows.append((section, name.group(1).lower(), value))
+                rows.append((section, sub, name.group(1).lower(), value))
             elif text[pos : pos + 1] in {"", "\n"}:
-                rows.append((section, name.group(1).lower(), None))
+                rows.append((section, sub, name.group(1).lower(), None))
             else:
                 raise ValueError("unsupported Git config line")
     return rows
@@ -179,20 +191,24 @@ def _git_findings(data: bytes) -> tuple[list[dict[str, str]], list[str]]:
     # or follow include paths.
     codes: set[str] = set()
     gaps: set[str] = set()
-    for group, key, value in _git_entries(data):
+    for group, sub, key, value in _git_entries(data):
         off = value is not None and value.lower() in {"", "false", "no", "off", "0"}
-        if group in {"include", "includeif"} and key == "path":
+        # Git ignores core.hooksPath under [core "x"], and filter.clean without a name.
+        plain, named = (group, key) if sub is None else None, (group, key) if sub else None
+        if plain == ("include", "path") or named == ("includeif", "path"):
             gaps.add("GIT_INCLUDED_CONFIG_UNOBSERVED")
-        elif (group, key) == ("extensions", "worktreeconfig") and not off:
+        elif plain == ("extensions", "worktreeconfig") and not off:
             gaps.add("GIT_WORKTREE_CONFIG_UNOBSERVED")
-        elif (group, key) == ("core", "hookspath"):
+        elif plain == ("core", "hookspath"):
             # A path, not a boolean: Git uses a directory named "off" too.
             codes.add("GIT_HOOKS_PATH_DECLARED")
-        elif (group, key) == ("core", "fsmonitor") and not off:
+        elif plain == ("core", "fsmonitor") and not off:
             codes.add("GIT_FSMONITOR_DECLARED")
-        elif group == "filter" and key in {"clean", "smudge", "process"} and value:
+        elif named in _GIT_FILTER_KEYS and value:
             codes.add("GIT_FILTER_DECLARED")
-        elif (group == "pager" and not off) or (value and (group, key) in _GIT_PROGRAM_KEYS):
+        elif (group == "pager" and sub is None and not off) or (
+            value and (plain in _GIT_PLAIN_PROGRAM_KEYS or named in _GIT_NAMED_PROGRAM_KEYS)
+        ):
             codes.add("GIT_EXTERNAL_PROGRAM_DECLARED")
     return [_finding(".git/config", code) for code in sorted(codes)], sorted(gaps)
 

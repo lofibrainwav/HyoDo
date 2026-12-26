@@ -608,3 +608,19 @@ def test_quotes_in_a_branch_name_do_not_hide_the_default_branch(refspec: str) ->
 def test_a_quoted_feature_branch_still_only_warns() -> None:
     findings = scan_text('git push -f origin "feature"\n')
     assert [f.severity for f in findings if f.label == "git_push_force"] == ["medium"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git push "--force" origin feature',
+        'git push "--force-with-lease" origin feature',
+        "git push '--force-with-lease=feature:abc' origin feature",
+        'git push --fo"rc"e origin feature',
+        'git push -"f" origin main',
+        'git push --mir"ror" -f origin',
+    ],
+)
+def test_quotes_in_a_push_option_do_not_hide_it(command: str) -> None:
+    findings = [f for f in scan_text(command + "\n") if f.label == "git_push_force"]
+    assert [f.severity for f in findings] == ["high"]

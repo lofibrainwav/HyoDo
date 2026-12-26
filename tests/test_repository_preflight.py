@@ -398,8 +398,42 @@ def test_git_entries_agree_with_git(tmp_path: Path) -> None:
         expected = []
         for item in git.stdout.decode().split("\0")[:-1]:
             name, newline, value = item.partition("\n")
-            key = name.rpartition(".")[2]
-            expected.append((name.partition(".")[0], key, value if newline else None))
-        assert rows == expected, text
+            expected.append((name, value if newline else None))
+        named = [(".".join(p for p in row[:3] if p is not None), row[3]) for row in rows]
+        assert named == expected, text
         accepted += bool(rows)
     assert accepted > 40
+
+
+@pytest.mark.parametrize(
+    ("name", "effective"),
+    [
+        ("core.hooksPath", True),
+        ("core.x.hooksPath", False),
+        ("core.x.sshCommand", False),
+        ("core.x.fsmonitor", False),
+        ("filter.clean", False),
+        ("filter.x.clean", True),
+        ("diff.external", True),
+        ("diff.x.external", False),
+        ("diff.command", False),
+        ("diff.x.command", True),
+        ("merge.driver", False),
+        ("merge.x.driver", True),
+        ("gpg.program", True),
+        ("gpg.ssh.program", True),
+        ("credential.helper", True),
+        ("credential.https://example.com.helper", True),
+        ("pager.log", True),
+        ("sequence.x.editor", False),
+    ],
+)
+def test_only_settings_that_git_uses_are_declared(
+    tmp_path: Path, name: str, effective: bool
+) -> None:
+    root = tmp_path.resolve()
+    (root / ".git").mkdir()
+    config = root / ".git/config"
+    subprocess.run(["git", "config", "--file", str(config), name, "run-it"], check=True)
+    findings = preflight.inspect_repository_preflight(root)["findings"]
+    assert bool([row for row in findings if row["path"] == ".git/config"]) is effective

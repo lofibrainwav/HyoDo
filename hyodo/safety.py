@@ -259,17 +259,25 @@ def _classify_rm(match_text: str) -> tuple[str | None, str]:
     return _rm_target_level(match_text.split()[-1])
 
 
+_LONG_FORCE_FLAGS = frozenset({"--force", "--force-with-lease", "--force-if-includes"})
+
+
 def _classify_git_push(match_text: str) -> tuple[str | None, str]:
     """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
-    force = lease = every_ref = False
+    force = lease = long_force = every_ref = False
     positional: list[set[str]] = []
     options_done = False
     for raw in match_text.split()[2:]:
+        # A quote can end the surrounding string or, as in ma"i"n, be part of one
+        # shell word. Text alone does not say which, so read it both ways.
         token = re.split(r"[\"'`,]", raw.lstrip("\"'"), maxsplit=1)[0]
+        joined = re.sub(r"[\"']", "", raw)
+        if joined.split("=", 1)[0] in _LONG_FORCE_FLAGS:
+            long_force = True
+        if joined.startswith("-") and not options_done:
+            token = joined.rstrip(",`")
         if options_done or not token.startswith("-") or token == "-":
-            # A quote can end the surrounding string or, as in ma"i"n, be part of
-            # one shell word. Text alone does not say which, so read it both ways.
-            positional.append({token, re.sub(r"[\"']", "", raw)})
+            positional.append({token, joined})
         elif token == "--":
             options_done = True
         elif token.startswith("--"):
@@ -282,6 +290,8 @@ def _classify_git_push(match_text: str) -> tuple[str | None, str]:
                 every_ref = True
         elif "f" in token[1:]:  # short cluster such as -f or -fu
             force = True
+    if long_force:
+        return LEVEL_BLOCK, "long force flag"
     refspecs = positional[1:]  # the first positional argument is the remote
     plus = any(spec.startswith("+") for specs in refspecs for spec in specs)
     if not (force or lease or plus):
