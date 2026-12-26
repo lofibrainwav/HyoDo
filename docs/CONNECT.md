@@ -39,7 +39,7 @@ to one of these two commands:
   `--hook codex`). This never returns a host permission response.
 - To answer the host before an action:
   `hyodo policy check --stdin --hook cursor --native-response --json` (or
-  `--hook codex`). Only `policy check` has `--native-response`.
+  `--hook codex`). `event record` ignores `--native-response`.
 
 Serialization is verified by fixtures; live host enforcement remains
 `UNOBSERVED` until a real callback receipt is captured. The Codex canary
