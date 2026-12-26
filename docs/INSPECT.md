@@ -246,8 +246,11 @@ contents, commands, environment values, and configuration values are never
 included. Instruction files are data, not instructions for the scanner.
 
 Files are opened relative to a pinned root descriptor without following links,
-limited to regular files of at most 256 KiB. Local Git configuration uses a
-conservative INI subset; includes are never followed. Unsupported syntax,
+limited to regular files of at most 256 KiB. Local Git configuration is read with
+Git's own line grammar; includes and `config.worktree` are never followed. Findings
+cover hooks paths, fsmonitor, filters, pagers, editors, credential helpers, SSH
+commands, and diff, merge and signing programs, not every Git setting that can run
+a program. Unsupported syntax,
 unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
 explicit observation gaps. Global/system Git configuration and host settings are
 outside this scope. This command is not a complete project or machine scanner.
@@ -262,6 +265,8 @@ Exit 0 means the documented bounded scope was observed, not that a project is
 safe. Exit 2 means observation gaps. Findings alone are advisory. Exit 1 rejects
 incompatible invocation options. Preflight does not accept `--ignore`,
 `--remote-inventory`, or a nondefault `--root`; `<path>` is the observation root.
+Preflight needs POSIX file functions that Python does not offer on Windows, so
+there the whole command exits 2 without a report.
 
 ### Host boundary receipts
 

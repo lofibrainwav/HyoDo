@@ -145,7 +145,9 @@ The level never changes the exit code. The exit codes are:
   cannot ask the repository, so a short `-f` or `+refspec` push is ALWAYS BLOCK
   only when it names `main`, `master` or `trunk`; otherwise it is WARN. A long
   `--force` flag is ALWAYS BLOCK on any branch, as it was before the two-level
-  check.
+  check. Quotes inside a branch name are read (`ma"i"n`), but backslashes,
+  variables, aliases and command substitutions are not expanded, so a branch
+  written that way is not recognized.
 - **Generic assignment matching can false-positive on fixtures.** An
   `api_key = "........"`-shaped literal (8+ chars) generally trips
   `generic_api_key_assignment`, including test fixtures and mocks. The scanner

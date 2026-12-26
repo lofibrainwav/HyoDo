@@ -92,10 +92,12 @@ hyodo score -t 0.9 -g 0.9 -b 0.9 -i 0.9 -c 0.9 \
   `eternity` lens (`emit_lens_evidence`, the same rules as
   `hyodo lens-evidence emit`). No new scoring policy: it adds nothing to F,
   S, TOTAL, the band, or the exit code, and `--partial` never fills it.
-- Missing or stale evidence is `UNOBSERVED`, never a pass: an unreadable file,
-  a file that is not a dashboard evidence envelope, evidence for another
+- Missing or unusable evidence is `UNOBSERVED`, never a pass: an unreadable
+  file, a file that is not a dashboard evidence envelope, evidence for another
   commit, a dirty tree, or a history append that did not execute a gate. Such a
   run still exits 0 because the five-input signal is unchanged.
+- HyoDo does not judge the age of the evidence. Old evidence for the same commit
+  can be `OBSERVED`, so check `measured_at` yourself.
 - An invalid `--subject-sha`, or one flag without the other, exits 2.
 - With `--from-check --json` the receipt appears under `yeong_evidence`
   (the existing `eternity` key keeps its legacy harmony meaning).
