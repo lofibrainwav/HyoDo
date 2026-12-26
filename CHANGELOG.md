@@ -5,26 +5,40 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.25.0] - 2026-12-26
+## [5.0.0] - 2026-12-26
 
 Adds dangerous-command coverage to `hyodo safe`, merge receipts, and
 artifact-bound verification evidence. None of them grants approval or runs
 an agent.
 
-**Before you upgrade:**
+This is a major release because it changes exit codes and results that 4.24.3
+documented or returned. A script that relies on them can read a denial as
+success.
 
+**Breaking changes. Read these before you upgrade:**
+
+- `hyodo policy check --stdin --hook cursor --native-response --json` now exits 0
+  when it writes a valid response, including a denial. 4.24.3 exited 1 for
+  `DENY`, 2 for `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response
+  was delivered, not that the action is allowed. If a script reads this exit
+  code, read the `permission` field instead. Without `--native-response` and
+  `--shadow`, the exit code for each decision is unchanged.
+- `hyodo policy check --shadow` now exits 0 also when it cannot read the input.
+  4.24.3 exited 2 for invalid JSON, with and without `--hook`. Shadow mode never
+  blocks, so do not use its exit code as a check.
+- An `ASK` decision is now `deny` instead of `ask` in Cursor `preToolUse` native
+  responses.
+- `map_codex_permission_response` now raises `ValueError` if `updated_input` is
+  given for a decision other than `ALLOW`. 4.24.3 returned a denial that carried
+  the changed input.
+- The independent verifier now reports the worktree as `UNOBSERVED` if a tracked
+  file uses an executable Git filter, such as Git LFS, or if the repository has
+  a submodule. 4.24.3 ran Git status there and could report a pass. The
+  `verification` key in its evidence now has a defined format, and the
+  `verification_summary` key is reserved.
 - `hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report,
   such as `git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.
   Commands that 4.24.3 blocked are still blocked.
-- `hyodo policy check --hook cursor --native-response --json` now exits 0 when
-  it writes a valid response, including a denial. 4.24.3 exited 1 for `DENY`, 2
-  for `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response was
-  delivered, not that the action is allowed. If a script reads this exit code,
-  read the `permission` field instead. The exit codes without
-  `--native-response` are unchanged.
-- The independent verifier now reports the worktree as `UNOBSERVED` if a tracked
-  file uses an executable Git filter, such as Git LFS, or if the repository has
-  a submodule. 4.24.3 ran Git status there and could report a pass.
 
 ### Added
 
@@ -37,9 +51,9 @@ an agent.
   [merge receipts](docs/MERGE_RECEIPT.md) (#737, #739).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
   evidence beside the five-input score. The score and its exit code do not
-  change. If the evidence file is missing, unreadable, or
-  stale, Eternity is `UNOBSERVED`. If one option is missing or the SHA is not a
-  full commit or artifact SHA, the command exits 2 (#738).
+  change. If the evidence file is missing, unreadable, or stale, Eternity is
+  `UNOBSERVED`. If one option is missing or the SHA is not a full commit or
+  artifact SHA, the command exits 2 (#738).
 - `hyodo inspect --preflight` observes known repository configuration without
   writing files, running Git, or invoking hooks (#747).
 - Optional artifact-bound check results for the independent verifier. A pass
@@ -47,13 +61,14 @@ an agent.
 
 ### Fixed
 
-- `hyodo policy check --hook cursor --native-response --json` exits 0 whenever
-  it writes a valid response. The inspected Cursor 3.32.25 code treats exit 1
+- `hyodo policy check --stdin --hook cursor --native-response --json` exits 0
+  whenever it writes a valid response. The inspected Cursor 3.32.25 code treats exit 1
   and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
   could therefore let the action run. This was read from the code, not observed
   on a running host. 4.24.0 made the same correction for Codex (#747).
-- `hyodo policy check --shadow` exits 0 also when it cannot read the input.
-  4.24.3 exited 2 for invalid JSON, with and without `--hook` (#747).
+- `hyodo policy check --shadow` no longer exits 2 when it cannot read the input
+  (#747).
+- A Codex native response cannot carry `updatedInput` with a denial (#747).
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
 - Codex and Cursor native responses in `--shadow` mode return a message without
@@ -68,7 +83,7 @@ an agent.
 
 ### Evidence
 
-- See [the release receipt](docs/releases/4.25.0.md) for measured publication
+- See [the release receipt](docs/releases/5.0.0.md) for measured publication
   and install evidence. Steps that nobody has measured stay `UNOBSERVED`.
 
 ## [4.24.3] - 2026-12-06

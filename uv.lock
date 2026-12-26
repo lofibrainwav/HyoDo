@@ -1296,7 +1296,7 @@ wheels = [
 
 [[package]]
 name = "hyodo"
-version = "4.25.0"
+version = "5.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },

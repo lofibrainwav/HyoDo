@@ -14,8 +14,8 @@ readback; see the [4.24.3 receipt](docs/releases/4.24.3.md). The official
 ## Current release
 
 HyoDo 4.24.3 is the latest published release.
-HyoDo 4.25.0 is the current release target recorded by VERSION, not yet
-published. See the [release receipt](docs/releases/4.25.0.md).
+HyoDo 5.0.0 is the current release target recorded by VERSION, not yet
+published. See the [release receipt](docs/releases/5.0.0.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -47,7 +47,11 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 4.25.0 (release target)
+### 5.0.0 (release target)
+
+Make every valid Cursor native response exit 0, so that Cursor reads the decision
+instead of a hook failure (#747). This changes documented exit codes, so it is a
+major release.
 
 Add coverage to the dangerous-command check without weakening an existing block
 (#739, #740), add merge receipts with a read-only planner (#737), and bind
