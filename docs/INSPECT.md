@@ -75,7 +75,7 @@ whole file's bytes. `mtime` is ISO-8601 UTC with a `+00:00` offset. `path`
 is always the entry's own lexical location relative to `--root` — a
 symlink is reported under its own name, never silently under whatever it
 points at. `symlink_target` is `null` for a regular file; for a same-root
-symlink to a file it is that target's own path (relative to `--root`), so
+symlink to a file it is the `path` of that target's own entry, so
 a symlink and the file it points at appear as two distinct `files` entries
 sharing one digest rather than one entry hiding the other.
 
@@ -240,7 +240,8 @@ There is no `ASK`/exit-3 case: `hyodo inspect` never calls `evaluate_policy`.
 Two runs with the same options over an unchanged tree produce identical manifests except
 `generated_at`. The two manifests that the runs write do not count as a change.
 On a disk such as exFAT, macOS can add `._` files beside the manifests. These are other
-files, so they count as a change.
+files, so they count as a change. The first run also creates `.hyodo`, so a link that leads to
+or through that folder can have another result in the next run.
 
 ## Backward compatibility
 

@@ -221,3 +221,29 @@ def test_a_link_is_judged_by_the_folder_and_not_by_its_spelling(tmp_path: Path) 
     else:
         names = ("out0", "out1", "file", "folder")
         assert reasons == dict.fromkeys(names, "symlink_outside_root")
+
+
+def test_another_spelling_of_the_root_keeps_paths_and_ignore_rules(tmp_path: Path) -> None:
+    root = tmp_path / "Root"
+    (root / "sub").mkdir(parents=True)
+    (root / "sub/b.txt").write_text("b\n")
+    (root / "a.txt").write_text("a\n")
+    (root / "link").symlink_to("A.TXT")
+    spellings = [root, tmp_path / "Root" / "sub" / ".."]
+    if (tmp_path / "ROOT").exists():  # the disk ignores case
+        spellings.append(tmp_path / "ROOT")
+    seen = []
+    for spelling in spellings:
+        args = ["inspect", str(spelling), "--root", str(root), "--ignore", "sub/*"]
+        assert runner.invoke(app, args).exit_code == 0
+        made = _manifest(root)
+        made.pop("generated_at")
+        seen.append(made)
+    assert all(made == seen[0] for made in seen)
+    rows = {row["path"]: row for row in seen[0]["files"]}
+    assert rows["sub/b.txt"]["ignored"] is True
+    if len(spellings) == 3:
+        args = ["inspect", str(root / "SUB"), "--root", str(root), "--ignore", "sub/*"]
+        assert runner.invoke(app, args).exit_code == 0
+        assert (_manifest(root)["root"], _manifest(root)["coverage"]) == ("sub", [0, 0])
+        assert (seen[0]["coverage"], rows["link"]["symlink_target"]) == ([2, 2], "a.txt")

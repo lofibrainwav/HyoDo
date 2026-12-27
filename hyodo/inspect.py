@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import stat
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -256,6 +257,12 @@ def run_inspect(
 
     base_root = Path(root) if root is not None else Path.cwd()
     root_abs = base_root.absolute()
+    # The caller can spell *path* in another way than the disk or *root* does, for example in
+    # other case. The report and the ignore rules use one spelling: *root*, then the names as
+    # the folders list them.
+    inside = _below(target.absolute(), root_abs)
+    if inside is not None:
+        target = root_abs / _as_listed(inside, root_abs)
 
     remote_rows: list[dict[str, Any]] = []
     for inv_path in remote_inventory_paths or []:
@@ -313,8 +320,10 @@ def run_inspect(
 
         symlink_target_display: str | None = None
         if entry.is_symlink() and symlink_resolved is not None:
-            inside = _below(symlink_resolved, root_abs)
-            symlink_target_display = (inside or symlink_resolved).as_posix()
+            target_inside = _below(symlink_resolved, root_abs)
+            symlink_target_display = (
+                symlink_resolved if target_inside is None else _as_listed(target_inside, root_abs)
+            ).as_posix()
 
         try:
             data, info = _read_regular_file(entry)
@@ -495,6 +504,34 @@ def _is_output(entry: Path, outputs: tuple[Path, ...]) -> bool:
         and _same_file(place.parent.parent, output.parent.parent)
         for output in outputs
     )
+
+
+def _as_listed(inside: Path, root_abs: Path) -> Path:
+    """Return *inside*, a path below *root_abs*, with each name as its folder lists it.
+
+    A caller, or the text of a link, can spell a name in other case or in another Unicode form.
+    """
+    listed = Path()
+    for name in inside.parts:
+        folder = root_abs / listed
+        try:
+            names = os.listdir(folder)
+            if name not in names:
+                wanted = os.lstat(folder / name)
+                name = next(
+                    other
+                    for other in sorted(names)
+                    if _loose(other) == _loose(name)
+                    and os.path.samestat(os.lstat(folder / other), wanted)
+                )
+        except (OSError, StopIteration):
+            pass  # keep the name as it was given
+        listed /= name
+    return listed
+
+
+def _loose(name: str) -> str:
+    return unicodedata.normalize("NFD", name).casefold()
 
 
 def _same_file(first: str | Path, second: Path) -> bool:
