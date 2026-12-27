@@ -252,8 +252,9 @@ def validation_errors(tmp_path: Path) -> None:
     NOTES,
     "A line in `.hyodo/agent-events.jsonl` that cannot be read, or that has no valid `run_id`, "
     "now makes the step count unknown.",
-    "With `max_steps`, the decision is then `UNOBSERVED`, unless another rule already denies the "
-    "action.",
+    "With `max_steps`, the decision is then `UNOBSERVED`, unless `allowed_tools` or "
+    "`blocked_path_globs` denies the action.",
+    "Rules that come after the step count, such as those for web methods, are then not reached.",
     "At trust level 2 and higher, so is the decision for an action that needs `ASK` at level 1.",
     "If each line is still a JSON object, `hyodo event record --policy` adds its row with this "
     "decision and exits 2.",
@@ -264,7 +265,19 @@ def damaged_ledger(tmp_path: Path) -> None:
     ledger = tmp_path / ".hyodo/agent-events.jsonl"
     _policy(tmp_path, 'allowed_tools = ["Read"]\nmax_steps = 5')
     _write(ledger, "{\n")
-    assert _hyodo("policy", "check", "--file", path, "--root", tmp_path).exit_code == 1
+    check = ["policy", "check", "--file", path, "--root", tmp_path]
+    assert _hyodo(*check).exit_code == 1
+    _policy(tmp_path, 'blocked_path_globs = ["secret*"]\nmax_steps = 5')
+    tool = {**EVENT["tool"], "paths": ["secret.txt"]}
+    _write(path, json.dumps({**EVENT, "tool": tool}))
+    assert _hyodo(*check).exit_code == 1
+    web = "[web]\nallow_non_get = false"
+    tool = {"name": "WebFetch", "method": "POST", "urls": [{"domain": "example.com"}]}
+    _write(path, json.dumps({**EVENT, "tool": tool}))
+    for limit, code in (("", 1), ("max_steps = 5\n", 2)):
+        _policy(tmp_path, f"{limit}{web}")
+        assert _hyodo(*check).exit_code == code
+    _write(path, json.dumps(EVENT))
     for lines in (
         'allowed_tools = ["Bash"]\nmax_steps = 5',
         'ask_tools = ["Bash"]\n[trust]\nmax_level = 2',
@@ -595,6 +608,8 @@ def precommit_file(tmp_path: Path) -> None:
     refused = [
         "repos:\n- repo: *missing\n  hooks: []\n",
         "a: !unknown b\nrepos:\n",
+        "repos:\n" + marked.partition("\n")[2].replace("v4.24.3", "v4.24.3 # \x07"),
+        marked.replace("v4.24.3", "v4.24.3 # \x07") + "- repo: local\n  hooks: []\n",
         "a: !!int ''\nrepos:\n",
         "repos:\n- repo: local\n  hooks: []\n!!str repos:\n- repo: meta\n  hooks: []\n",
         "? [a]\n: b\nrepos:\n",
@@ -667,6 +682,9 @@ CODEX_BLOCK = "# hyodo:mcp:begin"
     NOTES,
     "`hyodo connect --write` and `hyodo mcp config --write` no longer replace an earlier backup.",
     "If `.bak` exists with other content, the new backup is `.bak.1`, then `.bak.2`.",
+    "Only the owner can read a new backup.",
+    "`hyodo connect --write` now also makes one before it changes a file that was edited after "
+    "HyoDo wrote it.",
 )
 @claim(
     "docs/ONBOARDING.md",
@@ -720,20 +738,28 @@ def mcp_config_backups(tmp_path: Path) -> None:
             (tmp_path / ".hyodo/connect.json").unlink(missing_ok=True)
             assert _hyodo(*command).exit_code == 0
             assert saved.read_text() == "an earlier backup"
-            assert saved.with_name(f"{saved.name}.{number}").read_text() == text
+            made = saved.with_name(f"{saved.name}.{number}")
+            assert (made.read_text(), made.stat().st_mode & 0o777) == (text, 0o600)
         assert not saved.with_name(f"{saved.name}.3").exists()
 
 
 @claim(
     "docs/CONNECT.md",
-    "Every file HyoDo did not create itself gets a `.bak` alongside it on its first write.",
+    "Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak` "
+    "alongside it, which only the owner can read.",
+    "If it is not as HyoDo last wrote it, it is kept as a backup.",
     "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
     "`.bak.1`, then `.bak.2`.",
     "Everything HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) "
     "keeps its value.",
     "If another hook is in the same group as the HyoDo hook, it stays there with its matcher, and "
     "the HyoDo hook moves to its own group.",
-    "The HyoDo hook itself is written new, so changes to it are lost.",
+    "Every copy of it is replaced by one new hook for all tools, so a changed matcher or timeout is "
+    "lost.",
+    "If the command has other options, such as `--root /other`, HyoDo did not write it: `connect "
+    "claude-code` exits 2 and changes nothing.",
+    "A command that starts in another way, such as a full path or a wrapper, counts as another hook.",
+    "It stays, and also blocks in shadow mode if it did before.",
     "In a JSON file the keys are sorted and the layout is new.",
     "Running `--write` twice with no other change makes no further edits to these files; only the "
     "`written_at` time in `.hyodo/connect.json` changes.",
@@ -743,6 +769,9 @@ def mcp_config_backups(tmp_path: Path) -> None:
     "`hyodo connect claude-code` now keeps another hook that is in the same group as the HyoDo "
     "hook.",
     "The HyoDo hook then moves to its own group.",
+    "All copies of the HyoDo hook are replaced by one.",
+    "It exits 2 if the command of a HyoDo hook has other options than HyoDo writes, such as "
+    "`--root /other`.",
 )
 def connect_writes(tmp_path: Path) -> None:
     shared = tmp_path / "shared"
@@ -760,6 +789,29 @@ def connect_writes(tmp_path: Path) -> None:
             assert _hyodo(*write).exit_code == 0
             hooks = json.loads(path.read_text())["hooks"]
             assert hooks[name] == [{"matcher": "Bash", "hooks": [mine, mine]}, *made["hooks"][name]]
+    pre = made["hooks"]["PreToolUse"][0]["hooks"][0]
+    full = {**pre, "command": "/opt/bin/" + pre["command"]}
+    groups = [{"matcher": "Bash", "hooks": [pre, full]}, {"matcher": "Write", "hooks": [pre]}]
+    _write(path, json.dumps({"hooks": {"PreToolUse": groups}}))
+    assert _hyodo(*write, "--shadow").exit_code == 0
+    kept, own = json.loads(path.read_text())["hooks"]["PreToolUse"]
+    assert kept == {"matcher": "Bash", "hooks": [full]}
+    (hook,) = own["hooks"]
+    assert (own["matcher"], hook["command"]) == ("*", pre["command"] + " --shadow")
+    other = {**pre, "command": pre["command"] + " --root /other"}
+    text = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [pre, other]}]}})
+    _write(path, text)
+    before = _files(shared)
+    assert _hyodo(*write).exit_code == 2
+    assert _files(shared) == before
+
+    flow = ["connect", "github-actions", "--root", shared, "--write", "--yes"]
+    path = shared / ".github/workflows/hyodo.yml"
+    assert _hyodo(*flow).exit_code == 0
+    for number, name in enumerate(("hyodo.yml.bak", "hyodo.yml.bak.1")):
+        _write(path, f"edit: {number}\n")
+        assert _hyodo(*flow).exit_code == 0
+        assert path.with_name(name).read_text() == f"edit: {number}\n"
 
     text = '{"z": [1.5, null], "a": {"é": true}, "hooks": {"Stop": [{"hooks": []}]}}'
     path = _write(tmp_path / ".claude/settings.json", text)
@@ -796,7 +848,8 @@ def connect_writes(tmp_path: Path) -> None:
     "docs/INSPECT.md",
     "It writes only its two manifest files under `.hyodo/`, and each run writes them again in "
     "place, so their access rules stay.",
-    "It never reads them as input, also if they are inside the inspected directory.",
+    "It never reads them as input, also if they are inside the inspected directory, or if a disk "
+    "that ignores case shows them under a name in other case.",
     "If `.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or "
     "has a second name (a hard link), nothing is written and the exit is 2.",
     "Two runs with the same options over an unchanged tree produce identical manifests except "
