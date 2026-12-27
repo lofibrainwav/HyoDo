@@ -20,7 +20,7 @@ authority. OpenSSF Scorecard remains a separate supply-chain posture signal.
 
 ## Thin runtime dependency surface
 
-`pyproject.toml` declares four direct runtime dependencies for the `hyodo`
+`pyproject.toml` declares five direct runtime dependencies for the `hyodo`
 package on Python 3.11+, plus the `tomli` backport on Python 3.10:
 
 ```text
@@ -28,14 +28,17 @@ jsonschema>=4.18,<5
 referencing>=0.28.4
 typer>=0.9.0
 rich>=13.0.0
+PyYAML>=6.0
 tomli>=1.2.0; python_version < "3.11"
 ```
 
-Everything else (`pytest`, `ruff`, `pyright`, `build`, `twine`, `PyYAML`, ...)
+Everything else (`pytest`, `ruff`, `pyright`, `build`, `twine`, ...)
 is in the `dev` optional-dependency group and is never installed for an end
-user running `pip install hyodo`. Keeping this list short and reviewed is the
-primary control against a large third-party attack surface: fewer transitive
-packages means fewer places a supply-chain issue can enter.
+user running `pip install hyodo`. `PyYAML` reads `.pre-commit-config.yaml` for
+`hyodo connect pre-commit`; HyoDo never builds Python objects from YAML. Keeping
+this list short and reviewed is the primary control against a large third-party
+attack surface: fewer transitive packages means fewer places a supply-chain
+issue can enter.
 
 Verify locally:
 
@@ -78,7 +81,7 @@ surface via `scripts/generate_sbom.py`.
   clean throwaway virtualenv created **without pip** (so the venv bootstrap
   seeds `pip`/`setuptools`/`wheel` are never inventoried), then inventories
   *that* environment — so the SBOM contains `jsonschema`, `referencing`,
-  `typer`, `rich`, their transitive closure, and Python 3.10's conditional
+  `typer`, `rich`, `PyYAML`, their transitive closure, and Python 3.10's conditional
   `tomli`; it never
   contains the generator (`cyclonedx-bom`) or dev/test/lint tooling. This
   scope is enforced in-process (`assert_public_scope`, which fails the run)

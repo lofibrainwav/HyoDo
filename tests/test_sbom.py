@@ -189,6 +189,7 @@ def test_generate_end_to_end_is_scoped_and_reproducible(tmp_path):
     names = {c["name"].lower() for c in sbom1["components"]}
     assert "typer" in names
     assert "rich" in names
+    assert "pyyaml" in names
     # no dev/generator tooling and no venv bootstrap seeds
     assert not (
         names & {"pytest", "ruff", "pyright", "cyclonedx-bom", "pip", "setuptools", "wheel"}

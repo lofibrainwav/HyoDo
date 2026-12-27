@@ -59,7 +59,8 @@ swaps three nouns in `--explain` text: `engagement` (law: `matter`),
 An explicit `--audience`/`HYODO_AUDIENCE` value outside `vibe` / `engineer` /
 `professional` exits 2 `UNOBSERVED` with reason `invalid_audience:<value>` —
 that is a real error, because you asked for something specific and it does
-not exist. A missing, unreadable, or malformed `.hyodo/config.toml`, or an
+not exist. A wrong `HYODO_AUDIENCE` never blocks `policy check` or
+`event record --policy` in `--shadow` mode: they report it and exit 0. A missing, unreadable, or malformed `.hyodo/config.toml`, or an
 invalid value sitting inside it, is never an error: it silently falls
 through to the next source in the list above.
 

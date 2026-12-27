@@ -434,7 +434,7 @@ def is_hyodo_checkout(root: Path) -> bool:
     # errs toward self-measurement, where green still needs evidence.
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError, RecursionError):
         return True
     project = data.get("project")
     name = project.get("name") if isinstance(project, dict) else None

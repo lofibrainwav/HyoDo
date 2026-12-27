@@ -19,6 +19,7 @@ from typing import Any
 from hyodo import __version__
 from hyodo.connect import CONNECT_RELATIVE_PATH, check_status
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, AGENT_EVENTS_RELATIVE_PATH, read_agent_events
+from hyodo.json_input import parse_json
 from hyodo.ledger_origin import ORIGIN_VERIFIED, ledger_origin
 from hyodo.provenance import path_digest, resolve_provenance
 
@@ -36,7 +37,7 @@ def _connect_identity(root: Path) -> dict[str, Any]:
     if not path.exists():
         return {"state": "ABSENT", "schema_version": None, "targets": []}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = parse_json(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {"state": "UNOBSERVED", "schema_version": None, "targets": []}
     if not isinstance(raw, dict):

@@ -43,8 +43,8 @@ hyodo inspect docs --ignore "*.png"
 
 | Outcome | Exit |
 | --- | --- |
-| Manifests written, coverage complete | 0 |
-| `<path>` missing/not a directory, or malformed `--remote-inventory` | 1 |
+| Manifests written; `coverage` can be incomplete | 0 |
+| `<path>` missing/not a directory, or an unusable `--remote-inventory` | 1 |
 | Manifest write failed (`OSError`) | 2 |
 
 There is no `ASK`/exit-3 case — `hyodo inspect` never calls

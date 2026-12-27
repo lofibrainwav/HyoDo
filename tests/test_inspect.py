@@ -414,3 +414,17 @@ def test_changed_during_inspect_reported_without_failing(tmp_path, monkeypatch):
     assert changed[0]["path"].endswith("a.txt")
     assert result.warnings
     assert any("changed during inspect" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("name", ["folder-manifest.json", "chunks-manifest.json"])
+def test_remote_inventory_that_inspect_would_replace_is_refused(tmp_path, name):
+    inventory = tmp_path / ".hyodo" / name
+    inventory.parent.mkdir()
+    text = json.dumps({"schema": "hyodo.remote-inventory/v1", "source": "s", "items": []})
+    inventory.write_text(text, encoding="utf-8")
+    link = tmp_path / "link.json"
+    link.symlink_to(inventory)
+    for path in (inventory, link):
+        args = ["inspect", str(tmp_path), "--root", str(tmp_path), "--remote-inventory", str(path)]
+        assert runner.invoke(app, args).exit_code == 1
+        assert inventory.read_text(encoding="utf-8") == text

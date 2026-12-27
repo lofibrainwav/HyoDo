@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hyodo"
-version = "4.24.3"
+version = "5.0.0"
 description = "Local evidence verification for AI-assisted work. See what ran, what the evidence supports, and what remains unknown. HyoDo does not run or authorize agents."
 # The published description is built by hatch_build.py so its links are absolute:
 # PyPI has no repository around the text, so relative links 404 there while
@@ -59,6 +59,9 @@ dependencies = [
     # a base dependency, not dev-only, because hyodo.cli.main imports
     # hyodo.gates unconditionally at CLI startup.
     "tomli>=1.2.0; python_version < \"3.11\"",
+    # hyodo.connect reads .pre-commit-config.yaml with the parser that pre-commit
+    # itself uses, before and after it adds the HyoDo entry.
+    "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -80,7 +83,6 @@ dev = [
     # twine <7 cannot parse Metadata-Version 2.5 sdis that current hatchling
     # emits; `twine check dist/*` then fails on a perfectly valid distribution.
     "twine>=7.0",
-    "PyYAML>=6.0",
     # Both SDK majors are supported (hyodo._mcp_compat); v1 fastmcp and v2
     # MCPServer are exercised by CI on separate pins.
     "mcp>=1.27,<3",
@@ -212,7 +214,7 @@ exclude_lines = [
     "def __repr__",
 ]
 
-# Mutation testing configuration (mutmut 3.8.0).
+# Mutation testing configuration (mutmut 3.10.0).
 # Run in an isolated checkout: mutmut run
 [tool.mutmut]
 source_paths = ["hyodo"]

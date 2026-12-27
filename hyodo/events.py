@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo.intent_review import normalize_intent_review
+from hyodo.json_input import parse_json, refusal_code
 from hyodo.ledger_origin import anchored_append
 from hyodo.retrieval_provenance import normalize_event_provenance
 
@@ -322,7 +323,9 @@ def validate_event(raw: Any) -> tuple[bool, list[str], dict[str, Any] | None]:
             reasons.append("invalid_field:policy")
         else:
             decision = policy_raw.get("decision")
-            if decision is not None and decision not in POLICY_DECISIONS:
+            if decision is not None and not (
+                isinstance(decision, str) and decision in POLICY_DECISIONS
+            ):
                 reasons.append("invalid_field:policy.decision")
             rule_id = policy_raw.get("rule_id")
             if rule_id is not None and not isinstance(rule_id, str):
@@ -563,15 +566,18 @@ def check_event_id(root: Path, event: dict[str, Any]) -> str:
     must not append a second line, while reusing an id with different content is a
     conflict and must be refused — otherwise an agent can rewrite its own history by
     re-sending an old id. An unreadable ledger is ``EVENT_ID_UNOBSERVED``, never "new".
+    A single damaged line is skipped here; ``hyodo event record`` finds it with
+    ``read_agent_events`` and refuses to record.
     """
     event_id = event.get("event_id")
     if not isinstance(event_id, str) or not event_id:
         return EVENT_ID_NEW
     path = root / AGENT_EVENTS_RELATIVE_PATH
-    if not path.exists():
-        return EVENT_ID_NEW
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        # Not splitlines(): U+2028 and similar characters are legal inside a row.
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except FileNotFoundError:
+        return EVENT_ID_NEW
     except (OSError, UnicodeDecodeError):
         return EVENT_ID_UNOBSERVED
     incoming = json.dumps(event, sort_keys=True, ensure_ascii=False)
@@ -580,8 +586,8 @@ def check_event_id(root: Path, event: dict[str, Any]) -> str:
         if not line:
             continue
         try:
-            parsed = json.loads(line)
-        except json.JSONDecodeError:
+            parsed = parse_json(line)
+        except ValueError:
             continue
         if isinstance(parsed, dict) and parsed.get("event_id") == event_id:
             existing = json.dumps(parsed, sort_keys=True, ensure_ascii=False)
@@ -618,12 +624,15 @@ def count_run_events(root: Path, run_id: str) -> int | None:
     ``None`` is **not** zero: callers must treat it as unobserved, because counting an
     unreadable ledger as empty would hand out a free ALLOW to every step budget.
     A missing ledger file *is* an honest zero — nothing has been recorded yet.
+    A single line that cannot be read, or that does not name its run, makes the
+    count unobserved too: that line may be a step of this run, so skipping it could
+    keep a run below its budget.
     """
     path = root / AGENT_EVENTS_RELATIVE_PATH
-    if not path.exists():
-        return 0
     try:
         handle = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        return 0
     except (OSError, UnicodeDecodeError):
         return None
     count = 0
@@ -634,10 +643,13 @@ def count_run_events(root: Path, run_id: str) -> int | None:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(parsed, dict) and parsed.get("run_id") == run_id:
+                    parsed = parse_json(line)
+                except ValueError:
+                    return None
+                row_run_id = parsed.get("run_id") if isinstance(parsed, dict) else None
+                if not isinstance(row_run_id, str) or not row_run_id.strip():
+                    return None
+                if row_run_id.strip() == run_id:
                     count += 1
     except (OSError, UnicodeDecodeError):
         return None
@@ -655,10 +667,10 @@ def read_agent_events(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
     A ledger file that does not exist yet is an honest empty list.
     """
     path = root / AGENT_EVENTS_RELATIVE_PATH
-    if not path.exists():
-        return [], 0
     try:
         handle = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        return [], 0
     except (OSError, UnicodeDecodeError):
         return None, 0
     events: list[dict[str, Any]] = []
@@ -670,8 +682,8 @@ def read_agent_events(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except json.JSONDecodeError:
+                    parsed = parse_json(line)
+                except ValueError:
                     corrupt += 1
                     continue
                 if isinstance(parsed, dict):
@@ -695,7 +707,6 @@ def load_event_from_path(path: Path) -> tuple[Any | None, str | None]:
 def load_event_from_text(text: str) -> tuple[Any | None, str | None]:
     """Parse JSON object from a string. Returns ``(data, error_code)``."""
     try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, RecursionError):
-        return None, "invalid_json"
-    return data, None
+        return parse_json(text), None
+    except ValueError as exc:
+        return None, refusal_code(exc)

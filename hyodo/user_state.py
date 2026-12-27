@@ -32,6 +32,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import parse_json
 from hyodo.workspace_io import open_private_directory
 
 USER_STATE_ENV_VAR = "HYODO_STATE_HOME"
@@ -124,7 +125,7 @@ def read_json(path: Path) -> tuple[Any, str | None]:
     if not path.exists():
         return None, "missing"
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        return parse_json(path.read_text(encoding="utf-8")), None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None, "invalid"
 
@@ -136,7 +137,7 @@ def read_json_private(root: Path, name: str, *, pinned: bool = False) -> tuple[A
         try:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
             with os.fdopen(fd, "r", encoding="utf-8") as handle:
-                return json.load(handle), None
+                return parse_json(handle.read()), None
         finally:
             os.close(directory_fd)
     except FileNotFoundError:

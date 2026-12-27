@@ -25,6 +25,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import parse_json
 from hyodo.user_state import workspace_state_path, write_json_private
 
 PAIRING_SCHEMA_ID = "hyodo.pairing/v1"
@@ -120,7 +121,7 @@ def _load_with_error(root: Path) -> tuple[PairingRecord | None, str | None]:
     if not path.exists():
         return None, "pairing_missing"
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = parse_json(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None, "pairing_invalid"
     record = _parse(raw)

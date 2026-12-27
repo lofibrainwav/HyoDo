@@ -10,6 +10,8 @@ import math
 from datetime import datetime
 from typing import Any
 
+from hyodo.json_input import parse_json
+
 DIMENSIONS = ("goal", "scope", "constraints", "completion")
 SCHEMA = "hyodo.intent-review/v1"
 
@@ -257,7 +259,6 @@ def acceptance_join(contract: dict[str, Any], bindings: dict[str, Any]) -> dict[
     the ledger, grant authority, or infer a human's intent from a tool name.
     """
     import hashlib
-    import json
     from pathlib import Path
 
     def aggregate(states: list[str]) -> str:
@@ -286,7 +287,7 @@ def acceptance_join(contract: dict[str, Any], bindings: dict[str, Any]) -> dict[
                 if hashlib.sha256(raw).hexdigest() != ref["sha256"]:
                     missing = True
                     continue
-                value = json.loads(raw)
+                value = parse_json(raw)
                 pointer = ref["pointer"]
                 if not isinstance(pointer, str) or not pointer.startswith("/"):
                     missing = True
@@ -355,7 +356,7 @@ def acceptance_join(contract: dict[str, Any], bindings: dict[str, Any]) -> dict[
         raw = Path(ref["path"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != ref["sha256"]:
             raise ValueError("execution receipt changed")
-        execution = json.loads(raw)
+        execution = parse_json(raw)
         shas = [execution[k] for k in ("candidate_sha", "source_sha", "runtime_sha", "served_sha")]
         valid_shas = all(
             isinstance(v, str) and len(v) == 40 and all(c in "0123456789abcdef" for c in v)
@@ -433,7 +434,6 @@ def acceptance_join(contract: dict[str, Any], bindings: dict[str, Any]) -> dict[
 def load_acceptance_join(root: Any) -> dict[str, Any]:
     """Read the opt-in frozen contract and its digest-pinned binding receipt."""
     import hashlib
-    import json
     from pathlib import Path
 
     missing = {
@@ -445,7 +445,7 @@ def load_acceptance_join(root: Any) -> dict[str, Any]:
     if root is None:
         return missing
     try:
-        manifest = json.loads((Path(root) / ".hyodo/acceptance-contract.json").read_bytes())
+        manifest = parse_json((Path(root) / ".hyodo/acceptance-contract.json").read_bytes())
         raw = Path(manifest["path"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != manifest["digest"]:
             return {
@@ -454,7 +454,7 @@ def load_acceptance_join(root: Any) -> dict[str, Any]:
                 "status": "CONFLICTING",
                 "reason": "frozen_contract_digest_mismatch",
             }
-        contract = json.loads(raw)
+        contract = parse_json(raw)
         binding_ref = manifest.get("bindings")
         bindings = {}
         if binding_ref:
@@ -466,7 +466,7 @@ def load_acceptance_join(root: Any) -> dict[str, Any]:
                     "status": "CONFLICTING",
                     "reason": "binding_digest_mismatch",
                 }
-            bindings = json.loads(payload)
+            bindings = parse_json(payload)
         contract["_frozen_digest"] = manifest["digest"]
         result = acceptance_join(contract, bindings)
         result["contract_digest"] = manifest["digest"]

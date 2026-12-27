@@ -7,6 +7,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from hyodo.json_input import parse_json
 from hyodo.ledger_origin import anchored_append
 
 ACCESS_LEDGER_PATH = Path(".hyodo") / "mcp-access.jsonl"
@@ -88,11 +89,10 @@ def _optional_str(value: object) -> str | None:
 def read_access_log_result(root: Path, limit: int = 100) -> AccessReadResult:
     """Read valid rows while distinguishing absent, corrupt, and unreadable state."""
     path = root / ACCESS_LEDGER_PATH
-    if not path.exists():
-        return AccessReadResult(state="ABSENT", entries=[])
-
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        if not path.exists():
+            return AccessReadResult(state="ABSENT", entries=[])
+        lines = path.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeDecodeError):
         return AccessReadResult(state="UNOBSERVED", entries=[], reason="read_failed")
 
@@ -103,7 +103,7 @@ def read_access_log_result(root: Path, limit: int = 100) -> AccessReadResult:
         if not line:
             continue
         try:
-            parsed = json.loads(line)
+            parsed = parse_json(line)
         except json.JSONDecodeError:
             corrupt_lines += 1
             continue

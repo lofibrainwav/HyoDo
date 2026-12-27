@@ -14,6 +14,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import append_json_row, parse_json
+
 ORCHESTRATION_OBSERVATION_SCHEMA_VERSION = "hyodo.orchestration-observation/v1"
 
 #: Sidecar observations live beside the agent ledger, never inside it. Keeping
@@ -247,10 +249,10 @@ def check_observation_id(root: Path, normalized: Mapping[str, Any]) -> str:
     blocks the write rather than only one that happens to come first.
     """
     path = root / ORCHESTRATION_OBSERVATIONS_RELATIVE_PATH
-    if not path.exists():
-        return OBSERVATION_ID_NEW
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except FileNotFoundError:
+        return OBSERVATION_ID_NEW
     except (OSError, UnicodeDecodeError):
         return OBSERVATION_ID_UNOBSERVED
 
@@ -266,8 +268,8 @@ def check_observation_id(root: Path, normalized: Mapping[str, Any]) -> str:
             # Whitespace is absence, not damage.
             continue
         try:
-            parsed = json.loads(line)
-        except json.JSONDecodeError:
+            parsed = parse_json(line)
+        except ValueError:
             return OBSERVATION_ID_UNOBSERVED
         if not isinstance(parsed, dict):
             return OBSERVATION_ID_UNOBSERVED
@@ -324,8 +326,7 @@ def append_orchestration_observation(root: Path, raw: Any) -> bool:
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(normalized, sort_keys=True, ensure_ascii=False) + "\n")
+        append_json_row(path, json.dumps(normalized, sort_keys=True, ensure_ascii=False))
         if stat.S_IMODE(path.stat().st_mode) != 0o600:
             os.chmod(path, 0o600)
         return True
@@ -348,11 +349,11 @@ def read_orchestration_observations(root: Path) -> list[dict[str, Any]]:
                 if not line:
                     continue
                 try:
-                    parsed = json.loads(line)
-                except json.JSONDecodeError:
+                    parsed = parse_json(line)
+                except ValueError:
                     continue
                 if isinstance(parsed, dict):
                     rows.append(parsed)
-    except OSError:
+    except (OSError, UnicodeError):
         return rows
     return rows

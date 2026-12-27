@@ -23,8 +23,8 @@ quality, surface risk, and decide whether to fix, escalate, or merge.
 - Is security posture honest?
   - `SECURITY.md`, `docs/SECURITY_SURFACE.md`, `hyodo safe`
 - Are runtime dependencies thin?
-  - `pyproject.toml` — `jsonschema`, `typer`, `rich`, plus conditional
-    `tomli` for Python 3.10
+  - `pyproject.toml` — `jsonschema`, `referencing`, `typer`, `rich`, `PyYAML`,
+    plus conditional `tomli` for Python 3.10
 
 ## Why the CLI is the model-agnostic surface
 
@@ -58,9 +58,9 @@ Actions runs, inspectable in the Actions tab — not slides.
 
 ## Thin runtime dependency surface
 
-`pyproject.toml` declares `jsonschema>=4.18,<5`, `typer>=0.9.0`, and
-`rich>=13.0.0` as runtime dependencies, plus conditional `tomli` for Python
-3.10. Development/test tooling (`pytest`, `ruff`, `pyright`, etc.) is
+`pyproject.toml` declares `jsonschema>=4.18,<5`, `referencing>=0.28.4`,
+`typer>=0.9.0`, `rich>=13.0.0`, and `PyYAML>=6.0` as runtime dependencies, plus
+conditional `tomli` for Python 3.10. Development/test tooling (`pytest`, `ruff`, `pyright`, etc.) is
 isolated under `[project.optional-dependencies].dev` and is not required to
 run the published `hyodo` package.
 

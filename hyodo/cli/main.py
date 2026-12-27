@@ -18,6 +18,7 @@ Examples:
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import math
@@ -43,6 +44,7 @@ from rich.console import Console
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.table import Table
+from typer.core import TyperGroup
 
 from hyodo import (
     SCORE_FORMULA_LINEAGE,
@@ -179,6 +181,7 @@ from hyodo.host_adapters.cursor_response import (
 )
 from hyodo.identity import build_runtime_identity, write_runtime_identity
 from hyodo.input_snapshot import git_input_digest
+from hyodo.json_input import parse_json, read_existing_text
 from hyodo.lens_evidence import emit_lens_evidence
 from hyodo.mcp_config import (
     ALL_HOSTS,
@@ -192,17 +195,6 @@ from hyodo.mcp_config import (
 )
 from hyodo.mcp_config import (
     detect_hosts as detect_mcp_hosts,
-)
-from hyodo.merge_receipt import (
-    HEAD_INVALID,
-    HEAD_MATCH,
-    HEAD_STALE,
-    append_merge_receipt,
-    latest_single_receipts,
-    plan_merge,
-    receipt_passed,
-    validate_merge_receipt,
-    verify_receipt_head,
 )
 from hyodo.orchestration_observation import (
     append_orchestration_observation,
@@ -261,7 +253,56 @@ from hyodo.user_state import checkout_shadow
 from hyodo.verdict import explain_decision, render_verdict_line
 from hyodo.verification_view import build_verification_view
 
+#: The base of every usage error. Newer Typer versions carry their own copy of Click.
+_USAGE_ERROR: type[Exception] = typer.BadParameter.__mro__[2]
+
+
+class _HyodoGroup(TyperGroup):
+    """End a command with exit 2 when a local file cannot be used, not a traceback."""
+
+    def invoke(self, ctx: Any) -> Any:
+        """Run the command and report an unusable file on stderr."""
+        try:
+            return super().invoke(ctx)
+        except (BrokenPipeError, typer.Exit, typer.Abort):
+            raise
+        except (OSError, ValueError, RuntimeError) as exc:  # RuntimeError: a link loop
+            typer.echo(f"HyoDo stopped: {type(exc).__name__}: {exc}"[:500], err=True)
+            raise typer.Exit(2) from exc
+
+
+def _hook_safe(command: Callable[..., None]) -> Callable[..., None]:
+    """Keep an unexpected error inside the hook contract.
+
+    A host can read any exit other than 2 as a failed hook and run the action.
+    """
+
+    @functools.wraps(command)
+    def guarded(*args: Any, **kwargs: Any) -> None:
+        """Run the hook command; an unexpected error blocks, except in shadow mode."""
+        try:
+            command(*args, **kwargs)
+        except (typer.Exit, typer.Abort, _USAGE_ERROR):
+            raise
+        except Exception as exc:
+            shadow = kwargs.get("shadow") is True
+            reason = f"internal_error:{type(exc).__name__}"
+            code = 0 if shadow else 2
+            prefix = "[SHADOW, not blocking] " if shadow else ""
+            typer.echo(f"{prefix}HYODO UNOBSERVED: {reason}.", err=True)
+            if kwargs.get("json_output"):
+                if command.__name__ == "policy_check":
+                    native = kwargs.get("native_response") is True
+                    _emit_json(_policy_error_payload(kwargs.get("hook"), reason, shadow, native))
+                else:
+                    _emit_json({"ok": False, "reasons": [reason], "exit_code": code})
+            raise typer.Exit(code) from exc
+
+    return guarded
+
+
 app = typer.Typer(
+    cls=_HyodoGroup,
     name="hyodo",
     help="HyoDo - Local evidence verification for AI-assisted work.",
     add_completion=True,
@@ -274,11 +315,6 @@ event_app = typer.Typer(
 observation_app = typer.Typer(
     name="observation",
     help="Sidecar orchestration observations (DAG shape; never an agent event)",
-    add_completion=False,
-)
-merge_receipt_app = typer.Typer(
-    name="merge-receipt",
-    help="Merge receipts by exact commit id, and a read-only parallel/batch/serial planner",
     add_completion=False,
 )
 policy_app = typer.Typer(
@@ -337,7 +373,6 @@ mcp_app.add_typer(rules_app, name="rules")
 mcp_app.add_typer(pairing_app, name="pairing")
 app.add_typer(event_app, name="event")
 app.add_typer(observation_app, name="observation")
-app.add_typer(merge_receipt_app, name="merge-receipt")
 app.add_typer(policy_app, name="policy")
 policy_app.add_typer(trust_app, name="trust")
 app.add_typer(schema_app, name="schema")
@@ -1006,13 +1041,13 @@ def _latest_history_receipt(root: Path) -> _HistoryReceipt | None:
     """
     path = root / HISTORY_RELATIVE_PATH
     try:
-        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except OSError:
+        lines = [line for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    except (OSError, UnicodeError):
         return None
     if not lines:
         return None
     try:
-        row = json.loads(lines[-1])
+        row = parse_json(lines[-1])
     except json.JSONDecodeError:
         return None
     if not isinstance(row, dict):
@@ -2144,6 +2179,28 @@ def _resolve_audience_or_exit(
         raise typer.Exit(2) from exc
 
 
+def _resolve_hook_audience(
+    root: Path,
+    audience_flag: str | None,
+    command: str,
+    json_output: bool,
+    *,
+    hook: str | None,
+    shadow: bool,
+) -> tuple[AudienceProfile, str | None]:
+    """Resolve the profile, and return a wrong ``HYODO_AUDIENCE`` as a handled error.
+
+    A hook inherits its environment, so a typing error there must follow the hook
+    contract. A wrong ``--audience`` is an unsupported option and always exits 2.
+    """
+    if audience_flag is None and (hook is not None or shadow):
+        try:
+            return resolve_audience(root, env=os.environ.get("HYODO_AUDIENCE")), None
+        except InvalidAudienceError as exc:
+            return AudienceProfile(profile="engineer"), str(exc)
+    return _resolve_audience_or_exit(root, audience_flag, command, json_output), None
+
+
 _TARGET_CHANGES_SHOWN = 5
 
 
@@ -3157,8 +3214,11 @@ def _yeong_receipt(evidence_path: str, subject_sha: str) -> dict[str, Any]:
     problem: str | None = None
     evidence: Any = None
     try:
-        evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        # Only a regular file: a named pipe without a writer would block the score.
+        text = read_existing_text(Path(evidence_path))
+        evidence = parse_json(text) if text is not None else None
+        problem = "yeong_evidence_unreadable" if text is None else None
+    except (OSError, ValueError):
         problem = "yeong_evidence_unreadable"
     if problem is None and (
         not isinstance(evidence, dict)
@@ -3193,7 +3253,7 @@ def _print_yeong_receipt(receipt: dict[str, Any]) -> None:
     if state == "UNOBSERVED":
         console.print(
             "[yellow]  UNOBSERVED: not enough evidence to say pass or fail "
-            "(missing, stale, or for another commit).[/yellow]"
+            "(missing, unusable, or for another commit).[/yellow]"
         )
     console.print("[dim]  Evidence only; authority stays with the host.[/dim]")
 
@@ -3270,8 +3330,9 @@ def score(
     --yeong-evidence FILE --subject-sha SHA optionally adds a sixth, separate
     report: the Eternity/Yeong (永) lens-evidence state for that commit, built
     with the same rules as `hyodo lens-evidence emit`. It never changes F,
-    TOTAL, the band, or the exit code; missing or stale evidence is reported
-    UNOBSERVED, never PASS. Without the flags the output is unchanged.
+    TOTAL, the band, or the exit code. Missing evidence, or evidence for another
+    commit, is reported UNOBSERVED, never PASS. HyoDo does not judge the age of
+    the evidence. Without the flags the output is unchanged.
     """
     from hyodo import calculate_hygook_v5_score
 
@@ -3843,22 +3904,8 @@ def inspect_cmd(
     root: str = typer.Option(
         ".", "--root", help="Base directory that manifest paths are reported relative to"
     ),
-    preflight: bool = typer.Option(
-        False,
-        "--preflight",
-        help="Read bounded repository configuration observations without writing manifests",
-    ),
-    boundary_evidence: str | None = typer.Option(
-        None,
-        "--boundary-evidence",
-        help="Root-relative host boundary receipt; requires --preflight",
-    ),
 ):
     """
-    With --preflight, report bounded read-only configuration observations without
-    writing manifests. Exit 0 means observed scope; exit 2 means observation gaps.
-    Neither exit code grants authority or proves runtime enforcement.
-
     Absorb a directory into `.hyodo/folder-manifest.json` and `.hyodo/chunks-manifest.json`.
 
     Read-only field-deployment inventory: every file is digested (or explicitly
@@ -3866,10 +3913,10 @@ def inspect_cmd(
     and reported by digest and location only, and chunk entries never carry file
     text. Never calls `evaluate_policy` — there is no ASK/exit-3 case here.
 
-    Exit 0: manifests written, coverage complete (every file digested or listed
-    in `unreadable`). Exit 1: `<path>` missing/not a directory, or a
+    Exit 0: manifests written, and every file is digested or listed in
+    `unreadable` (so read `coverage`). Exit 1: `<path>` missing/not a directory, or a
     `--remote-inventory` file is malformed (nothing is written). Exit 2: manifest
-    write failed (OSError), e.g. `.hyodo` cannot be created or is not writable.
+    write failed (OSError), e.g. `.hyodo` cannot be created or is a symbolic link.
     """
     from hyodo.inspect import (
         RemoteInventoryError,
@@ -3882,29 +3929,6 @@ def inspect_cmd(
     if report not in ("md", "json"):
         console.print(f"[red]Invalid --report value: {report!r} (expected md or json)[/red]")
         raise typer.Exit(1)
-
-    if boundary_evidence is not None and not preflight:
-        typer.echo("--boundary-evidence requires --preflight", err=True)
-        raise typer.Exit(1)
-    if preflight:
-        from hyodo.repository_preflight import inspect_repository_preflight, render_preflight_md
-
-        if ignore or remote_inventory or root != ".":
-            typer.echo(
-                "--preflight does not accept --ignore, --remote-inventory, or --root", err=True
-            )
-            raise typer.Exit(1)
-        try:
-            observations = inspect_repository_preflight(path, boundary_evidence=boundary_evidence)
-        except (OSError, ValueError):
-            typer.echo("Preflight root could not be observed without following links", err=True)
-            raise typer.Exit(2) from None
-        typer.echo(
-            json.dumps(observations, indent=2, sort_keys=True)
-            if report == "json"
-            else render_preflight_md(observations)
-        )
-        raise typer.Exit(0 if observations["status"] == "OBSERVED" else 2)
 
     root_path = Path(root)
 
@@ -4566,7 +4590,7 @@ def mcp_doctor(
         ts_result = None
     if ts_result is not None and ts_result.returncode == 0:
         try:
-            ts_data = json.loads(ts_result.stdout)
+            ts_data = parse_json(ts_result.stdout)
             tailscale_up = ts_data.get("Online", False)
             tailscale_ip = ts_data.get("TailscaleIPs", [None])[0]
         except (json.JSONDecodeError, TypeError):
@@ -4647,13 +4671,13 @@ def mcp_config_cmd(
 
     No bearer token or secret ever appears here - the stdio adapter needs
     none. Default is print-only; ``--write`` merges the entry key-level into
-    the host's config file, preserving any other servers already there. A
-    file HyoDo did not create itself gets a ``.bak`` alongside it on its
-    first write; running ``--write`` twice with no other change makes no
-    further edits.
+    the host's config file, preserving any other servers already there. An
+    existing file gets a new ``.bak`` alongside it before each change; running
+    ``--write`` twice with no other change makes no further edits.
 
-    Exit codes: print-only is always 0 unless the host is unknown or
-    ``chatgpt`` (2, UNOBSERVED - the remote connector is not live).
+    Exit codes: print-only is 0 unless the host is unknown or ``chatgpt`` (2,
+    UNOBSERVED - the remote connector is not live), or the host's config file
+    exists but cannot be read or safely merged (2, nothing written).
     ``--write``: 0 on success (including "already up to date"), 2 on an
     unknown/unobserved host or a write error.
     """
@@ -4690,7 +4714,15 @@ def mcp_config_cmd(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
-    plan = write_host(host, root_path) if write else plan_host(host, root_path)
+    try:
+        plan = write_host(host, root_path) if write else plan_host(host, root_path)
+    except OSError as exc:
+        if json_output:
+            error = {"ok": False, "reasons": ["config_error"], "exit_code": 2, "message": str(exc)}
+            console.print_json(json.dumps(error))
+        else:
+            console.print(f"[red]Not completed: {rich_escape(str(exc))}[/red]")
+        raise typer.Exit(2) from exc
 
     if json_output:
         payload: dict[str, Any] = {
@@ -4707,6 +4739,8 @@ def mcp_config_cmd(
         }
         if not write:
             payload["content"] = plan.content
+        if plan.backup is not None:
+            payload["backup"] = str(plan.backup)
         if plan.deep_links:
             payload["deep_links"] = plan.deep_links
             payload["deep_link_label"] = DEEP_LINK_LABEL
@@ -4728,6 +4762,8 @@ def mcp_config_cmd(
             # that would silently strip the line from the preview.
             console.print(f"  {line}", markup=False)
         console.print("  ---")
+        if plan.backup is not None:
+            console.print(f"  the earlier file is kept as {plan.backup}", markup=False)
     if not plan.verified:
         console.print(f"[yellow]{UNVERIFIED_FORMAT_LABEL}[/yellow]")
     for name in DEEP_LINK_HOSTS:
@@ -5053,7 +5089,7 @@ def skill_eval_command(
 ):
     """Evaluate one Skill Eval v1 case from observed evidence only."""
     try:
-        payload = json.loads(Path(input_file).read_text(encoding="utf-8"))
+        payload = parse_json(Path(input_file).read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("input must be a JSON object")
         verdict = evaluate_skill_case(
@@ -5170,7 +5206,10 @@ def _load_event_payload(
     if stdin_flag and file is not None:
         return None, "file_and_stdin"
     if stdin_flag:
-        text = sys.stdin.read()
+        try:
+            text = sys.stdin.read()
+        except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
+            return None, "unreadable_stdin"
         return load_event_from_text(text)
     if file is None:
         return None, "missing_input"
@@ -5195,6 +5234,13 @@ def _map_hook_payload(
         cwd = payload.get("cwd")
         if isinstance(cwd, str) and cwd.strip():
             payload = {**payload, "cwd": str(root)}
+    elif isinstance(payload, dict) and isinstance(payload.get("cwd"), str):
+        try:
+            os.lstat(Path(payload["cwd"]) / AGENT_EVENTS_RELATIVE_PATH)
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            pass  # an ordinary path; the policy and ledger lookups report on it
+        except (OSError, ValueError):  # too long, or contains a NUL character
+            return None, "invalid_field:cwd"
     if hook == "claude-code":
         return map_claude_code_hook_payload(payload, root)
     if hook == "cursor":
@@ -5301,206 +5347,6 @@ def event_validate(
     raise typer.Exit(0 if ok else 1)
 
 
-def _merge_receipt_input(file: str | None, stdin_flag: bool, json_output: bool) -> object:
-    """Load JSON for a merge-receipt command or exit 2 (an unreadable input is not a verdict)."""
-    data, err = _load_event_payload(Path(file) if file else None, stdin_flag)
-    if err is None:
-        return data
-    if json_output:
-        typer.echo(json.dumps({"ok": False, "reasons": [err], "exit_code": 2}, sort_keys=True))
-    else:
-        typer.echo(f"ERROR: cannot load input: {err}", err=True)
-    raise typer.Exit(2)
-
-
-@merge_receipt_app.command("validate")
-def merge_receipt_validate(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Validate one hyodo.merge-receipt/v1 receipt. Does not write anything.
-
-    Exit: 0 valid · 1 invalid · 2 unreadable input. ``all_checks_passed`` in
-    the JSON is true only when every recorded check concluded ``success``.
-    """
-    data = _merge_receipt_input(file, stdin_flag, json_output)
-    ok, reasons, normalized = validate_merge_receipt(data)
-    passed = bool(ok and normalized is not None and receipt_passed(normalized))
-    if json_output:
-        typer.echo(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "reasons": reasons,
-                    "receipt_id": normalized["receipt_id"] if normalized else None,
-                    "all_checks_passed": passed,
-                    "exit_code": 0 if ok else 1,
-                },
-                sort_keys=True,
-            )
-        )
-    elif ok:
-        typer.echo("VALID hyodo.merge-receipt/v1" + ("" if passed else " (not all checks passed)"))
-    else:
-        typer.echo("INVALID merge receipt: " + ", ".join(reasons))
-    raise typer.Exit(0 if ok else 1)
-
-
-@merge_receipt_app.command("record")
-def merge_receipt_record(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Append a validated receipt to .hyodo/merge-receipts.jsonl (idempotent).
-
-    A receipt that does not validate is refused, not stored. A failed-check
-    receipt is a valid record and is stored; it never reads as a pass.
-    Exit: 0 recorded · 2 refused or unreadable.
-    """
-    data = _merge_receipt_input(file, stdin_flag, json_output)
-    recorded, detail = append_merge_receipt(Path(root), data)
-    if json_output:
-        key = "receipt_id" if recorded else "reasons"
-        typer.echo(json.dumps({"recorded": recorded, key: detail}, sort_keys=True))
-    elif recorded:
-        typer.echo(f"RECORDED {detail}")
-    else:
-        typer.echo(f"ERROR: receipt refused: {detail}", err=True)
-    raise typer.Exit(0 if recorded else 2)
-
-
-@merge_receipt_app.command("plan")
-def merge_receipt_plan(
-    file: str | None = typer.Option(
-        None, "--file", "-f", help="JSON list of candidates or single receipts"
-    ),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read the JSON list from stdin"),
-    requests: str | None = typer.Option(
-        None,
-        "--requests",
-        help="Comma-separated request numbers; uses each one's latest receipt in --root",
-    ),
-    main_sha: str | None = typer.Option(
-        None, "--main", help="Current main commit id; code requests must be based on it"
-    ),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Read-only: may these requests merge in parallel, as one batch, or only serially?
-
-    Compares declared touched paths and base commit ids. notes + no shared
-    paths -> parallel; code + no shared paths -> batch-check (never parallel);
-    shared paths or any doubt -> serial. Writes nothing.
-    Exit: 0 parallel or batch-check · 1 serial · 2 unreadable input.
-    """
-    if requests is not None:
-        if file or stdin_flag:
-            typer.echo("ERROR: use --requests or --file/--stdin, not both", err=True)
-            raise typer.Exit(2)
-        try:
-            numbers = [int(part) for part in requests.split(",") if part.strip()]
-        except ValueError:
-            typer.echo("ERROR: --requests must be comma-separated integers", err=True)
-            raise typer.Exit(2) from None
-        rows, missing = latest_single_receipts(Path(root), numbers)
-        if missing:
-            plan = plan_merge([])
-            plan["reason"] = "no_receipt"
-            plan["detail"] = f"no valid single receipt recorded for requests: {missing}"
-            plan["requests"] = numbers
-        else:
-            plan = plan_merge(rows, main_sha=main_sha)
-    else:
-        plan = plan_merge(_merge_receipt_input(file, stdin_flag, json_output), main_sha=main_sha)
-
-    if json_output:
-        typer.echo(json.dumps(plan, sort_keys=True))
-    else:
-        typer.echo(f"{str(plan['verdict']).upper()} {plan['reason']}: {plan['detail']}")
-    raise typer.Exit(1 if plan["verdict"] == "serial" else 0)
-
-
-@merge_receipt_app.command("verify")
-def merge_receipt_verify(
-    file: str | None = typer.Option(None, "--file", "-f", help="Path to a merge receipt JSON"),
-    stdin_flag: bool = typer.Option(False, "--stdin", help="Read receipt JSON from stdin"),
-    request: int | None = typer.Option(
-        None,
-        "--request",
-        help="Use this request's latest single receipt in --root instead of --file/--stdin",
-    ),
-    head: list[str] | None = typer.Option(  # noqa: B008 - typer repeatable-option pattern
-        None,
-        "--head",
-        help=(
-            "The pull request's latest commit, as observed by the caller: a bare 40-hex id "
-            "for a single receipt, or REQUEST=ID (repeat per member) for a batch"
-        ),
-    ),
-    root: str = typer.Option(".", "--root", help="Project root holding .hyodo/"),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
-) -> None:
-    """Read-only: does the receipt name the commit the pull request has now?
-
-    Compares each receipted ``head_sha`` with the pull request's latest commit
-    that you observed (HyoDo makes no network call). A commit pushed after the
-    receipt makes it STALE. A match is not approval.
-    Exit: 0 match · 1 stale or invalid receipt · 2 unobserved head or unreadable input.
-    """
-
-    def _fail(message: str) -> typer.Exit:
-        if json_output:
-            typer.echo(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
-        else:
-            typer.echo(f"ERROR: {message}", err=True)
-        return typer.Exit(2)
-
-    if request is not None:
-        if file or stdin_flag:
-            raise _fail("use --request or --file/--stdin, not both")
-        found, missing = latest_single_receipts(Path(root), [request])
-        if missing:
-            raise _fail(f"no valid single receipt recorded for request {request}")
-        data: object = found[0]
-    else:
-        data = _merge_receipt_input(file, stdin_flag, json_output)
-
-    if not head:
-        raise _fail("--head is required: the pull request's latest commit")
-    observed: dict[int, str] | str
-    if all("=" in item for item in head):
-        observed = {}
-        for item in head:
-            number, _, sha = item.partition("=")
-            if not number.strip().isdigit():
-                raise _fail("--head REQUEST=ID needs a request number before '='")
-            observed[int(number)] = sha
-    elif len(head) == 1 and "=" not in head[0]:
-        observed = head[0]
-    else:
-        raise _fail("--head: give one bare commit id, or REQUEST=ID for every member")
-
-    result = verify_receipt_head(data, observed)
-    exit_code = {HEAD_MATCH: 0, HEAD_STALE: 1, HEAD_INVALID: 1}.get(result["verdict"], 2)
-    if json_output:
-        typer.echo(json.dumps({**result, "exit_code": exit_code}, sort_keys=True))
-    elif result["verdict"] == HEAD_INVALID:
-        typer.echo("INVALID merge receipt: " + ", ".join(result["reasons"]))
-    else:
-        lines = [
-            f"  request {m['request']}: receipt {m['receipt_head']} · "
-            f"pull request {m['pr_head'] or 'not observed'} · {m['verdict']}"
-            for m in result["members"]
-        ]
-        typer.echo(f"{str(result['verdict']).upper()} receipt head versus pull request head")
-        for line in lines:
-            typer.echo(line)
-    raise typer.Exit(exit_code)
-
-
 @observation_app.command("record")
 def observation_record(
     file: str | None = typer.Option(
@@ -5533,14 +5379,14 @@ def observation_record(
         else:
             typer.echo("ERROR: one of --file or --stdin is required", err=True)
             raise typer.Exit(2)
-    except OSError:
+    except (OSError, UnicodeError):
         typer.echo("ERROR: observation input could not be read", err=True)
         raise typer.Exit(2) from None
 
     try:
-        raw = json.loads(payload_text)
-    except json.JSONDecodeError:
-        typer.echo("ERROR: observation is not valid JSON", err=True)
+        raw = parse_json(payload_text)
+    except (ValueError, RecursionError):
+        typer.echo("ERROR: observation cannot be read as JSON", err=True)
         raise typer.Exit(2) from None
 
     ok, reasons, normalized = validate_orchestration_observation(raw)
@@ -5567,6 +5413,7 @@ def observation_record(
 
 
 @event_app.command("record")
+@_hook_safe
 def event_record(
     file: str | None = typer.Option(
         None,
@@ -5609,13 +5456,14 @@ def event_record(
     native_response: bool = typer.Option(
         False,
         "--native-response",
-        help="Emit the host-native response envelope for Cursor or Codex.",
+        help="Ignored. Recording never returns a host permission response; use "
+        "`hyodo policy check --native-response` for that.",
     ),
     shadow: bool = typer.Option(
         False,
         "--shadow",
-        help="Stamp policy.shadow=true on the recorded event (shadow-mode "
-        "on-ramp installed by `hyodo connect --shadow`)",
+        help="Stamp policy.shadow=true on the recorded event and exit 0, also when the "
+        "input is invalid (shadow-mode on-ramp installed by `hyodo connect --shadow`)",
     ),
     actor_id: str | None = typer.Option(
         None,
@@ -5634,14 +5482,15 @@ def event_record(
 
     With --policy: evaluate policy, stamp policy.* on the event, always try to
     append (including DENY) for audit continuity. Exit 1 on DENY or invalid
-    event; exit 2 when input/policy path is unreadable or policy is unobserved;
-    exit 3 on ASK (operator decision required). With ``--hook claude-code``
-    this command plays the fire-and-forget PostToolUse role: it always exits 0
-    once the event is appended (regardless of the recorded decision), and
-    non-zero only when the ledger append itself fails. ``--shadow`` requires
-    ``--policy`` (there is no decision to shadow-stamp without one) and stamps
-    ``policy.shadow: true`` instead of changing the exit code — the honest exit
-    for a fire-and-forget hook is already 0.
+    event; exit 2 when the input, the policy or the ledger cannot be used or the
+    policy is unobserved; exit 3 on ASK (operator decision required). With
+    ``--hook claude-code`` this command plays the fire-and-forget PostToolUse
+    role: it exits 0 once the event is appended, regardless of the recorded
+    decision, and non-zero when the input cannot be used or the append fails.
+    ``--shadow`` requires ``--policy`` (there is no decision to shadow-stamp
+    without one). It stamps ``policy.shadow: true`` and exits 0 whatever the
+    decision is, also when the input cannot be used or the append fails. An
+    unsupported option exits 2 in every mode.
 
     HyoDo is a gate, not an agent runtime — callers must enforce DENY.
     """
@@ -5653,11 +5502,22 @@ def event_record(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
+    if hook is not None and hook not in _NATIVE_HOOKS:
+        message = f"unsupported --hook value: {hook}"
+        if json_output:
+            console.print_json(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
+        else:
+            console.print(f"[red]{message}[/red]")
+        raise typer.Exit(2)
+
     explicit_root = root is not None
     root_path = Path(root if root is not None else ".").resolve()
-    profile = _resolve_audience_or_exit(root_path, audience, "event record --policy", json_output)
+    profile, audience_error = _resolve_hook_audience(
+        root_path, audience, "event record --policy", json_output, hook=hook, shadow=shadow
+    )
     file_path = Path(file) if file else None
     data, err = _load_event_payload(file_path, stdin_flag)
+    err = audience_error or err
     if err in {"file_and_stdin", "missing_input"} or err is not None:
         if policy is not None and not json_output:
             typer.echo(
@@ -5670,8 +5530,13 @@ def event_record(
                     audience=profile.profile,
                 )
             )
-        code = 2
+        code = 0 if shadow else 2
         reasons = [err or "load_failed"]
+        if shadow:
+            typer.echo(
+                f"[SHADOW, not blocking] HYODO UNOBSERVED: cannot load event ({reasons[0]}).",
+                err=True,
+            )
         if json_output:
             console.print_json(json.dumps({"ok": False, "reasons": reasons, "exit_code": code}))
         else:
@@ -5680,13 +5545,6 @@ def event_record(
         raise typer.Exit(code)
 
     if hook is not None:
-        if hook not in _NATIVE_HOOKS:
-            message = f"unsupported --hook value: {hook}"
-            if json_output:
-                console.print_json(json.dumps({"ok": False, "reasons": [message], "exit_code": 2}))
-            else:
-                console.print(f"[red]{message}[/red]")
-            raise typer.Exit(2)
         mapped, map_err = _map_hook_payload(data, root_path, hook, explicit_root=explicit_root)
         if mapped is None:
             mapping_exit = 0 if shadow else 2
@@ -5731,7 +5589,12 @@ def event_record(
             )
         # A PostToolUse hook is fire-and-forget: it can never block, so an
         # unrecordable event exits 0 there and is reported as UNOBSERVED.
-        code = 0 if hook in _NATIVE_HOOKS else 1
+        code = 0 if shadow or hook in _NATIVE_HOOKS else 1
+        if shadow:
+            typer.echo(
+                f"[SHADOW, not blocking] HYODO UNOBSERVED: invalid event ({';'.join(reasons)}).",
+                err=True,
+            )
         if json_output:
             console.print_json(json.dumps({"ok": False, "reasons": reasons, "exit_code": code}))
         else:
@@ -5837,6 +5700,11 @@ def event_record(
             if shadow:
                 normalized["policy"] = {**normalized["policy"], "shadow": True}
             decision_label = decision.decision
+            if shadow and decision_label == "UNOBSERVED":
+                typer.echo(
+                    f"[SHADOW, not blocking] HYODO UNOBSERVED: {decision.reason or decision.rule_id}",
+                    err=True,
+                )
             if decision.trust_level >= 2:
                 ledger_obligation = {"ledger_write_required": True, "ledger_written": False}
 
@@ -5866,6 +5734,13 @@ def event_record(
                         for issue in edge_issues
                     )
                 )
+                edge_exit = 0 if shadow else 1
+                if shadow:
+                    typer.echo(
+                        "[SHADOW, not blocking] HYODO UNOBSERVED: invalid event edges "
+                        f"({';'.join(reasons)}). Not recorded.",
+                        err=True,
+                    )
                 if json_output:
                     console.print_json(
                         json.dumps(
@@ -5873,7 +5748,7 @@ def event_record(
                                 "ok": False,
                                 "reasons": reasons,
                                 "edge_issues": edge_issues,
-                                "exit_code": 1,
+                                "exit_code": edge_exit,
                                 "ledger": str(root_path / AGENT_EVENTS_RELATIVE_PATH),
                                 **ledger_obligation,
                             }
@@ -5883,7 +5758,7 @@ def event_record(
                     console.print("[red]INVALID[/red] event edges — not recorded")
                     for reason in reasons:
                         console.print(f"  - {reason}")
-                raise typer.Exit(1)
+                raise typer.Exit(edge_exit)
     if id_state == EVENT_ID_NEW and not append_agent_event(root_path, normalized):
         id_state = "append_failed"
     if id_state in (EVENT_ID_CONFLICT, EVENT_ID_UNOBSERVED, "ledger_corrupt", "append_failed"):
@@ -6100,6 +5975,21 @@ def _native_shadow_policy_response(
     return {"user_message": message, "agent_message": message}
 
 
+def _policy_error_payload(
+    hook: str | None, reason: str, shadow: bool, native_response: bool
+) -> dict[str, Any]:
+    """Return the JSON for a policy check that ended before a decision."""
+    if native_response and shadow:
+        return _native_shadow_policy_response(hook, "UNOBSERVED", reason)
+    return {
+        "decision": "UNOBSERVED",
+        "rule_id": None,
+        "reason": reason,
+        "exit_code": 0 if shadow else 2,
+        "shadow": shadow,
+    }
+
+
 def _policy_check_unobserved(
     verdict_state: dict[str, Any],
     reason: str,
@@ -6113,18 +6003,7 @@ def _policy_check_unobserved(
     exit_code = 0 if shadow else 2
     verdict_state.update(decision="UNOBSERVED", detail=reason)
     if json_output:
-        payload = (
-            _native_shadow_policy_response(hook, "UNOBSERVED", reason)
-            if native_response and shadow
-            else {
-                "decision": "UNOBSERVED",
-                "rule_id": None,
-                "reason": reason,
-                "exit_code": exit_code,
-                "shadow": shadow,
-            }
-        )
-        verdict_state["json_payload"] = payload
+        verdict_state["json_payload"] = _policy_error_payload(hook, reason, shadow, native_response)
     else:
         console.print(f"UNOBSERVED: {reason}; policy not evaluated.", markup=False)
     if hook is not None or shadow:
@@ -6135,6 +6014,7 @@ def _policy_check_unobserved(
 
 
 @policy_app.command("check")
+@_hook_safe
 def policy_check(
     file: str | None = typer.Option(
         None,
@@ -6203,7 +6083,9 @@ def policy_check(
         raise typer.BadParameter("--native-response requires --json")
     explicit_root = root is not None
     root_path = Path(root if root is not None else ".").resolve()
-    profile = _resolve_audience_or_exit(root_path, audience, "policy check", json_output)
+    profile, audience_error = _resolve_hook_audience(
+        root_path, audience, "policy check", json_output, hook=hook, shadow=shadow
+    )
     verdict_state: dict[str, Any] = {"unit": "surfaces"}
     verdict_state.update(
         decision="UNOBSERVED", detail="trust=UNOBSERVED, required evidence UNOBSERVED"
@@ -6217,8 +6099,23 @@ def policy_check(
         profile,
         native_response,
     ):
+        # An unsupported option is a caller error in every mode, whatever the input is.
+        if hook is not None and hook not in _NATIVE_HOOKS:
+            message = f"unsupported --hook value: {hook}"
+            if json_output:
+                verdict_state["json_payload"] = {
+                    "decision": "UNOBSERVED",
+                    "rule_id": None,
+                    "reason": message,
+                    "exit_code": 2,
+                }
+            else:
+                console.print(f"[red]{message}[/red]")
+            typer.echo(f"HYODO UNOBSERVED: {message}.", err=True)
+            raise typer.Exit(2)
         file_path = Path(file) if file else None
         data, err = _load_event_payload(file_path, stdin_flag)
+        err = audience_error or err
         if err is not None:
             _policy_check_unobserved(
                 verdict_state,
@@ -6231,19 +6128,6 @@ def policy_check(
 
         native_event_name: str | None = None
         if hook is not None:
-            if hook not in _NATIVE_HOOKS:
-                message = f"unsupported --hook value: {hook}"
-                if json_output:
-                    verdict_state["json_payload"] = {
-                        "decision": "UNOBSERVED",
-                        "rule_id": None,
-                        "reason": message,
-                        "exit_code": 2,
-                    }
-                else:
-                    console.print(f"[red]{message}[/red]")
-                typer.echo(f"HYODO UNOBSERVED: {message}.", err=True)
-                raise typer.Exit(2)
             if native_response and isinstance(data, dict):
                 native_event_name = data.get("hook_event_name")
             mapped, map_err = _map_hook_payload(data, root_path, hook, explicit_root=explicit_root)
@@ -6425,15 +6309,17 @@ def connect(
 
     With no target: detect harnesses present in this checkout, write nothing.
     Default is dry run — prints the exact files a target would create or
-    modify. ``--write`` performs the writes; a file `connect` did not create
-    itself gets a ``.bak`` alongside it on its first write. Running
-    ``--write`` twice with no other change makes no further edits.
+    modify. ``--write`` performs the writes; an existing
+    file gets a new ``.bak`` alongside it before each change. Running
+    ``--write`` twice with no other change edits only HyoDo's own record.
 
     Exit: dry run 0, except 2 for an unobserved target (``cursor``,
-    ``codex``) that writes nothing. ``--write``: 0 on success (including "already up
+    ``codex``) or for an existing file that HyoDo cannot safely change; both
+    write nothing. ``--write``: 0 on success (including "already up
     to date"), 1 if a confirmation was declined without ``--yes``, 2 on an
     unknown/unsupported target or a write error. ``--status``: 0 in sync, 2
-    when a written file has drifted from its recorded digest (UNOBSERVED).
+    when a written file has drifted from its recorded digest or the record
+    itself is unreadable (UNOBSERVED).
     """
     root_path = Path(root).resolve()
 
@@ -6521,7 +6407,18 @@ def connect(
             console.print(f"[red]{message}[/red]")
         raise typer.Exit(2)
 
-    plan = plan_target(target, root_path, shadow=shadow)
+    def _refuse(exc: OSError, prefix: str) -> None:
+        if json_output:
+            error = {"target": target, "status": "error", "message": str(exc), "exit_code": 2}
+            console.print_json(json.dumps(error))
+        else:
+            console.print(f"[red]{prefix}: {rich_escape(str(exc))}[/red]")
+
+    try:
+        plan = plan_target(target, root_path, shadow=shadow)
+    except OSError as exc:
+        _refuse(exc, "Nothing written")
+        raise typer.Exit(2) from exc
 
     if not write:
         if json_output:
@@ -6578,19 +6475,12 @@ def connect(
                 console.print(f"[yellow]{reason} - nothing written.[/yellow]")
             raise typer.Exit(1)
 
-    state = load_connect_state(root_path)
     try:
+        state = load_connect_state(root_path)
         plan = write_target(target, root_path, shadow=shadow, state=state)
         save_connect_state(root_path, state)
     except OSError as exc:
-        if json_output:
-            console.print_json(
-                json.dumps(
-                    {"target": target, "status": "error", "message": str(exc), "exit_code": 2}
-                )
-            )
-        else:
-            console.print(f"[red]Write failed: {exc}[/red]")
+        _refuse(exc, "Write failed")
         raise typer.Exit(2) from exc
 
     if json_output:
@@ -6801,12 +6691,19 @@ def _connect_host_with_confirm(root: Path, host: str) -> None:
     path).
     """
     console.print(f"\n[bold]Preview for '{host}':[/bold]")
-    connect_plan = plan_target("claude-code", root, shadow=False) if host == "claude-code" else None
+    try:
+        connect_plan = (
+            plan_target("claude-code", root, shadow=False) if host == "claude-code" else None
+        )
+        mcp_plan = plan_host(host, root)
+        state = load_connect_state(root) if connect_plan is not None else {}
+    except OSError as exc:
+        console.print(f"[red]Nothing written: {rich_escape(str(exc))}[/red]")
+        return
     if connect_plan is not None:
         console.print(f"  connect claude-code: {rich_escape(str(connect_plan.message))}")
         for planned_file in connect_plan.files:
             console.print(f"    {rich_escape(str(planned_file.path))}")
-    mcp_plan = plan_host(host, root)
     console.print(f"  mcp config {rich_escape(str(host))}: {rich_escape(str(mcp_plan.message))}")
     if mcp_plan.path is not None:
         scope = " (global, not project-scoped)" if host in {"codex", "claude-desktop"} else ""
@@ -6819,11 +6716,14 @@ def _connect_host_with_confirm(root: Path, host: str) -> None:
         console.print("[yellow]Declined — nothing written.[/yellow]")
         return
 
-    if connect_plan is not None:
-        state = load_connect_state(root)
-        write_target("claude-code", root, shadow=False, state=state)
-        save_connect_state(root, state)
-    write_host(host, root)
+    try:
+        if connect_plan is not None:
+            write_target("claude-code", root, shadow=False, state=state)
+            save_connect_state(root, state)
+        write_host(host, root)
+    except OSError as exc:
+        console.print(f"[red]Write failed: {rich_escape(str(exc))}[/red]")
+        return
     console.print(f"[green]Connected {host}.[/green]")
 
 

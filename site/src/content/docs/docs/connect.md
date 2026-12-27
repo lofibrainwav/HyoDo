@@ -26,8 +26,7 @@ by hand.
 
 - `.hyodo/connect.json`: which targets were written, when, shadow or
   enforced, and the digest of every file `connect` wrote.
-- A `.bak` alongside any file HyoDo did not create itself, on its first
-  write.
+- A new `.bak` alongside an existing file, each time before it is changed. An earlier backup is never replaced; the next one is `.bak.1`.
 - `hyodo connect claude-code --write` also bootstraps `.hyodo/policy.toml`
   when no policy file exists yet, and tracks its digest in `connect.json`
   the same way it tracks `.claude/settings.json` (so `--status` reports
@@ -41,7 +40,7 @@ by hand.
 ## What is never stored
 
 - Anything HyoDo does not own inside a target file — other hooks, other
-  pre-commit repos, other keys are left untouched.
+  pre-commit repos, other keys keep their value.
 - A silently-blocked decision: HyoDo's Claude Code `PreToolUse` hook uses
   only exit 0 or 2, so `ASK` and `UNOBSERVED` are enforced as a hard
   block the moment the hook is installed — a real behavior change, not a
@@ -60,6 +59,7 @@ by hand.
 | Dry run, or `<target>` preview (`claude-code`, `pre-commit`, `github-actions`) | 0 |
 | `cursor` or `codex` (nothing written, `status: unobserved`) | 2 |
 | `--write` succeeded (including "already up to date") | 0 |
+| An existing file cannot be read, parsed or extended, also in a preview (nothing written) | 2 |
 | Confirmation declined without `--yes` | 1 |
 | Unknown/unsupported target, or a write error | 2 |
 | `--status`: in sync | 0 |

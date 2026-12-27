@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from hyodo.events import (
     validate_event,
 )
 from hyodo.host_adapters._common import map_tool_payload
+from hyodo.json_input import parse_json
 
 CODEX_PRE_EVENTS = frozenset({"PreToolUse"})
 CODEX_POST_EVENTS = frozenset({"PostToolUse"})
@@ -52,7 +52,7 @@ def _recorded_prompt_id(root: Path, session_id: str, turn_id: str) -> str | None
     """Return an existing matching prompt id; never synthesize one from a hook."""
     ledger = root / ".hyodo" / "agent-events.jsonl"
     try:
-        lines = ledger.read_text(encoding="utf-8").splitlines()
+        lines = ledger.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeError):
         return None
     expected = f"codex:{CODEX_PROMPT_EVENT}:{session_id}:{turn_id}"
@@ -61,8 +61,8 @@ def _recorded_prompt_id(root: Path, session_id: str, turn_id: str) -> str | None
         if not line.strip():
             continue
         try:
-            candidate = json.loads(line)
-        except (json.JSONDecodeError, TypeError):
+            candidate = parse_json(line)
+        except ValueError:
             return None
         if not isinstance(candidate, dict):
             return None

@@ -22,6 +22,7 @@ from typing import Any
 
 from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, read_agent_events
+from hyodo.json_input import parse_json
 
 FRICTION_CONTRIBUTION_SCHEMA_VERSION = "hyodo.friction-contribution/v1"
 FRICTION_STATE_SCHEMA_VERSION = "hyodo.friction-state/v1"
@@ -540,7 +541,7 @@ def load_friction_state(root: Path) -> FrictionState:
     if not path.exists():
         return FrictionState(enabled=False, state="default_off")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = parse_json(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return FrictionState(enabled=False, state="unobserved")
     if not isinstance(payload, dict) or payload.get("schema") != FRICTION_STATE_SCHEMA_VERSION:

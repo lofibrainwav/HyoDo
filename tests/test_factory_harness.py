@@ -346,32 +346,18 @@ def test_factory_history_bounded_tail_keeps_only_a_complete_latest_row(tmp_path:
     assert all(r["state"] == "UNOBSERVED" and r["evidence_refs"] == [] for r in receipts)
 
 
-@pytest.mark.parametrize(
-    ("fault", "error_type"),
-    [("unhashable_status", "TypeError"), ("deep_json", "RecursionError")],
-)
 def test_factory_history_collector_failure_keeps_the_whole_measurement_unobserved(
-    tmp_path: Path, fault: str, error_type: str
+    tmp_path: Path,
 ) -> None:
+    error_type = "TypeError"
     factory = _load_factory_module()
     repo = tmp_path / "workspace"
     sha = _init_clean_repo(repo)
     _write_factory_history(repo, sha)
     history = repo / ".hyodo" / "history.jsonl"
-    if fault == "unhashable_status":
-        malformed = json.loads(history.read_text(encoding="utf-8"))
-        malformed["gates"]["safety"] = {"pillar": "goodness", "status": []}
-        latest = json.dumps(malformed)
-    else:
-        # From CPython 3.14 the C recursion guard follows the real stack, so
-        # the nesting depth json rejects depends on the platform: Linux CI
-        # 3.14.10 rejects 20_000 levels, while macOS arm64 3.14.7 and 3.15.0
-        # parse 100_000 and reject 200_000. 500_000 levels exceed both and
-        # keep the line (1_000_001 bytes) under the factory's 1 MiB row bound.
-        depth = 500_000
-        latest = "[" * depth + "0" + "]" * depth
-        with pytest.raises(RecursionError):
-            json.loads(latest)
+    malformed = json.loads(history.read_text(encoding="utf-8"))
+    malformed["gates"]["safety"] = {"pillar": "goodness", "status": []}
+    latest = json.dumps(malformed)
     with history.open("a", encoding="utf-8") as stream:
         stream.write(latest + "\n")
     before = history.read_bytes()
@@ -398,6 +384,35 @@ def test_factory_history_collector_failure_keeps_the_whole_measurement_unobserve
     assert bundle["authority"] == "UNOBSERVED"
     assert bundle["external_action_allowed"] is False
     assert history.read_bytes() == before
+
+
+def test_factory_newest_unparseable_history_row_is_the_same_as_a_damaged_row(
+    tmp_path: Path,
+) -> None:
+    # From CPython 3.14 the C recursion guard follows the real stack, so the
+    # nesting depth json rejects depends on the platform: Linux CI 3.14.10
+    # rejects 20_000 levels, while macOS arm64 3.14.7 and 3.15.0 parse 100_000
+    # and reject 200_000. 500_000 levels exceed both and keep the line
+    # (1_000_001 bytes) under the factory's 1 MiB row bound.
+    depth = 500_000
+    nested = "[" * depth + "0" + "]" * depth
+    with pytest.raises(RecursionError):
+        json.loads(nested)
+    factory = _load_factory_module()
+    states = []
+    for number, latest in enumerate(("{", nested, "9" * 5_000)):
+        repo = tmp_path / f"workspace{number}"
+        sha = _init_clean_repo(repo)
+        _write_factory_history(repo, sha)
+        with (repo / ".hyodo" / "history.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(latest + "\n")
+        bundle = _run_unified_factory_pipeline(factory, repo)
+        plates = {p["lens"]: p["state"] for p in bundle["six_lens_measurement"]["plates"]}
+        # The gate lenses need the newest row, so an older row cannot replace it.
+        assert {plates[lens] for lens in ("truth", "goodness", "beauty")} == {"UNOBSERVED"}
+        assert {r["state"] for r in bundle["lens_evidence_receipts"]} == {"UNOBSERVED"}
+        states.append(plates)
+    assert states[0] == states[1] == states[2]
 
 
 def test_gate_01_core_works_when_all_external_skills_removed(tmp_path: Path) -> None:

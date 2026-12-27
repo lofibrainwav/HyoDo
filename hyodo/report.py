@@ -13,6 +13,7 @@ from hyodo.event_graph import build_event_graph, render_event_graph_json
 from hyodo.events import AGENT_EVENTS_RELATIVE_PATH, read_agent_events
 from hyodo.graph_export import compute_backlinks
 from hyodo.graph_view import build_actor_rows
+from hyodo.json_input import parse_json
 from hyodo.ledger_origin import ORIGIN_DIVERGED, ORIGIN_UNVERIFIED, ledger_origin
 from hyodo.policy import POLICY_RELATIVE_PATH, try_load_policy
 
@@ -27,9 +28,11 @@ def _eval_summary(root: Path) -> tuple[str, float | None]:
         return "Not measured", None
     try:
         rows = [
-            json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line
+            parse_json(line)
+            for line in ledger.read_text(encoding="utf-8").split("\n")
+            if line.strip()
         ]
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return "Not measured", None
     rates: list[float] = []
     for row in rows:

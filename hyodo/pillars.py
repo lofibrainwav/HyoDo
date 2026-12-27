@@ -20,6 +20,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import parse_json
 from hyodo.workspace_io import open_workspace_file, open_workspace_root
 
 HISTORY_RELATIVE_PATH = Path(".hyodo") / "history.jsonl"
@@ -87,7 +88,7 @@ def _pyproject_project_name(root: Path) -> str | None:
     """
     try:
         text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     in_project_table = False
     for raw_line in text.splitlines():
@@ -161,7 +162,7 @@ def _parse_python_files(paths: list[Path]) -> list[ast.Module]:
     for path in paths:
         try:
             trees.append(ast.parse(path.read_text(encoding="utf-8")))
-        except (OSError, SyntaxError):
+        except (OSError, SyntaxError, ValueError, RecursionError):
             # An unreadable file is a missing data point, not a zero; the
             # remaining files still produce an honest partial measurement.
             continue
@@ -420,7 +421,7 @@ def collect_yeong_evidence(root: Path, *, root_fd: int | None = None) -> dict[st
                 return empty
             fd = _open_history_file(root, pinned_fd, os.O_RDONLY)
             with os.fdopen(fd, "r", encoding="utf-8") as handle:
-                lines = handle.read().splitlines()
+                lines = handle.read().split("\n")
             if not history_root_matches(root, pinned_fd):
                 return empty
     except (OSError, UnicodeError, RuntimeError):
@@ -432,7 +433,7 @@ def collect_yeong_evidence(root: Path, *, root_fd: int | None = None) -> dict[st
         if not line:
             continue
         try:
-            parsed = json.loads(line)
+            parsed = parse_json(line)
         except json.JSONDecodeError:
             corrupt_lines += 1
             continue

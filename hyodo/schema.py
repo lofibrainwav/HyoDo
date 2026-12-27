@@ -11,6 +11,8 @@ from jsonschema.exceptions import SchemaError
 from jsonschema.validators import validator_for
 from referencing.exceptions import Unresolvable
 
+from hyodo.json_input import parse_json
+
 JsonValue = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 
 
@@ -25,13 +27,13 @@ def _load_json(path: Path, *, kind: str) -> tuple[JsonValue | None, dict[str, st
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None, {"code": f"{kind}_missing", "message": f"{kind} file does not exist"}
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return None, {"code": f"{kind}_unreadable", "message": str(exc)}
 
     if not text.strip():
         return None, {"code": f"{kind}_empty", "message": f"{kind} file is empty"}
     try:
-        return json.loads(text), None
+        return parse_json(text), None
     except json.JSONDecodeError as exc:
         return None, {"code": f"{kind}_not_json", "message": exc.msg}
 

@@ -33,17 +33,21 @@ A dual-host `allowed_tools` copy file (Claude Code names plus Cursor/demo
 names) lives at [`examples/host-policies/`](../examples/host-policies/). It
 is an allowlist, not a hook adapter — copying it does not make a live
 Cursor/Codex canary observed. For a native hook command, pipe the host payload
-to `hyodo event record --stdin --hook cursor` or `--hook codex` (and use
-`hyodo policy check --stdin --hook ...` to calculate the HyoDo decision for a
-pre-action payload). Add `--native-response --json` when the caller is a
-Cursor or Codex command hook and needs the host-native response envelope.
+to one of these two commands:
+
+- To record what happened: `hyodo event record --stdin --hook cursor` (or
+  `--hook codex`). This never returns a host permission response.
+- To answer the host before an action:
+  `hyodo policy check --stdin --hook cursor --native-response --json` (or
+  `--hook codex`). `event record` ignores `--native-response`.
+
 Serialization is verified by fixtures; live host enforcement remains
 `UNOBSERVED` until a real callback receipt is captured. The Codex canary
 (codex-cli 0.154.0) observed *recording*, not enforcement: it ran `event
 record`, and that canary did not observe a host honoring a returned decision.
 Later runs on codex-cli 0.172.0 did observe blocking (below).
 
-Both native-response modes exit 0 when they emit a valid permission envelope:
+Both `policy check` native-response modes exit 0 when they emit a valid permission envelope:
 
 - `--hook codex --native-response --json`: `ALLOW` becomes `allow`;
   `DENY`, `ASK`, and `UNOBSERVED` become `deny`. Codex consumes the
@@ -58,9 +62,12 @@ Both native-response modes exit 0 when they emit a valid permission envelope:
   or an uncaught exception. A post-action event cannot grant pre-action
   permission.
 - With `--shadow`, stdout is a message-only object and exit is 0, including
-  handled input errors. No permission or rewrite field is returned. The real
+  input errors, a wrong `HYODO_AUDIENCE` value, a `--root` that cannot be
+  resolved, and an unexpected HyoDo error. An unsupported option still exits 2,
+  and so does a wrong `--audience`. No permission or rewrite field is returned. The real
   decision remains in the message; shadow does not substitute `allow`.
-- Without `--native-response`, the plain CLI exits 0/1/2/3 are unchanged.
+- Without `--native-response` and `--shadow`, the plain CLI exits 0/1/2/3 are
+  unchanged. With `--shadow`, the exit is 0 unless an option is unsupported.
 
 A hook that cannot start or is killed has no completed HyoDo response.
 Codex's own sandbox/approval policy remains necessary; Cursor's
@@ -81,12 +88,25 @@ The adapter boundary is documented in [`HOST_ADAPTERS.md`](./HOST_ADAPTERS.md).
 Fixture tests prove `hyodo_adapter = BUILT`; they do not promote
 `live_canary = UNOBSERVED` to `OBSERVED`.
 
-Every file HyoDo did not create itself gets a `.bak` alongside it on its first
-write; everything HyoDo does not own in that file (other hooks, other
-pre-commit repos, other keys) is left untouched. Running `--write` twice with
-no other change makes no further edits. A `.hyodo/policy.toml` that already
-exists — written by HyoDo before or authored by the operator — is never
-overwritten; `connect` only creates one when the file is absent.
+Each time before `--write` changes an existing file, it makes a new `.bak` alongside it.
+Only the owner can read the backup on macOS and Linux; on Windows, and on a disk without
+access rules such as exFAT, the system decides. An earlier backup is never replaced or
+used again: if `.bak` exists, the new one is `.bak.1`, then `.bak.2`. Everything HyoDo
+does not own in that file (other hooks, other pre-commit repos, other keys) keeps its
+value. If another hook is in the same group as the HyoDo hook, it stays there with its
+matcher, and the HyoDo hook moves to its own group.
+
+The HyoDo hook is recognized by its exact command. Every copy of it is replaced by one
+new hook for all tools, so a changed matcher or timeout is lost. If the command has other
+options, such as `--root /other`, HyoDo did not write it: `connect claude-code` exits 2
+and changes nothing. A command that starts in another way, such as a full path or a
+wrapper, counts as another hook. It stays, and also blocks in shadow mode if it did before.
+
+In a JSON file the keys are sorted and the layout is new. Running `--write` twice with
+no other change makes no further edits to these files; only the `written_at` time in
+`.hyodo/connect.json` changes. A `.hyodo/policy.toml` that already exists — written by
+HyoDo before or authored by the operator — is never overwritten; `connect` only creates
+one when the file is absent.
 
 The `pre-commit` and `github-actions` targets always enforce (`--shadow` has
 no effect on them); only the Claude Code `PreToolUse` gate has a shadow mode.
@@ -147,17 +167,16 @@ exits 0 once the ledger append succeeds.
 | malformed/unparseable hook payload | 2 |
 | hook did not run (missing `hyodo`, timeout, interpreter failure) | no HyoDo exit; the host decides (below) |
 
-A hook that fails to run returns no HyoDo decision. Claude Code's default for
-a failed hook is `"onFailure": "continue"`: the tool runs. In enforce mode,
-`hyodo connect claude-code --write` sets `"onFailure": "block"` on the HyoDo
-`PreToolUse` entry, so a failed hook blocks the tool instead; shadow mode
-leaves it non-blocking. Installs written by an earlier HyoDo version do not
-have it and stay fail-open until you re-run `hyodo connect claude-code
---write`; `hyodo connect claude-code --status` still reports such an install
-as in sync, because it compares only the recorded digest. Both behaviours were
-observed on Claude Code 2.1.332. The host changelog lists `onFailure: "block"`
-for command hooks from 2.1.295, so use 2.1.295 or later; how an older host
-treats the unknown key was not tested.
+A hook that fails to run returns no HyoDo decision. Claude Code's default for a failed
+hook is `"onFailure": "continue"`: the tool runs. In enforce mode, `hyodo connect
+claude-code --write` sets `"onFailure": "block"` on the HyoDo `PreToolUse` entry, so a
+failed hook blocks the tool instead; shadow mode leaves it non-blocking. Installs
+written by an earlier HyoDo version do not have it and stay fail-open until you re-run
+`hyodo connect claude-code --write`; `hyodo connect claude-code --status` still reports
+such an install as in sync, because it compares only the recorded digest, which ignores
+line ends. Both behaviours were observed on Claude Code 2.1.332. The host changelog
+lists `onFailure: "block"` for command hooks from 2.1.295, so use 2.1.295 or later; how
+an older host treats the unknown key was not tested.
 
 The mapped event also carries `actor_id`, set to the hook payload's own
 `session_id` — the same value already used as `run_id`. `actor_id` is an
@@ -186,13 +205,32 @@ see, and what the host still has to enforce are in
 ## Exit codes
 
 `connect` with no target, or a `<target>` preview for `claude-code`,
-`pre-commit`, or `github-actions`: 0. `connect cursor` and `connect codex`
-write nothing and exit 2 (`status: unobserved`), with or without `--write`.
-`connect <target> --write`: 0 on success (including "already up to date"), 1
-if a per-target confirmation was declined without `--yes`, 2 on an
-unknown/unsupported target or a write error. `connect --status`: 0 in
-sync, 2 when a written file has drifted from its recorded digest
-(`UNOBSERVED`).
+`pre-commit`, or `github-actions`: 0. If an existing file that the target
+depends on cannot be read or safely merged, the preview and `--write` both
+exit 2 and write nothing. This covers text that cannot be read, and JSON that cannot
+be parsed, has the wrong type, has the same key twice in one object, or has a value
+that JSON does not define, such as `NaN`. A number that is too big for a float is refused too.
+
+`.pre-commit-config.yaml` is read with PyYAML, the parser that `pre-commit` itself
+uses. It must be one block mapping, and `repos` must be a block list, empty, or
+absent; `repos: []` and more than 100 nested levels are refused. The new text is read
+again before it is written. If anything except the one HyoDo entry would differ, nothing
+is written. It is also loaded, as `pre-commit` does, and nothing is written if the loader
+refuses it, as for an undefined alias, or does not find the HyoDo entry in `repos`, as
+when a later key has the same meaning. Comments, layout and line ends are outside this
+check, and stay because the rest of the text is copied. An entry that 4.24.3 wrote with
+the wrong indent is repaired; any other invalid YAML is refused. If the
+file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only
+its indent and the plain version in `rev` can differ. The `rev` line itself is
+rewritten: a comment on it is removed.
+
+`.github/workflows/hyodo.yml` is not merged: an existing file with that name is
+replaced. The earlier file is kept as a backup. `connect cursor` and `connect codex`
+write nothing and exit 2 (`status: unobserved`), with or without `--write`. `connect
+<target> --write`: 0 on success (including "already up to date"), 1 if a per-target
+confirmation was declined without `--yes`, 2 on an unknown/unsupported target or a write
+error. `connect --status`: 0 in sync, 2 when a written file has drifted from its
+recorded digest or `.hyodo/connect.json` itself cannot be read (`UNOBSERVED`).
 
 State lives at `.hyodo/connect.json` (schema `hyodo.connect/v1`): which
 targets were written, when, shadow or enforced, and the digest of every file

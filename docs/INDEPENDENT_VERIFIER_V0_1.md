@@ -154,8 +154,11 @@ the host through its existing approval path.
 Candidate observation disables optional Git writes and repository fsmonitor
 programs. It reads filter configuration names and tracked attributes without
 running conversions. If an executable clean/process filter applies to a tracked
-file, or the index contains a gitlink, worktree state remains `UNOBSERVED` rather
+file, or the index contains a gitlink, and nothing is staged, worktree state remains
+`UNOBSERVED` rather
 than running repository programs or entering a submodule. An unused global
-filter does not block an unrelated checkout. Failed or timed-out metadata reads
+filter does not block an unrelated checkout. A staged change, including the
+removal of a submodule, makes the checkout dirty even if a submodule or an active
+filter remains. Failed or timed-out metadata reads
 also remain unobserved. This is a read-only observation contract, not process
 isolation from another actor concurrently changing Git configuration.

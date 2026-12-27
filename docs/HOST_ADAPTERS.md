@@ -45,7 +45,8 @@ rejects an `updatedInput` rewrite unless the decision is `ALLOW`.
 Native shadow emits a message-only object, with the real decision and exit 0:
 `systemMessage` for Codex, `user_message`/`agent_message` for Cursor.
 It emits neither an allow nor a deny, and no rewrite. The same non-authorizing
-shape applies to handled malformed-input errors. See the
+shape applies to malformed input, a wrong `HYODO_AUDIENCE` value and an
+unexpected HyoDo error; an unsupported option still exits 2. See the
 [2026-12-14 verification receipt](./research/HOST_WRAPPER_CONTRACT_2026-12-14.md)
 for regression coverage and the installed Cursor schema/merge evidence.
 

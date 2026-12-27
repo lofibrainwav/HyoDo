@@ -31,6 +31,7 @@ from typing import Any
 
 from hyodo.access_ledger import ACCESS_LEDGER_PATH
 from hyodo.events import AGENT_EVENTS_RELATIVE_PATH, read_agent_events
+from hyodo.json_input import parse_json
 from hyodo.ledger_origin import ORIGIN_DIVERGED, ORIGIN_UNVERIFIED, ledger_continuity
 from hyodo.pairing import load_pairing, pairing_path
 from hyodo.policy import POLICY_RELATIVE_PATH, try_load_policy
@@ -88,7 +89,7 @@ def _read_access_entries(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
     if not path.exists():
         return [], 0
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeDecodeError):
         return None, 0
     entries: list[dict[str, Any]] = []
@@ -98,7 +99,7 @@ def _read_access_entries(root: Path) -> tuple[list[dict[str, Any]] | None, int]:
         if not line:
             continue
         try:
-            parsed = json.loads(line)
+            parsed = parse_json(line)
         except json.JSONDecodeError:
             corrupt += 1
             continue

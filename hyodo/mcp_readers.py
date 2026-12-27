@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo import __version__
+from hyodo.json_input import parse_json
 from hyodo.workspace_io import open_private_directory
 
 READER_SCHEMA_VERSION = "hyodo.mcp-reader/v1"
@@ -578,7 +579,7 @@ def prune_retired_registrations(
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
                 with os.fdopen(fd, "r", encoding="utf-8") as handle:
-                    record = json.load(handle)
+                    record = parse_json(handle.read())
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 continue
             if (
@@ -735,7 +736,7 @@ def load_registrations(directory: Path | None = None) -> tuple[list[dict[str, An
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
                 with os.fdopen(fd, "r", encoding="utf-8") as handle:
-                    raw = json.load(handle)
+                    raw = parse_json(handle.read())
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 corrupt += 1
                 continue

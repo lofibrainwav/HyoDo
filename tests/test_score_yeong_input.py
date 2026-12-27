@@ -6,13 +6,14 @@ Two promises are pinned here:
   five-input command printed before (``fixtures/score_five_input_golden.json``
   was captured from the command before this input existed);
 * with them, the 永 state is the canonical ``hyodo.lens-evidence/v1`` eternity
-  receipt, reported beside the score. Missing or stale evidence is
-  ``UNOBSERVED``, never ``OBSERVED``, and the five-input result never changes.
+  receipt, reported beside the score. Evidence that is missing or about another
+  commit is ``UNOBSERVED``, never ``OBSERVED``, and the five-input result never changes.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -168,7 +169,7 @@ def test_from_check_text_reports_the_state(tmp_path: Path, monkeypatch: pytest.M
 
 
 # --------------------------------------------------------------------------- #
-# Missing or stale 永 evidence is UNOBSERVED, never a pass
+# Missing 永 evidence, or evidence for another commit, is UNOBSERVED, never a pass
 # --------------------------------------------------------------------------- #
 
 
@@ -181,7 +182,7 @@ def _assert_unobserved(result: Any, *residuals: str) -> None:
         assert residual in result.output
 
 
-def test_evidence_for_another_commit_is_stale_and_unobserved(
+def test_evidence_for_another_commit_is_unobserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     evidence, _ = _evidence(tmp_path, monkeypatch)
@@ -210,6 +211,21 @@ def test_evidence_that_never_ran_the_gate_is_unobserved(
 def test_missing_evidence_file_is_unobserved_not_a_crash(tmp_path: Path) -> None:
     result = runner.invoke(app, _yeong(tmp_path / "nope.json", "a" * 40))
     _assert_unobserved(result, "yeong_evidence_unreadable")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_as_evidence_is_unobserved_and_does_not_block(tmp_path: Path) -> None:
+    pipe = tmp_path / "evidence"
+    os.mkfifo(pipe)
+    result = subprocess.run(
+        [sys.executable, "-m", "hyodo.cli.main", *_yeong(pipe, "a" * 40, "--json")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "yeong_evidence_unreadable" in result.stdout
 
 
 @pytest.mark.parametrize("body", ["{not json", "[]", '{"schema_version": "other"}'])
