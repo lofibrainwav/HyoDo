@@ -271,7 +271,7 @@ def run_inspect(
 
     ignore_patterns = list(ignore or [])
     entries, unlisted = _walk_files(target)
-    outputs = tuple(output.resolve() for output in manifest_paths(base_root))
+    outputs = manifest_paths(base_root)
 
     files: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
@@ -485,11 +485,16 @@ def manifest_paths(root: str | Path) -> tuple[Path, Path]:
 
 
 def _is_output(entry: Path, outputs: tuple[Path, ...]) -> bool:
-    """Whether *entry* is, or links to, a file that this run writes (it may not exist yet)."""
+    """Whether *entry* is, or links to, a file that this run writes (it may not exist yet).
+
+    The file itself is compared, not its name: a disk that ignores case has more than one
+    name for it. Only a link to a file that does not exist yet is compared by name.
+    """
     try:
-        if not entry.is_symlink() and entry.name not in {output.name for output in outputs}:
-            return False
-        return entry.resolve() in outputs
+        if entry.exists():
+            return any(_same_file(entry, output) for output in outputs)
+        target = str(entry.resolve()).casefold()
+        return target in {str(output.resolve()).casefold() for output in outputs}
     except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return False
 

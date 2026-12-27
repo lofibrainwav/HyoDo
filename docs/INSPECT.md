@@ -11,7 +11,8 @@ silently treated as "checked and clean".
 
 `hyodo inspect` is a local report generator. It writes only its two manifest
 files under `.hyodo/`, and each run writes them again in place, so their access rules
-stay. It never reads them as input, also if they are inside the inspected directory. If
+stay. It never reads them as input, also if they are inside the inspected directory, or if a
+disk that ignores case shows them under a name in other case. If
 `.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or
 has a second name (a hard link), nothing is written and the exit is 2. This check does not
 protect against another process that changes `.hyodo` at the same time. A

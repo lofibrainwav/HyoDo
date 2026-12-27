@@ -173,3 +173,22 @@ def test_the_files_are_listed_in_the_order_of_a_walk_by_name(tree: Path) -> None
     assert _inspect(tree).exit_code == 0
     paths = [row["path"] for row in _manifest(tree)["files"]]
     assert paths == sorted(paths, key=lambda path: path.split("/"))
+
+
+def test_an_output_under_a_name_in_other_case_is_not_input(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / ".hyodo").mkdir(parents=True)
+    (root / "a.txt").write_text("a\n")
+    (root / ".hyodo" / "FOLDER-MANIFEST.JSON").write_text("{}")
+    same_file = (root / ".hyodo" / "folder-manifest.json").exists()  # the disk ignores case
+    (root / "link").symlink_to(".HYODO/chunks-manifest.json")
+    seen = []
+    for _ in range(3):
+        result = _inspect(root)
+        assert result.exit_code == 0, result.output
+        made = json.loads((root / ".hyodo" / "folder-manifest.json").read_text())
+        made.pop("generated_at")
+        seen.append(made)
+    assert seen[0] == seen[1] == seen[2]
+    names = [row["path"] for row in seen[0]["files"]]
+    assert names == (["a.txt"] if same_file else [".hyodo/FOLDER-MANIFEST.JSON", "a.txt"])
