@@ -91,6 +91,10 @@ domain); only trust level 3 (full delegation) does. See
 | `skills lens` | 0 (report only) | n/a | 2 (manifest missing, malformed, or source digest mismatch) | n/a |
 | `skills propose` | 0 | n/a | 2 (source digest mismatch) | n/a |
 
+If `ingest` would change a `manifest.json` that cannot be read, it exits 2 and writes
+nothing. A decision that does not proceed (`DENY`, `UNOBSERVED`, or `ASK` without
+`--yes`) is recorded first and keeps its exit code, whatever the manifest holds.
+
 An `ASK` from `ingest` writes nothing to the manifest; re-run with `--yes`
 (records a `human_response`-shaped approval event, then proceeds) or after
 granting trust level 3. `lens` treats a missing manifest (nothing ingested

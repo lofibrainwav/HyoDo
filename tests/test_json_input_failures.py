@@ -646,6 +646,21 @@ def test_a_refused_skill_ingest_writes_no_ledger_row(tmp_path: Path, node: bool)
     assert json.loads(result.stdout)["reasons"] == ["manifest_malformed"]
     assert _files(tmp_path) == before
 
+    # A decision that does not change the manifest is recorded, as in 4.24.3.
+    policy = tmp_path / ".hyodo" / "policy.toml"
+    ledger = tmp_path / ".hyodo" / "agent-events.jsonl"
+    for rule, extra, code, decision in (
+        ('allowed_tools = ["None"]', ["--yes"], 1, "DENY"),
+        ("", [], 3, "ASK"),
+    ):
+        policy.write_text(f'schema = "hyodo.policy/v1"\n{rule}\n')
+        ledger.unlink(missing_ok=True)
+        result = CliRunner().invoke(cli.app, [*args, "--root", str(tmp_path), "--json", *extra])
+        assert result.exit_code == code, result.output
+        (row,) = ledger.read_text().splitlines()
+        assert json.loads(row)["policy"]["decision"] == decision
+        assert manifest.read_text() == '{"schema": "hyodo.skills-manifest/v1", "skills": [1]}'
+
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 @pytest.mark.parametrize(

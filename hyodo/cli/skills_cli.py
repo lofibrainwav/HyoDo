@@ -217,10 +217,13 @@ def _skills_ingest_from_node(
                 console.print(f"[red]{message}[/red]")
             raise typer.Exit(2)
 
-    # Before the first ledger row: a refusal must leave every file as it was.
-    existing_skills = _existing_skills(root_path, json_output=json_output)
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
+    # Only a decision that would change the manifest needs to read it. That is before the
+    # first ledger row, so a refusal leaves every file as it was; a denial is recorded.
+    existing_skills: list[dict[str, Any]] = []
+    if decision.decision == "ALLOW" or (decision.decision == "ASK" and yes):
+        existing_skills = _existing_skills(root_path, json_output=json_output)
     stamped = apply_decision_to_event(normalized, decision)
     append_agent_event(root_path, stamped)
 
@@ -368,10 +371,13 @@ def skills_ingest(
                 console.print(f"[red]{message}[/red]")
             raise typer.Exit(2)
 
-    # Before the first ledger row: a refusal must leave every file as it was.
-    existing_skills = _existing_skills(root_path, json_output=json_output)
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
+    # Only a decision that would change the manifest needs to read it. That is before the
+    # first ledger row, so a refusal leaves every file as it was; a denial is recorded.
+    existing_skills: list[dict[str, Any]] = []
+    if decision.decision == "ALLOW" or (decision.decision == "ASK" and yes):
+        existing_skills = _existing_skills(root_path, json_output=json_output)
     stamped = apply_decision_to_event(normalized, decision)
     append_agent_event(root_path, stamped)
 
