@@ -89,11 +89,13 @@ Fixture tests prove `hyodo_adapter = BUILT`; they do not promote
 `live_canary = UNOBSERVED` to `OBSERVED`.
 
 Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak`
-alongside it, which only the owner can read. An earlier backup is never replaced: if
-`.bak` exists with other content, the new one is `.bak.1`, then `.bak.2`. Everything
-HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) keeps
-its value. If another hook is in the same group as the HyoDo hook, it stays there with
-its matcher, and the HyoDo hook moves to its own group.
+alongside it, also if only its line ends are different. Only the owner can read the
+backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT,
+the system decides. An earlier backup is never replaced: if `.bak` exists with other
+content, the new one is `.bak.1`, then `.bak.2`. Everything HyoDo does not own in that
+file (other hooks, other pre-commit repos, other keys) keeps its value. If another hook
+is in the same group as the HyoDo hook, it stays there with its matcher, and the HyoDo
+hook moves to its own group.
 
 The HyoDo hook is recognized by its exact command. Every copy of it is replaced by one
 new hook for all tools, so a changed matcher or timeout is lost. If the command has other
@@ -166,17 +168,16 @@ exits 0 once the ledger append succeeds.
 | malformed/unparseable hook payload | 2 |
 | hook did not run (missing `hyodo`, timeout, interpreter failure) | no HyoDo exit; the host decides (below) |
 
-A hook that fails to run returns no HyoDo decision. Claude Code's default for
-a failed hook is `"onFailure": "continue"`: the tool runs. In enforce mode,
-`hyodo connect claude-code --write` sets `"onFailure": "block"` on the HyoDo
-`PreToolUse` entry, so a failed hook blocks the tool instead; shadow mode
-leaves it non-blocking. Installs written by an earlier HyoDo version do not
-have it and stay fail-open until you re-run `hyodo connect claude-code
---write`; `hyodo connect claude-code --status` still reports such an install
-as in sync, because it compares only the recorded digest. Both behaviours were
-observed on Claude Code 2.1.332. The host changelog lists `onFailure: "block"`
-for command hooks from 2.1.295, so use 2.1.295 or later; how an older host
-treats the unknown key was not tested.
+A hook that fails to run returns no HyoDo decision. Claude Code's default for a failed
+hook is `"onFailure": "continue"`: the tool runs. In enforce mode, `hyodo connect
+claude-code --write` sets `"onFailure": "block"` on the HyoDo `PreToolUse` entry, so a
+failed hook blocks the tool instead; shadow mode leaves it non-blocking. Installs
+written by an earlier HyoDo version do not have it and stay fail-open until you re-run
+`hyodo connect claude-code --write`; `hyodo connect claude-code --status` still reports
+such an install as in sync, because it compares only the recorded digest, which ignores
+line ends. Both behaviours were observed on Claude Code 2.1.332. The host changelog
+lists `onFailure: "block"` for command hooks from 2.1.295, so use 2.1.295 or later; how
+an older host treats the unknown key was not tested.
 
 The mapped event also carries `actor_id`, set to the hook payload's own
 `session_id` — the same value already used as `run_id`. `actor_id` is an

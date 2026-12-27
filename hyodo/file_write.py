@@ -7,7 +7,8 @@ something: the access rules of a file, an earlier backup, or its line ends.
   attributes stay, because nothing takes its place.
 - A backup is always a new file. An earlier backup is never replaced. Only the owner can
   read it: the access rules of the file can be stricter than its mode shows, and a copy
-  does not carry them all.
+  does not carry them all. The rules that a folder gives to each new file are taken away
+  before the first byte is written.
 - Text goes to disk with the line ends that it has.
 """
 
@@ -16,6 +17,8 @@ from __future__ import annotations
 import itertools
 import os
 import stat
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -43,10 +46,34 @@ def back_up(path: Path) -> Path:
             if _holds(backup, data):
                 return backup
             continue
-        with os.fdopen(handle, "wb") as opened:
-            opened.write(data)
+        try:
+            with os.fdopen(handle, "wb") as opened:
+                _remove_inherited_access(backup)
+                opened.write(data)
+        except OSError:
+            backup.unlink(missing_ok=True)
+            raise
         return backup
     raise AssertionError("itertools.count() does not end")
+
+
+def _remove_inherited_access(path: Path) -> None:
+    """Remove the access control list that macOS copies from the folder to a new file.
+
+    Python cannot do this itself. On Linux the mode 0600 already limits such a list.
+    """
+    if sys.platform != "darwin":
+        return
+    done = subprocess.run(
+        ["/bin/chmod", "-N", os.path.abspath(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"LC_ALL": "C"},
+    )
+    # A disk without access control lists, such as exFAT, has nothing to remove.
+    if done.returncode != 0 and "Operation not supported" not in done.stderr:
+        raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
 
 
 def _holds(path: Path, data: bytes) -> bool:

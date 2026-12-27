@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from hyodo import file_write
 from hyodo.file_write import back_up, with_line_ends, write_own_files, write_text
 from hyodo.mcp_config import write_host
 
@@ -78,3 +81,49 @@ def test_a_codex_file_keeps_its_windows_line_ends(tmp_path: Path) -> None:
     assert b"[mcp_servers.hyodo]\r\n" in data
     assert data.count(b"\n") == data.count(b"\r\n")
     assert write_host("codex", tmp_path, home=tmp_path).status == "up_to_date"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+def test_a_backup_takes_no_access_from_its_folder(tmp_path: Path) -> None:
+    rule = "everyone allow read,file_inherit,directory_inherit"
+    subprocess.run(["/bin/chmod", "+a", rule, str(tmp_path)], check=True)
+    path = tmp_path / "a.json"
+    path.write_text("a")
+
+    def rules(file: Path) -> str:
+        return subprocess.run(["/bin/ls", "-le", str(file)], capture_output=True, text=True).stdout
+
+    assert "inherited allow read" in rules(path)
+    made = back_up(path)
+    assert "allow" not in rules(made)
+    assert made.stat().st_mode & 0o777 == 0o600
+
+
+def test_no_backup_stays_if_its_access_cannot_be_limited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(path: Path) -> None:
+        raise OSError("no")
+
+    monkeypatch.setattr(file_write, "_remove_inherited_access", fail)
+    path = tmp_path / "a.json"
+    path.write_text("a")
+    with pytest.raises(OSError, match="no"):
+        back_up(path)
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+def test_a_disk_without_access_rules_still_gets_a_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.json"
+    path.write_text("a")
+    for error, works in (("Operation not supported", True), ("Operation not permitted", False)):
+        done = subprocess.CompletedProcess([], 1, "", f"chmod: Failed to clear ACL: {error}")
+        monkeypatch.setattr(file_write.subprocess, "run", lambda *a, _done=done, **k: _done)
+        if works:
+            back_up(path).unlink()
+        else:
+            with pytest.raises(OSError, match="cannot limit who reads"):
+                back_up(path)

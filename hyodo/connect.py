@@ -719,10 +719,14 @@ def _text_digest(text: str) -> str | None:
     return content_digest(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
-def _recorded_digests(state: dict[str, Any]) -> dict[str, str]:
-    """The digest of each file as HyoDo last wrote it."""
+def _written_digests(state: dict[str, Any]) -> dict[str, str | None]:
+    """The digest of the exact text of each file as HyoDo last wrote it.
+
+    ``digest`` ignores line ends, so ``--status`` does not report them as drift. Records of
+    4.24.3 have only that one, and it is exact for them: 4.24.3 wrote ``\\n``.
+    """
     files = [file for target in state.get("targets", {}).values() for file in target["files"]]
-    return {file["path"]: file["digest"] for file in files}
+    return {file["path"]: file.get("written_digest", file["digest"]) for file in files}
 
 
 def _tracked_paths(state: dict[str, Any]) -> set[str]:
@@ -745,15 +749,17 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
     if plan.status in ("unobserved", "unknown"):
         return plan
 
-    recorded = _recorded_digests(state)
+    written_before = _written_digests(state)
     written_files: list[dict[str, Any]] = []
     for planned in plan.files:
         full = root / planned.path
         if planned.will_change:
             backup_rel: str | None = None
             # A copy is needed unless the file is still as HyoDo wrote it.
-            current = read_existing_text(full)
-            if current is not None and _text_digest(current) != recorded.get(str(planned.path)):
+            current = read_existing_text(full, keep_line_ends=True)
+            if current is not None and content_digest(current) != written_before.get(
+                str(planned.path)
+            ):
                 backup_rel = str(planned.path.with_name(back_up(full).name))
             full.parent.mkdir(parents=True, exist_ok=True)
             write_text(full, planned.content)
@@ -761,6 +767,7 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
                 {
                     "path": str(planned.path),
                     "digest": _text_digest(planned.content),
+                    "written_digest": content_digest(planned.content),
                     "backup": backup_rel,
                 }
             )
@@ -781,6 +788,7 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
                 or {
                     "path": str(planned.path),
                     "digest": _text_digest(planned.content),
+                    "written_digest": None,  # HyoDo did not write this file
                     "backup": None,
                 }
             )
