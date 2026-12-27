@@ -755,6 +755,8 @@ CODEX_BLOCK = "# hyodo:mcp:begin"
     NOTES,
     "`hyodo connect --write` and `hyodo mcp config --write` now make a new backup each time "
     "before they change an existing file.",
+    "If the backup cannot be made, for example in a read-only folder, the command exits 2 and does "
+    "not change the file.",
     "An earlier backup is never replaced.",
     "If `.bak` exists, the new backup is `.bak.1`, then `.bak.2`.",
     "Only the owner can read a new backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT, the system decides.",
@@ -814,6 +816,12 @@ def mcp_config_backups(tmp_path: Path) -> None:
             made = saved.with_name(f"{saved.name}.{number}")
             assert (made.read_text(), made.stat().st_mode & 0o777) == (text, 0o600)
         assert not saved.with_name(f"{saved.name}.4").exists()
+        if os.name == "posix" and os.geteuid() != 0:
+            text = _write(changed, '{"n": 4}').read_text()
+            changed.parent.chmod(0o555)
+            assert _hyodo(*command).exit_code == 2
+            changed.parent.chmod(0o755)
+            assert changed.read_text() == text
 
 
 @claim(

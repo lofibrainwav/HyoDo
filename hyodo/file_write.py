@@ -55,17 +55,26 @@ def _create_private(path: Path, data: bytes) -> None:
     removed can still read it afterwards. So the file is made in a private folder that has no
     such rules, and gets its name when it is complete. On Linux the mode is enough.
     """
-    if sys.platform != "darwin":
-        _create(path, data)
-        return
-    folder = Path(tempfile.mkdtemp(prefix=f".{path.name}.", dir=path.parent))
+    if sys.platform == "darwin":
+        for parent in (tempfile.gettempdir(), path.parent):
+            try:
+                _link_from_private_folder(parent, path, data)
+                return
+            except FileExistsError:
+                raise
+            except OSError:
+                continue  # another disk, no links on this one, or no right to make a folder
+    # This needs no other right than to make a file.
+    _create(path, data)
+
+
+def _link_from_private_folder(parent: str | Path, path: Path, data: bytes) -> None:
+    folder = Path(tempfile.mkdtemp(prefix=".hyodo.", dir=parent))
     complete = folder / "copy"
     try:
-        if _remove_access_list(folder):
-            _create(complete, data)
-            os.link(complete, path)
-        else:
-            _create(path, data)
+        _remove_access_list(folder)
+        _create(complete, data)
+        os.link(complete, path)
     finally:
         with contextlib.suppress(OSError):
             complete.unlink(missing_ok=True)
@@ -76,17 +85,16 @@ def _create(path: Path, data: bytes) -> None:
     handle = os.open(path, _WRITE | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(handle, "wb") as opened:
+            if sys.platform == "darwin":
+                _remove_access_list(path)
             opened.write(data)
     except OSError:
         path.unlink(missing_ok=True)
         raise
 
 
-def _remove_access_list(path: Path) -> bool:
-    """Remove the access control list of *path*. False: the disk has none, such as exFAT.
-
-    Python cannot do this itself.
-    """
+def _remove_access_list(path: Path) -> None:
+    """Remove the access control list of *path*. Python cannot do this itself."""
     done = subprocess.run(
         ["/bin/chmod", "-N", os.path.abspath(path)],
         capture_output=True,
@@ -94,11 +102,9 @@ def _remove_access_list(path: Path) -> bool:
         check=False,
         env={"LC_ALL": "C"},
     )
-    if done.returncode == 0:
-        return True
-    if "Operation not supported" in done.stderr:
-        return False
-    raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
+    # A disk without access control lists, such as exFAT, has nothing to remove.
+    if done.returncode != 0 and "Operation not supported" not in done.stderr:
+        raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
 
 
 def write_own_files(contents: dict[Path, str]) -> None:

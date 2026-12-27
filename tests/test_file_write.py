@@ -116,6 +116,27 @@ def test_no_backup_stays_if_its_access_cannot_be_limited(
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+@pytest.mark.parametrize("links", [True, False])
+def test_a_backup_needs_no_right_to_make_a_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, links: bool
+) -> None:
+    for rule in ("everyone deny add_subdirectory", "everyone allow read,file_inherit"):
+        subprocess.run(["/bin/chmod", "+a", rule, str(tmp_path)], check=True)
+    if not links:  # as on another disk than the one of the temporary folder
+
+        def no_link(*names: object) -> None:
+            raise OSError(18, "Cross-device link")
+
+        monkeypatch.setattr(file_write.os, "link", no_link)
+    path = tmp_path / "a.json"
+    path.write_text("a")
+    made = back_up(path)
+    listed = subprocess.run(["/bin/ls", "-le", str(made)], capture_output=True, text=True).stdout
+    assert (made.read_text(), "allow" in listed) == ("a", False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.json", "a.json.bak"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
 def test_a_disk_without_access_rules_still_gets_a_backup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
