@@ -202,15 +202,15 @@ def post_action_events(tmp_path: Path) -> None:
     "exit 2 outside shadow mode.",
     "Examples are JSON that is nested too deeply, an integer that is too long, an invalid Unicode "
     "character, and, without `--root`, a working directory that is not a valid path.",
-    "`NaN`, `Infinity` and a number that is too big for a float are not JSON values and are "
-    "refused in the same way.",
-    "`hyodo admission record` already refused them, and its reason now says that they are not JSON.",
+    "`NaN` and `Infinity`, which JSON does not have, are refused in the same way.",
+    "So is a number that is too big for a float, such as `1e400`, although JSON allows it.",
+    "`hyodo admission record` already refused them, and now gives another reason.",
 )
 def unusable_input(tmp_path: Path) -> None:
     _policy(tmp_path, 'allowed_tools = ["Bash"]')
     good = _payload("claude-code", tmp_path)
     bad = ["[" * 100_000, '{"a": ' + "9" * 5000 + "}", '{"a": "\\ud800"}']
-    bad += [good[:-1] + f', "x": {value}}}' for value in ("NaN", "Infinity", "-Infinity", "1e999")]
+    bad += [good[:-1] + f', "x": {value}}}' for value in ("NaN", "Infinity", "-Infinity", "1e400")]
     for text in bad:
         path = _write(tmp_path / "input.json", text)
         for command in (["policy", "check"], ["event", "validate"], ["event", "record"]):
@@ -222,7 +222,8 @@ def unusable_input(tmp_path: Path) -> None:
             assert _check(host, tmp_path, *native, stdin=text).exit_code == 2, (host, text[:60])
         if text not in bad[:3]:
             result = _hyodo("admission", "record", "--stdin", "--json", stdin=text)
-            said = "not a JSON value" in result.stdout or "a number is too big" in result.stdout
+            reason = "a number is too big for a float" if "1e400" in text else "is not a JSON value"
+            said = reason in result.stdout
             assert (result.exit_code, said) == (2, True)
     assert _check("claude-code", tmp_path).exit_code == 0
     stdin = _payload("claude-code", tmp_path, cwd="a\0b")
@@ -249,7 +250,8 @@ def validation_errors(tmp_path: Path) -> None:
     NOTES,
     "A line in `.hyodo/agent-events.jsonl` that cannot be read, or that has no valid `run_id`, "
     "now makes the step count unknown.",
-    "With `max_steps`, the decision is then `UNOBSERVED`.",
+    "With `max_steps`, the decision is then `UNOBSERVED`, unless another rule already denies the "
+    "action.",
     "At trust level 2 and higher, so is the decision for an action that needs `ASK` at level 1.",
     "If each line is still a JSON object, `hyodo event record --policy` adds its row with this "
     "decision and exits 2.",
@@ -258,6 +260,9 @@ def validation_errors(tmp_path: Path) -> None:
 def damaged_ledger(tmp_path: Path) -> None:
     path = _write(tmp_path / "event.json", json.dumps(EVENT))
     ledger = tmp_path / ".hyodo/agent-events.jsonl"
+    _policy(tmp_path, 'allowed_tools = ["Read"]\nmax_steps = 5')
+    _write(ledger, "{\n")
+    assert _hyodo("policy", "check", "--file", path, "--root", tmp_path).exit_code == 1
     for lines in (
         'allowed_tools = ["Bash"]\nmax_steps = 5',
         'ask_tools = ["Bash"]\n[trust]\nmax_level = 2',
@@ -345,12 +350,22 @@ def independent_verifier(tmp_path: Path) -> None:
 
 @claim(
     NOTES,
-    "`hyodo safe --strict` can now exit 1 on commands that 4.24.3 did not report, such as "
-    '`git push -f origin main`, `rm -rf "$HOME"`, and `TRUNCATE TABLE`.',
-    "Commands that 4.24.3 blocked are still blocked.",
-    "A new form of `git push` or `rm` counts as high only when it is spelled plainly.",
-    "With other quotes, a variable or an option that the scan does not know, it is a warning, and "
-    "`--strict` exits 0.",
+    "`hyodo safe --strict` can now exit 1 on SQL that 4.24.3 did not report, such as "
+    "`TRUNCATE TABLE users;`.",
+    "For `rm` and `git push`, it blocks exactly what 4.24.3 blocked.",
+    'Other forms that can be dangerous, such as `git push -f origin main` and `rm -rf "$HOME"`, '
+    "are now a warning, and `--strict` exits 0.",
+)
+@claim(
+    "docs/SAFE_RULES.md",
+    "Every form that is new in 5.0.0 is WARN, whatever its target is.",
+    "This includes a build directory such as `$HOME/app/node_modules`.",
+    "`rm -rf build $HOME` has no finding, and neither has `rm -r -f /`, because the force flag is "
+    "not directly after `rm`.",
+    "- `git push` with `-f` (also in a group such as `-fu`), a `+refspec`, a quoted force flag or "
+    "`--mirror`, on any branch, including `main`.",
+    '- Other spellings of the command itself, such as a quoted `"rm"`, an alias, a line '
+    "continuation, or `git -C dir push`.",
 )
 @claim(
     "SECURITY.md",
@@ -359,12 +374,20 @@ def independent_verifier(tmp_path: Path) -> None:
     "incomplete.",
 )
 def safe_exit_codes(tmp_path: Path) -> None:
-    blocked = ["git push -f origin main", 'rm -rf "$HOME"', "TRUNCATE TABLE users;"]
+    blocked = ["TRUNCATE TABLE users;", "rm -rf ~/x", "git push --force-with-lease origin x"]
     blocked += ["rm -rf /", "git push --force", "git reset --hard", "DROP TABLE users;"]
     blocked += ["chmod 777 x", "DROP DATABASE x;", "DROP SCHEMA x;"]
-    warned = ['git push -f origin "main"', "git push -f origin $B", "git push -f -o x origin main"]
-    warned += ["git push --new-option -f origin main", "rm -rf '$HOME'", 'rm -rf "$HOME"/"x"']
-    for text in blocked + warned:
+    warned = ["git push -f origin main", 'git push -f origin "main"', "git push -f origin $B"]
+    warned += [
+        "git push -fu origin x",
+        "git push origin +x",
+        'git push "--force"',
+        "git push --mirror",
+    ]
+    warned += ['rm -rf "$HOME"', "rm -rf $HOME >/dev/null", "rm -rf $HOME/app/node_modules $HOME"]
+    warned += ["rm -rf -- /", "rm -rf --no-preserve-root /", "rm -rf '/'"]
+    passed = ["rm -rf build $HOME", "rm -r -f /", '"rm" -rf /', "git -C d push -f", "rm \\\n-rf /"]
+    for text in blocked + warned + passed:
         path = _write(tmp_path / "x.sh", text + "\n")
         assert _hyodo("safe", path).exit_code == 0
         result = _hyodo("safe", "--strict", "--json", path)
@@ -374,7 +397,9 @@ def safe_exit_codes(tmp_path: Path) -> None:
             for row in json.loads(result.stdout)["findings"]
             if row["category"] == "dangerous_command"
         ]
-        assert levels == (["high"] if text in blocked else ["medium"]), text
+        assert levels == (["high"] if text in blocked else ["medium"] if text in warned else []), (
+            text
+        )
     closed = _write(tmp_path / "closed.sh", "x\n")
     closed.chmod(0)
     for mode in ([], ["--strict"]):
@@ -383,7 +408,7 @@ def safe_exit_codes(tmp_path: Path) -> None:
             assert _hyodo("safe", *mode, closed).exit_code == 2
 
 
-BAD_JSON = ["{", "[]", '{"a": NaN}', '{"a": 1, "a": 2}', '{"a": 1e999}', '{"a": {"b": 1, "b": 1}}']
+BAD_JSON = ["{", "[]", '{"a": NaN}', '{"a": 1, "a": 2}', '{"a": 1e400}', '{"a": {"b": 1, "b": 1}}']
 
 
 @claim(
@@ -392,8 +417,10 @@ BAD_JSON = ["{", "[]", '{"a": NaN}', '{"a": 1, "a": 2}', '{"a": 1e999}', '{"a": 
     "before they write anything if an existing JSON or TOML file that they would change cannot be "
     "read or parsed.",
     "A preview exits 2 too.",
-    "For `connect` and `mcp config`, a JSON file with `NaN`, or with the same key twice in one "
-    "object, is refused too.",
+    "If the policy does not allow the ingest, `hyodo skills ingest` does not read its manifest, "
+    "and records the decision as before.",
+    "For `connect` and `mcp config`, a JSON file with `NaN`, with a number that is too big for a "
+    "float, or with the same key twice in one object, is refused too.",
     "This is not a check of the event ledger: a damaged line there does not stop "
     "`hyodo skills ingest` unless the policy needs a step count.",
     "The policy file is only checked for readable text, and `connect` does not check YAML syntax "
@@ -404,6 +431,13 @@ BAD_JSON = ["{", "[]", '{"a": NaN}', '{"a": 1, "a": 2}', '{"a": 1e999}', '{"a": 
     "docs/CONNECT.md",
     "This covers text that cannot be read, and JSON that cannot be parsed, has the wrong type, has "
     "the same key twice in one object, or has a value that JSON does not define, such as `NaN`.",
+    "A number that is too big for a float is refused too.",
+)
+@claim(
+    "docs/SKILLS.md",
+    "If `ingest` would change a `manifest.json` that cannot be read, it exits 2 and writes nothing.",
+    "A decision that does not proceed (`DENY`, `UNOBSERVED`, or `ASK` without `--yes`) is recorded "
+    "first and keeps its exit code, whatever the manifest holds.",
 )
 @claim(
     "docs/ONBOARDING.md",
@@ -434,8 +468,22 @@ def files_that_cannot_be_changed(tmp_path: Path) -> None:
     skill = _write(tmp_path / "SKILL.md", "# TDD\n## Rules\n- require file: app.py\n")
     ingest = ["skills", "ingest", skill, "--root", tmp_path, "--yes", "--json"]
     manifest = _write(tmp_path / ".hyodo/skills/manifest.json", "{")
+    before = _files(tmp_path)
     assert _hyodo(*ingest).exit_code == 2
-    assert manifest.read_text() == "{"
+    assert _files(tmp_path) == before
+    ledger = tmp_path / ".hyodo/agent-events.jsonl"
+    for lines, extra, code, decision in (
+        ('allowed_tools = ["Bash"]', ["--yes"], 1, "DENY"),
+        ("", [], 3, "ASK"),
+        ("max_steps = 5", ["--yes"], 2, "UNOBSERVED"),
+    ):
+        _write(ledger, "{}\n" if decision == "UNOBSERVED" else "")
+        _policy(tmp_path, lines)
+        result = _hyodo("skills", "ingest", skill, "--root", tmp_path, "--json", *extra)
+        assert (result.exit_code, manifest.read_text()) == (code, "{")
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        assert rows[-1]["policy"]["decision"] == decision
+    (tmp_path / ".hyodo/policy.toml").unlink()
     manifest.unlink()
     ledger = _write(tmp_path / ".hyodo/agent-events.jsonl", "{\n")
     assert _hyodo(*ingest).exit_code == 0
@@ -453,16 +501,16 @@ def files_that_cannot_be_changed(tmp_path: Path) -> None:
 
     late = tmp_path / "late"
     _write(late / ".hyodo", "a file where a folder must be")
-    write = Path.write_text
+    write = Path.write_bytes
 
-    def full_disk(path: Path, *args: Any, **kwargs: Any) -> int:
+    def full_disk(path: Path, data: bytes) -> int:
         if path.name == "policy.toml":
             raise OSError(28, "No space left on device")
-        return write(path, *args, **kwargs)
+        return write(path, data)
 
     (late / ".hyodo").unlink()
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Path, "write_text", full_disk)
+        patch.setattr(Path, "write_bytes", full_disk)
         assert _hyodo("connect", "claude-code", "--root", late, "--write", "--yes").exit_code == 2
     assert (late / ".claude/settings.json").exists()
 
@@ -471,8 +519,11 @@ def files_that_cannot_be_changed(tmp_path: Path) -> None:
     NOTES,
     "`hyodo connect pre-commit` now reads `.pre-commit-config.yaml` with PyYAML, before and after "
     "the change, and exits 2 if anything except the one HyoDo entry would differ.",
-    "It also exits 2 for a file that is not valid YAML and for a layout that it cannot extend, "
-    "such as `repos: []`.",
+    "It also exits 2 for a file that is not valid YAML, for a file that the YAML loader refuses or "
+    "in which it would not find the HyoDo entry, and for a layout that it cannot extend, such as "
+    "`repos: []`.",
+    "The only invalid file that it repairs is one where 4.24.3 wrote its own entry with the wrong "
+    "indent.",
     "If the entry between the HyoDo markers was edited or is not alone, it exits 2;",
     "The `rev` line is still rewritten, so a comment on that line is removed.",
     "`PyYAML` is a new runtime dependency.",
@@ -482,7 +533,13 @@ def files_that_cannot_be_changed(tmp_path: Path) -> None:
     "It must be one block mapping, and `repos` must be a block list, empty, or absent; `repos: []` "
     "and more than 100 nested levels are refused.",
     "If anything except the one HyoDo entry would differ, nothing is written.",
-    "Comments and layout are outside this check, and stay because the rest of the text is copied.",
+    "It is also loaded, as `pre-commit` does, and nothing is written if the loader refuses it, as "
+    "for an undefined alias, or does not find the HyoDo entry in `repos`, as when a later key has "
+    "the same meaning.",
+    "Comments, layout and line ends are outside this check, and stay because the rest of the text "
+    "is copied.",
+    "An entry that 4.24.3 wrote with the wrong indent is repaired; any other invalid YAML is "
+    "refused.",
     "If the file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only "
     "its indent and the plain version in `rev` can differ.",
     "The `rev` line itself is rewritten: a comment on it is removed.",
@@ -516,7 +573,44 @@ def precommit_file(tmp_path: Path) -> None:
             _write(path, edited)
             assert _hyodo(*write).exit_code == code, edited
             assert path.read_text() == (marked if code == 0 else edited)
-    refused = ["repos: []\n", "a: 'b\n", "- a\n", "{repos: []}\n", "a: |\n  b", "a: 1\n---\nb: 1\n"]
+    windows = b"# mine\r\nrepos:\r\n- repo: local\r\n  hooks: []\r\n"
+    _write(path, windows)
+    assert _hyodo(*write).exit_code == 0
+    crlf = path.read_bytes()
+    assert (crlf.count(b"\r\n"), crlf.count(b"\n")) == (10, 10)
+    assert crlf.startswith(b"# mine\r\nrepos:\r\n")
+    assert crlf.endswith(windows[17:])
+    assert _hyodo("connect", "--status", "--root", tmp_path).exit_code == 0
+    assert _hyodo(*write).exit_code == 0
+    assert path.read_bytes() == crlf
+    marked = "repos:\n  # hyodo:connect:begin\n  - repo: https://github.com/lofibrainwav/HyoDo\n"
+    marked += "    rev: v4.24.3\n    hooks:\n      - id: hyodo-check\n  # hyodo:connect:end\n"
+    _write(path, marked + "- repo: local\n  hooks: []\n")
+    with pytest.raises(yaml.YAMLError):
+        yaml.safe_load(path.read_text())
+    assert _hyodo(*write).exit_code == 0
+    assert len(yaml.safe_load(path.read_text())["repos"]) == 2
+    refused = [
+        "repos:\n- repo: *missing\n  hooks: []\n",
+        "a: !unknown b\nrepos:\n",
+        "a: !!int ''\nrepos:\n",
+        "repos:\n- repo: local\n  hooks: []\n!!str repos:\n- repo: meta\n  hooks: []\n",
+        "? [a]\n: b\nrepos:\n",
+        "a0: &a0 {"
+        + ", ".join(f"k{n}: 1" for n in range(200))
+        + "}\n"
+        + "".join(
+            f"a{n}: &a{n} {{<<: [" + ", ".join([f"*a{n - 1}"] * 50) + "]}\n" for n in range(1, 6)
+        ),
+    ]
+    refused += [
+        "repos: []\n",
+        "a: 'b\n",
+        "- a\n",
+        "{repos: []}\n",
+        "a: |\n  b",
+        "a: 1\n---\nb: 1\n",
+    ]
     refused += ["a: " + "[" * 100 + "]" * 100 + "\n", "a: " + "[" * 100_000, "- " * 200 + "a\n"]
     refused += ["".join(" " * n + "a:\n" for n in range(101))]
     for text in refused:
@@ -535,7 +629,7 @@ def precommit_file(tmp_path: Path) -> None:
     "A command that stops for this now gives a reason and exits with its own error code.",
     "That is 2 in most commands and 1 in `hyodo inspect --remote-inventory` and "
     "`hyodo eye verify`.",
-    "A command that can go on without the file can exit 0.",
+    "A command that can go on without the file gives its usual result and exit code.",
     "The reason is on stdout where the command already reports errors there, such as "
     "`hyodo connect --json` and `hyodo inspect`, and otherwise on stderr.",
 )
@@ -552,6 +646,11 @@ def damaged_local_files(tmp_path: Path) -> None:
     _write(tmp_path / ".hyodo/policy.toml", b"\xff")
     result = _check("claude-code", tmp_path)
     assert (result.exit_code, bool(result.stderr.strip())) == (2, True)
+    for tool, code in (("Bash", 0), ("Read", 1)):  # neither needs the damaged event ledger
+        _policy(tmp_path, f'allowed_tools = ["{tool}"]')
+        assert _check("claude-code", tmp_path).exit_code == (0 if code == 0 else 2)
+        event = _write(tmp_path / "event.json", json.dumps(EVENT))
+        assert _hyodo("policy", "check", "--file", event, "--root", tmp_path).exit_code == code
 
 
 CODEX_BLOCK = "# hyodo:mcp:begin"
@@ -563,7 +662,14 @@ CODEX_BLOCK = "# hyodo:mcp:begin"
     "HyoDo did not write, or if the entry between the HyoDo markers was edited.",
 )
 @claim(
+    NOTES,
+    "`hyodo connect --write` and `hyodo mcp config --write` no longer replace an earlier backup.",
+    "If `.bak` exists with other content, the new backup is `.bak.1`, then `.bak.2`.",
+)
+@claim(
     "docs/ONBOARDING.md",
+    "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
+    "`.bak.1`, then `.bak.2`.",
     "An existing file gets a `.bak` alongside it when `--write` changes it and it has no `hyodo` "
     "entry yet.",
     "A JSON `hyodo` entry that is not as HyoDo wrote it is replaced after such a backup.",
@@ -603,17 +709,56 @@ def mcp_config_backups(tmp_path: Path) -> None:
     assert _hyodo(*config, tmp_path).exit_code == 0
     assert (path.read_text(), backup.read_text()) == (written, edited)
 
+    hook = tmp_path / ".claude/settings.json"
+    connect = ["connect", "claude-code", "--write", "--yes", "--root", tmp_path]
+    for changed, command in ((path, [*config, tmp_path]), (hook, connect)):
+        saved = _write(changed.with_name(changed.name + ".bak"), "an earlier backup")
+        for number, text in ((1, '{"n": 1}'), (2, '{"n": 2}'), (1, '{"n": 1}')):
+            _write(changed, text)
+            (tmp_path / ".hyodo/connect.json").unlink(missing_ok=True)
+            assert _hyodo(*command).exit_code == 0
+            assert saved.read_text() == "an earlier backup"
+            assert saved.with_name(f"{saved.name}.{number}").read_text() == text
+        assert not saved.with_name(f"{saved.name}.3").exists()
+
 
 @claim(
     "docs/CONNECT.md",
-    "Every file HyoDo did not create itself gets a `.bak` alongside it on its first write; "
-    "everything HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) "
+    "Every file HyoDo did not create itself gets a `.bak` alongside it on its first write.",
+    "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
+    "`.bak.1`, then `.bak.2`.",
+    "Everything HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) "
     "keeps its value.",
+    "If another hook is in the same group as the HyoDo hook, it stays there with its matcher, and "
+    "the HyoDo hook moves to its own group.",
+    "The HyoDo hook itself is written new, so changes to it are lost.",
     "In a JSON file the keys are sorted and the layout is new.",
     "Running `--write` twice with no other change makes no further edits to these files; only the "
     "`written_at` time in `.hyodo/connect.json` changes.",
 )
+@claim(
+    NOTES,
+    "`hyodo connect claude-code` now keeps another hook that is in the same group as the HyoDo "
+    "hook.",
+    "The HyoDo hook then moves to its own group.",
+)
 def connect_writes(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    path = shared / ".claude/settings.json"
+    write = ["connect", "claude-code", "--root", shared, "--write", "--yes"]
+    assert _hyodo(*write).exit_code == 0
+    made = json.loads(path.read_text())
+    mine = {"type": "command", "command": "mine", "timeout": 3}
+    for name in ("PreToolUse", "PostToolUse"):
+        changed = json.loads(json.dumps(made))
+        (group,) = changed["hooks"][name]
+        group.update(matcher="Bash", hooks=[mine, {**group["hooks"][0], "timeout": 1}, mine])
+        _write(path, json.dumps(changed))
+        for _ in range(2):
+            assert _hyodo(*write).exit_code == 0
+            hooks = json.loads(path.read_text())["hooks"]
+            assert hooks[name] == [{"matcher": "Bash", "hooks": [mine, mine]}, *made["hooks"][name]]
+
     text = '{"z": [1.5, null], "a": {"é": true}, "hooks": {"Stop": [{"hooks": []}]}}'
     path = _write(tmp_path / ".claude/settings.json", text)
     write = ["connect", "claude-code", "--root", tmp_path, "--write", "--yes"]
@@ -638,14 +783,28 @@ def connect_writes(tmp_path: Path) -> None:
     "`hyodo inspect` now exits 1 if a `--remote-inventory` file is one of the two manifest files "
     "that it writes.",
     "It exits 2 if `.hyodo` or one of the two files is a symbolic link, or if one of the two is "
-    "not a regular file.",
+    "not a regular file or has a second name (a hard link).",
+    "`hyodo inspect` no longer reads the two manifest files that it writes, so they are not in "
+    "`files`, in the chunks or in `coverage`.",
+    "A symbolic link to one of them is listed under `unreadable`.",
     "`hyodo inspect` now lists a folder that it cannot read, and a named pipe, socket or device, "
     "under `unreadable`, and counts it as expected in `coverage`.",
 )
 @claim(
     "docs/INSPECT.md",
-    "If `.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file, "
-    "nothing is written and the exit is 2.",
+    "It writes only its two manifest files under `.hyodo/`, and each run writes them again in "
+    "place, so their access rules stay.",
+    "It never reads them as input, also if they are inside the inspected directory.",
+    "If `.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or "
+    "has a second name (a hard link), nothing is written and the exit is 2.",
+    "Two runs with the same options over an unchanged tree produce identical manifests except "
+    "`generated_at`.",
+    "The two manifests that the runs write do not count as a change.",
+    "- A symlink to one of the two manifests that this run writes is not followed. It is listed "
+    "under `unreadable` with reason `symlink_to_manifest`.",
+    "| A `--remote-inventory` file cannot be read, is malformed, has the wrong schema, or is one "
+    "of the two manifests | 1 |",
+    "| The `--report` value is not `md` or `json` | 1 |",
     "A folder that cannot be listed is one entry with reason `directory_read_error:<Error>`, "
     "because the files in it are unknown.",
     "A named pipe, a socket or a device is not opened and has the reason `not_a_regular_file`.",
@@ -666,20 +825,40 @@ def inspect_files(tmp_path: Path) -> None:
             assert _hyodo(*args).exit_code == 1
             assert own.read_bytes() == before
             own.unlink()
-            for kind in ("link", "folder"):
+            for kind in ("link", "folder", "second name"):
                 target = _write(tmp_path / f"target{number}", "keep")
-                own.symlink_to(target) if kind == "link" else own.mkdir()
+                if kind == "folder":
+                    own.mkdir()
+                else:
+                    own.symlink_to(target) if kind == "link" else own.hardlink_to(target)
                 before = _files(root)
                 assert _hyodo("inspect", root, "--root", root).exit_code == 2
                 assert _files(root) == before
                 assert target.read_text() == "keep"
-                own.unlink() if kind == "link" else own.rmdir()
+                own.rmdir() if kind == "folder" else own.unlink()
         else:
             (root / ".hyodo").rename(tmp_path / "moved")
             (root / ".hyodo").symlink_to(tmp_path / "moved")
             before = _files(tmp_path / "moved")
             assert _hyodo("inspect", root, "--root", root).exit_code == 2
             assert _files(tmp_path / "moved") == before
+
+    root = tmp_path / "again"
+    _write(root / "a.txt", "a\n")
+    (root / "link").symlink_to(".hyodo/" + names[0])
+    assert _hyodo("inspect", root, "--root", root, "--report", "other").exit_code == 1
+    seen = []
+    for number in range(3):
+        assert _hyodo("inspect", root, "--root", root).exit_code == 0
+        made = [json.loads((root / ".hyodo" / name).read_text()) for name in names]
+        assert made[0].pop("generated_at")
+        seen.append(made)
+        for name in names if number == 0 else ():
+            (root / ".hyodo" / name).chmod(0o600)
+    assert seen[0] == seen[1] == seen[2]
+    assert [row["path"] for row in seen[0][0]["files"]] == ["a.txt"]
+    assert seen[0][0]["unreadable"] == [{"path": "link", "reason": "symlink_to_manifest"}]
+    assert {(root / ".hyodo" / name).stat().st_mode & 0o777 for name in names} == {0o600}
 
     with tempfile.TemporaryDirectory(dir="/tmp" if sys.platform == "darwin" else None) as short:
         root = Path(short)  # a socket path must be short
