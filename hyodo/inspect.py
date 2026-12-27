@@ -19,6 +19,9 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
+import stat
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,33 +70,59 @@ def _is_ignored(rel_posix: str, name: str, patterns: list[str]) -> str | None:
     return None
 
 
-def _walk_files(root: Path) -> list[Path]:
-    """List regular files and readable-once symlinks under *root*, skipping build caches.
+def _walk_files(root: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """List every entry under *root* that is not a directory, skipping build caches.
 
     `_SKIPPED_DIR_NAMES` directories (and anything under `.git*`) are never
     walked at all, matching `hyodo/safety.py`'s corpus rule. Directory
     symlinks are surfaced by the caller as `unreadable`/`symlink_dir_skipped`
-    rather than recursed into (no directory symlink recursion).
+    rather than recursed into (no directory symlink recursion). The second list
+    holds each directory that could not be listed, with the reason: what it
+    contains is unknown, so it must not look like an empty directory.
     """
     results: list[Path] = []
-
-    def _walk(dir_path: Path) -> None:
+    unlisted: list[tuple[Path, str]] = []
+    pending = [root]
+    while pending:
+        dir_path = pending.pop()
         try:
-            entries = sorted(dir_path.iterdir(), key=lambda p: p.name)
-        except OSError:
-            return
+            with os.scandir(dir_path) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+            # Read from the listing, so it works in a directory that allows only listing.
+            folders = {entry.name for entry in entries if entry.is_dir(follow_symlinks=False)}
+        except OSError as exc:
+            unlisted.append((dir_path, f"directory_read_error:{exc.__class__.__name__}"))
+            continue
         for entry in entries:
             if entry.name.startswith(".git"):
                 continue
-            if entry.is_dir() and not entry.is_symlink():
-                if entry.name in _SKIPPED_DIR_NAMES:
-                    continue
-                _walk(entry)
-            else:
-                results.append(entry)
+            if entry.name not in folders:
+                results.append(dir_path / entry.name)
+            elif entry.name not in _SKIPPED_DIR_NAMES:
+                pending.append(dir_path / entry.name)
+    # The order of a depth-first walk by name, as in earlier versions.
+    return (
+        sorted(results, key=lambda item: item.relative_to(root).parts),
+        sorted(unlisted, key=lambda item: item[0].relative_to(root).parts),
+    )
 
-    _walk(root)
-    return results
+
+def _read_regular_file(path: Path) -> tuple[bytes, os.stat_result]:
+    """Read *path* if it is a regular file: reading a named pipe would wait forever."""
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise _NotRegularError(f"not a regular file: {path}")
+    return path.read_bytes(), info
+
+
+class _NotRegularError(OSError):
+    """An entry is a pipe, a socket or a device."""
+
+
+def _read_problem(exc: OSError) -> str:
+    if isinstance(exc, _NotRegularError):
+        return "not_a_regular_file"
+    return f"read_error:{exc.__class__.__name__}"
 
 
 def _resolve_symlink_status(entry: Path, root: Path) -> tuple[str | None, Path | None]:
@@ -107,11 +136,13 @@ def _resolve_symlink_status(entry: Path, root: Path) -> tuple[str | None, Path |
     caller can record it as `symlink_target` — never the target's own path
     silently standing in for the symlink's.
     """
-    if not entry.is_symlink():
-        return None, None
     try:
+        if not entry.is_symlink():
+            return None, None
         resolved = entry.resolve(strict=True)
-    except OSError:
+    except PermissionError as exc:
+        return f"read_error:{exc.__class__.__name__}", None
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return "symlink_outside_root", None
     resolved_root = root.resolve()
     try:
@@ -237,7 +268,7 @@ def run_inspect(
         remote_rows.append(_summarize_remote_inventory(doc))
 
     ignore_patterns = list(ignore or [])
-    entries = _walk_files(target)
+    entries, unlisted = _walk_files(target)
 
     files: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
@@ -248,6 +279,12 @@ def run_inspect(
     pass1_full_digest: dict[Path, str] = {}
     chunkable: list[Path] = []
     expected = 0
+
+    for folder, reason in unlisted:
+        display_path = _lexical_display_path(folder, root_abs)
+        if not _is_ignored(display_path, folder.name, ignore_patterns):
+            expected += 1
+            unreadable.append({"path": display_path, "reason": reason})
 
     for entry in entries:
         # Report path relative to --root, POSIX separators — the entry's own
@@ -274,20 +311,17 @@ def run_inspect(
                 symlink_target_display = symlink_resolved.as_posix()
 
         try:
-            data = entry.read_bytes()
-            stat = entry.stat()
+            data, info = _read_regular_file(entry)
         except OSError as exc:
             if ignore_match:
                 continue
             expected += 1
-            unreadable.append(
-                {"path": display_path, "reason": f"read_error:{exc.__class__.__name__}"}
-            )
+            unreadable.append({"path": display_path, "reason": _read_problem(exc)})
             continue
 
         digest = content_digest(data)
         assert digest is not None  # content_digest(bytes) never returns None
-        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        mtime = datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat()
 
         if ignore_match:
             # Still listed (rule 3), but out of coverage/chunk scope entirely.
@@ -295,7 +329,7 @@ def run_inspect(
                 {
                     "path": display_path,
                     "digest": digest,
-                    "size": stat.st_size,
+                    "size": info.st_size,
                     "mtime": mtime,
                     "ignored": True,
                     "ignore_reason": f"pattern:{ignore_match}",
@@ -314,7 +348,7 @@ def run_inspect(
             {
                 "path": display_path,
                 "digest": digest,
-                "size": stat.st_size,
+                "size": info.st_size,
                 "mtime": mtime,
                 "ignored": False,
                 "ignore_reason": None,
@@ -350,12 +384,10 @@ def run_inspect(
             warnings.append(f"warning: {display_path} became {swapped_reason} during inspect")
             continue
         try:
-            data = entry.read_bytes()
+            data, _ = _read_regular_file(entry)
         except OSError as exc:
             incomplete_paths.add(display_path)
-            unreadable.append(
-                {"path": display_path, "reason": f"chunk_read_error:{exc.__class__.__name__}"}
-            )
+            unreadable.append({"path": display_path, "reason": f"chunk_{_read_problem(exc)}"})
             warnings.append(f"warning: {display_path} became unreadable during inspect")
             continue
         digest_before = pass1_digest[entry]
@@ -449,11 +481,47 @@ def _same_file(first: str | Path, second: Path) -> bool:
 
 
 def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:
-    """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure."""
+    """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure.
+
+    Each one is a new file that takes the place of the old one, so a link is never
+    followed and another name of the old file keeps its content. A symlink or any other
+    entry that is not a regular file is refused before anything is written.
+    """
     folder_path, chunks_path = manifest_paths(root)
+    if folder_path.parent.is_symlink():
+        raise OSError(f"{folder_path.parent} is a symbolic link")
     folder_path.parent.mkdir(parents=True, exist_ok=True)
-    folder_path.write_text(json.dumps(result.folder_manifest, indent=2) + "\n", encoding="utf-8")
-    chunks_path.write_text(json.dumps(result.chunks_manifest, indent=2) + "\n", encoding="utf-8")
+    modes: dict[Path, int | None] = {}
+    for path in (folder_path, chunks_path):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            modes[path] = None
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"{path} is not a regular file")
+        if not os.access(path, os.W_OK):
+            raise PermissionError(f"{path} is not writable")
+        modes[path] = stat.S_IMODE(info.st_mode)
+    fresh: dict[Path, Path] = {}
+    try:
+        for path, manifest in (
+            (folder_path, result.folder_manifest),
+            (chunks_path, result.chunks_manifest),
+        ):
+            draft = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+            with draft.open("x", encoding="utf-8") as handle:  # never an existing entry
+                fresh[path] = draft
+                handle.write(json.dumps(manifest, indent=2) + "\n")
+            mode = modes[path]
+            if mode is not None:
+                draft.chmod(mode)
+        for path, draft in list(fresh.items()):
+            draft.replace(path)
+            del fresh[path]
+    finally:
+        for draft in fresh.values():
+            draft.unlink(missing_ok=True)
     return folder_path, chunks_path
 
 
@@ -469,7 +537,7 @@ def render_report_md(result: InspectResult) -> str:
     secret_shaped_count = sum(1 for f in manifest["files"] if f.get("secret_shaped"))
     ignored_count = sum(1 for f in manifest["files"] if f.get("ignored"))
     if unreadable_count:
-        out.append(f"unreadable: {unreadable_count}")
+        out.append(f"unreadable: {unreadable_count} (UNOBSERVED)")
     if secret_shaped_count:
         out.append(f"secret-shaped (not chunked): {secret_shaped_count}")
     if ignored_count:

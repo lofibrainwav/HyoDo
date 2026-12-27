@@ -3913,10 +3913,10 @@ def inspect_cmd(
     and reported by digest and location only, and chunk entries never carry file
     text. Never calls `evaluate_policy` — there is no ASK/exit-3 case here.
 
-    Exit 0: manifests written, coverage complete (every file digested or listed
-    in `unreadable`). Exit 1: `<path>` missing/not a directory, or a
+    Exit 0: manifests written, and every file is digested or listed in
+    `unreadable` (so read `coverage`). Exit 1: `<path>` missing/not a directory, or a
     `--remote-inventory` file is malformed (nothing is written). Exit 2: manifest
-    write failed (OSError), e.g. `.hyodo` cannot be created or is not writable.
+    write failed (OSError), e.g. `.hyodo` cannot be created or is a symbolic link.
     """
     from hyodo.inspect import (
         RemoteInventoryError,

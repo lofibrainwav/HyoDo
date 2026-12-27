@@ -4,13 +4,17 @@
 engineer would: a documents folder, a repository, or any subtree HyoDo is
 pointed at. The result is an inventory whose analysis is complete by
 definition — either coverage `observed/expected` is `N/N`, or every
-unobserved region is explicitly enumerated under `unreadable`. Every
+unobserved region is explicitly enumerated under `unreadable`, apart from the
+folders and names that are never walked (see "Evaluation order"). Every
 conclusion cites a file digest, a chunk id, or a byte range; nothing is ever
 silently treated as "checked and clean".
 
 `hyodo inspect` is a local report generator. It writes only its two manifest
 files under `.hyodo/`, and each run replaces them, also if they are inside the
-inspected directory. A `--remote-inventory` file that is one of the two is refused. It never calls
+inspected directory. If `.hyodo` or one of the two is a symbolic link, or one of the
+two is not a regular file, nothing is written and the exit is 2. This check does not
+protect against another process that changes `.hyodo` at the same time. A
+`--remote-inventory` file that is one of the two is refused. It never calls
 `evaluate_policy` and never makes a network call — absorbing a directory the
 operator explicitly pointed HyoDo at is not itself an external variable the
 way fetching a skill from an unlisted source is (see `docs/SKILLS.md`).
@@ -109,7 +113,8 @@ byte ranges, never the vectors and never the text.
 
 1. Walk the tree, skipping the same build/vendor directories `hyodo safe`
    already skips (`_SKIPPED_DIR_NAMES`: `.venv`, `node_modules`,
-   `__pycache__`, `dist`, `build`, and the tool caches) — never walked, never
+   `__pycache__`, `dist`, `build`, and the tool caches), and every entry whose name
+   starts with `.git`, such as `.github` and `.gitignore` — never walked, never
    listed.
 2. Digest each readable file's whole bytes into `folder-manifest.json`.
 3. Run `hyodo safe`'s `scan_text` over each readable, non-ignored file
@@ -124,19 +129,22 @@ byte ranges, never the vectors and never the text.
 
 `coverage` is `[observed, expected]`:
 
-- `expected` — every non-ignored regular file found, including unreadable
-  ones.
+- `expected` — every non-ignored entry found that is not a folder, including
+  unreadable ones, plus one for each folder that could not be read.
 - `observed` — those actually digested (`expected` minus `unreadable`).
 
 The human (`--report md`) report always prints `<observed>/<expected> files
-digested`, plus `unreadable: N` and `secret-shaped (not chunked): N` when
+digested`, plus `unreadable: N (UNOBSERVED)` and `secret-shaped (not chunked): N` when
 either is non-zero. Never a percentage — "unobserved" must stay visible as a
 count, not get rounded away.
 
 ## Unreadable files and symlinks
 
 An unreadable file (permission error, or any `OSError` on read) is always an
-`unreadable` entry — never a silent skip. Binary files are **not**
+`unreadable` entry — never a silent skip. A folder that cannot be listed is one
+entry with reason `directory_read_error:<Error>`, because the files in it are
+unknown. A named pipe, a socket or a device is not opened and has the reason
+`not_a_regular_file`. Binary files are **not**
 unreadable: they are digested as bytes and chunked as byte ranges like any
 other file, since chunks never depend on text decoding.
 
@@ -212,10 +220,10 @@ declared without HyoDo pretending it observed content it never touched.
 
 | Outcome | Exit |
 | --- | --- |
-| Manifests written, coverage complete | 0 |
+| Manifests written, also when `coverage` is not `N/N` | 0 |
 | `<path>` does not exist or is not a directory | 1 |
 | A `--remote-inventory` file is malformed or the wrong schema | 1 |
-| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created) | 2 |
+| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created or is a symbolic link) | 2 |
 
 There is no `ASK`/exit-3 case: `hyodo inspect` never calls `evaluate_policy`.
 
