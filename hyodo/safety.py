@@ -9,11 +9,10 @@ from __future__ import annotations
 import errno
 import json
 import os
-import posixpath
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,13 +55,12 @@ _OBVIOUS_PLACEHOLDER_VALUES: Sequence[re.Pattern[str]] = (
 #
 #   ALWAYS BLOCK -> ``high``   (``hyodo safe --strict`` exits 1)
 #   WARN         -> ``medium`` (reported and scored, never fails ``--strict`` by itself)
-#   safe         -> no finding (build-artifact cleanup, ``--force-with-lease`` on a feature branch)
 #
-# A pattern below only *detects a candidate*. Labels whose level depends on the
-# arguments (``rm_rf_root``, ``git_push_force``) are decided by a classifier in
-# ``_DANGEROUS_CLASSIFIERS``; the rest have one fixed level in
-# ``DANGEROUS_COMMAND_LEVELS``. The scanner reads text and cannot see the
-# repository, so "default branch" means the names in ``_DEFAULT_BRANCH_NAMES``.
+# The scanner reads text. It does not run a shell or Git, so it cannot know which path or
+# which remote ref a command changes: that depends on quotes, variables, the options and the
+# branches and tags of the remote. So no level is decided from the arguments. For ``rm`` and
+# ``git push`` only the text that 4.24.3 already blocked is ALWAYS BLOCK
+# (``_LEGACY_BLOCK_PATTERNS``), and every form that is new here is WARN.
 DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
     # Target must begin with `/` (root/absolute), `~` (home) or `$HOME`. `\S*` consumes the
     # rest of the token, so bare `rm -rf /`, `rm -rf /*` and `rm -rf ~` at end of
@@ -79,7 +77,7 @@ DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
         ),
     ),
     ("git_reset_hard", re.compile(r"\bgit\s+reset\s+--hard\b")),
-    # Every `git push` is a candidate; the classifier keeps only forced ones.
+    # Every `git push` is a candidate; `_push_hits` keeps only those that may be forced.
     ("git_push_force", re.compile(r"\bgit\s+push\b")),
     ("drop_database", re.compile(r"(?i)\bDROP\s+(DATABASE|SCHEMA)\b")),
     ("drop_table", re.compile(r"(?i)\bDROP\s+TABLE\b")),
@@ -99,13 +97,12 @@ DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
 
 LEVEL_BLOCK = "block"
 LEVEL_WARN = "warn"
-_LEVEL_CLASSIFIED = "classified"
 
-#: Level of every label in ``DANGEROUS_COMMAND_PATTERNS``. ``classified`` means the
-#: argument-aware classifier decides per match. A new label must be added here.
+#: Level of every label in ``DANGEROUS_COMMAND_PATTERNS``, unless the legacy floor below
+#: also matches. A new label must be added here.
 DANGEROUS_COMMAND_LEVELS: dict[str, str] = {
-    "rm_rf_root": _LEVEL_CLASSIFIED,
-    "git_push_force": _LEVEL_CLASSIFIED,
+    "rm_rf_root": LEVEL_WARN,
+    "git_push_force": LEVEL_WARN,
     "git_reset_hard": LEVEL_BLOCK,
     "drop_database": LEVEL_BLOCK,
     "drop_table": LEVEL_BLOCK,
@@ -118,10 +115,10 @@ _LEVEL_SEVERITY = {LEVEL_BLOCK: "high", LEVEL_WARN: "medium"}
 #: Legacy floor: the dangerous-command patterns as they were before the two-level check
 #: (every match was ``high``, so ``hyodo safe --strict`` exited 1). The forced-push
 #: pattern is run through a linear equivalent just below. The two-level classification may
-#: only ADD coverage. Whatever one of these matches stays ALWAYS BLOCK, even where the
-#: classifier above would warn or pass. Do not narrow these patterns; a new form belongs in
-#: ``DANGEROUS_COMMAND_PATTERNS``. ``tests/test_safety_two_level.py`` checks this floor
-#: against its own independent copy of the old patterns.
+#: only ADD coverage. Whatever one of these matches stays ALWAYS BLOCK. Do not narrow
+#: these patterns; a new form belongs in ``DANGEROUS_COMMAND_PATTERNS``.
+#: ``tests/test_safety_two_level.py`` checks this floor against its own independent copy
+#: of the old patterns.
 _LEGACY_BLOCK_PATTERNS: dict[str, re.Pattern[str]] = {
     "rm_rf_root": re.compile(r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+)*[/~]\S*"),
     "git_reset_hard": re.compile(r"\bgit\s+reset\s+--hard\b"),
@@ -166,213 +163,14 @@ def _legacy_floor_hit(label: str, text: str) -> int | None:
 
 _LEGACY_FLOOR_REASON = "blocked before the two-level check; kept at block"
 
-#: Names read as "the default branch" when a push names its target.
-_DEFAULT_BRANCH_NAMES = frozenset({"main", "master", "trunk"})
-
-#: Top-level directories whose removal wipes a system or every user's data.
-_SYSTEM_TOP_DIRS = frozenset(
-    {
-        "Applications",
-        "Library",
-        "System",
-        "Users",
-        "Volumes",
-        "bin",
-        "boot",
-        "dev",
-        "etc",
-        "home",
-        "lib",
-        "lib32",
-        "lib64",
-        "media",
-        "mnt",
-        "opt",
-        "private",
-        "proc",
-        "root",
-        "sbin",
-        "srv",
-        "sys",
-        "usr",
-        "var",
-    }
-)
-
-#: Directory names that are machine-written build or test output (besides
-#: ``_SKIPPED_DIR_NAMES``): removing one is routine, not a warning.
-_BUILD_ARTIFACT_DIRS = frozenset(
-    {
-        ".cache",
-        ".next",
-        ".nuxt",
-        ".parcel-cache",
-        ".tox",
-        ".turbo",
-        "coverage",
-        "htmlcov",
-    }
-)
-
-_HOME_SENTINEL = "~"
-
-
-# This module does not interpret a shell. A new form blocks only if the whole command is
-# spelled with the plain characters below, where a shell and Git can read it in one way
-# only. Everything else that looks dangerous is a warning, because a wrong reading would
-# either block a harmless command or hide a dangerous one.
-
-#: A quote or a backtick directly before a command. The same character may end it.
-_OUTER_QUOTES = "\"'`"
-#: What can follow a word, and what can follow the last argument of a command.
-_WORD_END = re.compile(r"\s|\Z|[;&|<>)]")
-_COMMAND_END = re.compile(r"[ \t\r]*(?:\n|\Z|[;&|)]|(?<=\s)\#)")
-
-
-def _outer_quote(text: str, start: int) -> str:
-    char = text[start - 1 : start]
-    return char if char and char in _OUTER_QUOTES else ""
-
-
-def _ends_plainly(end: re.Pattern[str], text: str, pos: int, outer: str) -> bool:
-    return end.match(text, pos) is not None or (bool(outer) and text[pos : pos + 1] == outer)
-
-
-def _rm_target_level(target: str) -> tuple[str | None, str]:
-    """Classify a plain absolute or home path."""
-    if ".." in target.split("/"):
-        return LEVEL_WARN, "a path with `..`, which this scan does not resolve"
-    target = re.sub(r"^\$(?:HOME|\{HOME\})", "~", target)
-    wild = False
-    while True:  # peel trailing slashes and glob tails: `/*`, `/.*`
-        stripped = target.rstrip("/")
-        for tail in ("/.*", "/*"):
-            if stripped.endswith(tail):
-                stripped, wild = stripped[: -len(tail)], True
-        if stripped == target:
-            break
-        target = stripped
-    if target.startswith("~"):
-        user = target[1:].split("/", 1)[0]
-        rest = target[1 + len(user) :]
-        target = "/Users/" + (user or _HOME_SENTINEL) + rest
-    path = posixpath.normpath("/" + target.lstrip("/")) if target else "/"
-    parts = [part for part in path.split("/") if part]
-    if not parts:
-        return LEVEL_BLOCK, "filesystem root"
-    if len(parts) == 1 and parts[0] in _SYSTEM_TOP_DIRS:
-        return LEVEL_BLOCK, "system or home-parent directory"
-    if parts[0] in ("Users", "home") and len(parts) == 2:
-        return LEVEL_BLOCK, "home folder"
-    last = parts[-1]
-    if last in _SKIPPED_DIR_NAMES or last in _BUILD_ARTIFACT_DIRS or last.endswith(".egg-info"):
-        return None, "build artifact"
-    if wild:
-        return LEVEL_WARN, "everything under an absolute or home path"
-    return LEVEL_WARN, "absolute or home path"
-
-
-_PLAIN_HOME = r"(?:\$HOME(?!\w)|\$\{HOME\})"
-#: ``/*`` or ``/.*`` at the end of a path, also after a closing quote.
-_PLAIN_GLOB = r"(?:(?:(?<=/)|(?<=/[\"']))\.?\*/?)?"
-_PLAIN_TAIL = rf"(?:/[\w.@+-]*)*{_PLAIN_GLOB}"
-_PLAIN_RM_TARGETS = (
-    re.compile(rf"(?:{_PLAIN_HOME}|~|(?=/)){_PLAIN_TAIL}"),
-    re.compile(rf"\"(?:{_PLAIN_HOME}|(?=/))(?:/[\w.@+ -]*)*\"{_PLAIN_TAIL}"),
-    re.compile(rf"'(?=/)(?:/[\w.@+ -]*)*'{_PLAIN_TAIL}"),
-)
-
-
-def _rm_hits(text: str, pattern: re.Pattern[str]) -> Iterator[tuple[str, str, int]]:
-    """Yield ``(level, reason, offset)`` for each ``rm`` that is not routine."""
-    for match in pattern.finditer(text):
-        outer, start = _outer_quote(text, match.start()), match.start("target")
-        level: str | None = LEVEL_WARN
-        reason = "a home, quoted or absolute path that this scan cannot read for certain"
-        for plain in _PLAIN_RM_TARGETS:
-            target = plain.match(text, start)
-            if (
-                target is not None
-                and target[0]
-                and target[0][0] != outer
-                and _ends_plainly(_WORD_END, text, target.end(), outer)
-            ):
-                level, reason = _rm_target_level(re.sub("[\"']", "", target[0]))
-                break
-        if level is not None:
-            yield level, reason, match.start()
-
-
-#: One plain argument of ``git push``. No quote, variable, glob, backslash or brace.
-_PLAIN_WORD = r"[A-Za-z0-9_.:/+@=,%-][A-Za-z0-9_.:/+@=,%^~-]*"
-_PLAIN_ARGUMENTS = re.compile(rf"(?:[ \t]+{_PLAIN_WORD}){{0,32}}")
-#: Options that take no separate value and do not change which refs a push writes.
-_PLAIN_PUSH_OPTION = re.compile(
-    r"-[fuqv]+|--(?:quiet|verbose|progress|set-upstream|atomic|tags|follow-tags|porcelain|thin"
-    r"|no-thin|verify|no-verify|signed|no-signed|(?:push-option|repo|signed)=.*)"
-)
-_DEFAULT_BRANCH_REF = re.compile(
-    rf"(?:(?:refs/)?heads/)?(?:{'|'.join(sorted(_DEFAULT_BRANCH_NAMES))})"
-)
-#: The text up to the end of a push that is not plain. A quoted part is stepped over.
+#: The text up to the end of a push. A quoted part is stepped over.
 _PUSH_REST = re.compile(r"""(?:"[^"\n]*"|'[^'\n]*'|(?<=\S)\#|[^\n"';&|\#])*""")
 #: Searched after the quotes are removed: a shell reads `-"f"` as `-f`.
 _FORCE_SIGN = re.compile(r"(?<!\S)(?:-[A-Za-np-z]*f|\+\S|--force|--mirror\b)")
 
-
-def _plain_push_level(words: list[str]) -> tuple[str | None, str] | None:
-    """Classify the arguments of a plain push; ``None`` if one of them is not known."""
-    options = [word for word in words if word.startswith("-")]
-    refspecs = [word for word in words if not word.startswith("-")][1:]  # the first is the remote
-    whole = {"--all", "--branches", "--mirror"}.intersection(options)
-    plain = (word for word in options if word not in whole)
-    if "tag" in refspecs or not all(_PLAIN_PUSH_OPTION.fullmatch(word) for word in plain):
-        return None
-    if not any(re.match("-[a-z]*f", word) for word in options) and not any(
-        word.startswith("+") for word in refspecs
-    ):
-        if "--mirror" in whole:
-            return LEVEL_WARN, "a mirror push overwrites and deletes remote refs"
-        return None, "not forced"
-    # Git reads `heads/main` as refs/heads/main if the remote has that branch. A bare `:`
-    # stands for every branch that both sides have.
-    targets = [word.lstrip("+") for word in refspecs]
-    if whole or ":" in targets:
-        return LEVEL_BLOCK, "forced push to every ref"
-    if any(_DEFAULT_BRANCH_REF.fullmatch(word.rsplit(":", 1)[-1]) for word in targets):
-        return LEVEL_BLOCK, "forced push to the default branch"
-    return LEVEL_WARN, "forced push without a lease"
-
-
-def _push_hits(text: str, pattern: re.Pattern[str]) -> Iterator[tuple[str, str, int]]:
-    """Yield ``(level, reason, offset)`` for each push that is or may be forced."""
-    done = 0
-    for match in pattern.finditer(text):
-        arguments = _PLAIN_ARGUMENTS.match(text, match.end())
-        end = arguments.end() if arguments is not None else match.end()
-        if _ends_plainly(_COMMAND_END, text, end, _outer_quote(text, match.start())):
-            found = _plain_push_level(text[match.end() : end].split())
-            if found is not None:
-                if found[0] is not None:
-                    yield found[0], found[1], match.start()
-                continue
-        if match.start() < done:
-            continue  # inside a command whose rest was already read
-        rest = _PUSH_REST.match(text, match.end())
-        done = rest.end() if rest is not None else match.end()
-        if _FORCE_SIGN.search(re.sub("[\"']", "", text[match.end() : done])):
-            yield (
-                LEVEL_WARN,
-                "it may be a forced push; this scan cannot read its target",
-                (match.start()),
-            )
-
-
-_DANGEROUS_CLASSIFIERS: dict[
-    str, Callable[[str, re.Pattern[str]], Iterator[tuple[str, str, int]]]
-] = {"rm_rf_root": _rm_hits, "git_push_force": _push_hits}
-
-_FIXED_REASONS = {
+_REASONS = {
+    "rm_rf_root": "a home, quoted or absolute path; check what it removes",
+    "git_push_force": "it may be a forced push; check which refs it overwrites",
     "git_reset_hard": "discards uncommitted work",
     "drop_database": "drops a database or schema",
     "drop_table": "drops a table",
@@ -381,17 +179,31 @@ _FIXED_REASONS = {
 }
 
 
-def _dangerous_hits(
-    label: str, pattern: re.Pattern[str], text: str
-) -> Iterator[tuple[str, str, int]]:
-    """Yield ``(level, reason, offset)`` for each hit of one label."""
-    classifier = _DANGEROUS_CLASSIFIERS.get(label)
-    if classifier is not None:
-        yield from classifier(text, pattern)
-        return
-    reason = _FIXED_REASONS.get(label, "high-risk command")
+def _push_hits(text: str, pattern: re.Pattern[str]) -> Iterator[int]:
+    """Yield the offset of each push that has a sign of force."""
+    done = 0
     for match in pattern.finditer(text):
-        yield DANGEROUS_COMMAND_LEVELS[label], reason, match.start()
+        if match.start() < done:
+            continue  # inside a command whose rest was already read
+        rest = _PUSH_REST.match(text, match.end())
+        done = rest.end() if rest is not None else match.end()
+        if _FORCE_SIGN.search(re.sub("[\"']", "", text[match.end() : done])):
+            yield match.start()
+
+
+def _dangerous_hit(label: str, pattern: re.Pattern[str], text: str) -> tuple[str, str, int] | None:
+    """Return ``(level, reason, offset)`` of the finding for one label, if there is one."""
+    if label == "git_push_force":
+        first = next(_push_hits(text, pattern), None)
+    else:
+        match = pattern.search(text)
+        first = match.start() if match is not None else None
+    level = DANGEROUS_COMMAND_LEVELS[label]
+    floor = _legacy_floor_hit(label, text)
+    # The finding names the first blocked line, also when an earlier line only warns.
+    if floor is not None and (first is None or level != LEVEL_BLOCK or floor < first):
+        return LEVEL_BLOCK, _LEGACY_FLOOR_REASON, floor
+    return None if first is None else (level, _REASONS.get(label, "high-risk command"), first)
 
 
 PRODUCTION_IMPACT_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
@@ -827,18 +639,9 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
             )
 
     for label, pattern in DANGEROUS_COMMAND_PATTERNS:
-        worst: tuple[str, str, int] | None = None  # (level, reason, offset) of the first worst hit
-        for hit in _dangerous_hits(label, pattern, text):
-            if worst is None or (hit[0] == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
-                worst = hit
-        floor_offset = _legacy_floor_hit(label, text)
-        # Also when a later match blocks by itself: the finding names the first blocked line.
-        if floor_offset is not None and (
-            worst is None or worst[0] != LEVEL_BLOCK or floor_offset < worst[2]
-        ):
-            worst = (LEVEL_BLOCK, _LEGACY_FLOOR_REASON, floor_offset)
-        if worst is not None:
-            level, reason, offset = worst
+        hit = _dangerous_hit(label, pattern, text)
+        if hit is not None:
+            level, reason, offset = hit
             heading = "ALWAYS BLOCK" if level == LEVEL_BLOCK else "WARN"
             findings.append(
                 Finding(

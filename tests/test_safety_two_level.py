@@ -5,17 +5,11 @@ contract does not change:
 
 * ALWAYS BLOCK -> ``high``   (``hyodo safe --strict`` exits 1)
 * WARN         -> ``medium`` (shown, adds to the score, never fails ``--strict`` by itself)
-* safe         -> no finding
 
-The invariant: the two-level check may only ADD coverage. Everything the
-pre-two-level patterns (``_OLD_PATTERNS`` below, copied from commit ef37f958)
-matched was ``high`` and must stay ``high``. WARN and "safe" exist only for
-forms those patterns never matched: short ``-f``, ``+refspec``, ``$HOME``,
-quoted targets, ``--no-preserve-root``. ``test_nothing_blocked_before_is_weaker_now``
-checks the invariant against that copy.
-
-The scanner reads text. It cannot see which branch is the repository's default
-branch, so the block level names ``main``, ``master`` and ``trunk`` explicitly.
+Everything the pre-two-level patterns (``_OLD_PATTERNS`` below, copied from commit
+ef37f958) matched was ``high`` and must stay ``high``. Every ``rm`` or ``git push`` form that
+those patterns never matched is WARN: a shell or Git can read the same text in more than one
+way, so the scan does not decide what it changes.
 """
 
 from __future__ import annotations
@@ -53,256 +47,168 @@ def _level(text: str, label: str) -> str | None:
 
 
 # --------------------------------------------------------------------------- #
-# rm: wiping a home folder blocks; build-artifact cleanup passes
+# rm and git push: 4.24.3 blocks stay, every new form warns
 # --------------------------------------------------------------------------- #
 
+BLOCKS = [
+    "rm -rf /",
+    "rm -rf /*",
+    "sudo rm -rf /",
+    "rm -rf ~",
+    "rm -rf ~/*",
+    "rm -rf /Users/alice",
+    "rm -rf ~/..",
+    "rm -fr ~",
+    "rm --force ~",
+    "rm -rf ~bob",
+    "rm -ffff /tmp/example",
+    "rm /tmp/scratch",
+    "rm -rf /Users/alice/node_modules",
+    "rm -rf ~/work/pkg/.turbo",
+    "git push --force",
+    "git push --force origin main",
+    "git push origin main --force",
+    "git push --force origin feature/login",
+    "git push --force-with-lease",
+    "git push --force-with-lease=feature/login:abc123 origin feature/login",
+    "git push --force-if-includes origin feature/login",
+    "git push --force --all",
+    "rm -rf ~/",
+    "rm -rf ~/.*",
+    "rm -rf /Users/alice/",
+    "rm -rf /Users/alice/*",
+    "rm -rf /home/alice",
+    "rm -rf /home",
+    "rm -rf /Users",
+    "rm -rf /root",
+    "rm -rf /etc",
+    "rm -rf /usr/*",
+    "rm -rf /Users/alice/..",
+    "rm -rf /Users/alice/project/dist",
+    "rm -rf /Users/alice/project/build/",
+    "rm -rf ~/project/node_modules",
+    "rm -rf /tmp/app/__pycache__",
+    "rm -rf /srv/app/.pytest_cache",
+    "rm -rf /work/coverage",
+    "rm -rf /work/pkg.egg-info",
+    "rm -rf /tmp/*",
+    "rm -rf ~/projects/old-thing",
+    "rm -rf /Users/alice/Documents",
+    "rm -rf /home/user/project",
+    "rm -rf /Users/alice/project/../other",
+    "rm -rf /Users/alice/project/dist/../src",
+    "git push --force origin refs/heads/main",
+    "git push --force origin feature:main",
+    "git push --force-with-lease origin main",
+    "git push --force-with-lease=main:abc123 origin main",
+    "git push --force origin trunk",
+    "git push --force origin main:main",
+    "git push --force-with-lease --force-if-includes origin feature/login",
+    "git push --force --force-with-lease origin feature/login",
+    "git push origin feature/login --force",
+    "rm -rf / && echo done",
+    "rm -rf ~/projects/old",
+    "rm -rf /work/app/dist $HOME",
+    "rm -rf ~/x/../..",
+    "git push --force origin refs/tags/main",
+    "git push --force --delete origin old",
+    # The old pattern read the rest of the line, so a later --force still counts.
+    "git push origin feature && echo --force main",
+]
+WARNS = [
+    "rm -rf --no-preserve-root /",
+    "rm -rf -- /",
+    "rm -rf -- ~",
+    "rm -rf $HOME",
+    'rm -rf "$HOME"',
+    "rm -rf '$HOME'",
+    "rm -rf ${HOME}/",
+    'rm -rf "${HOME:?}"',
+    "rm -rf $HOME/*",
+    "rm -rf $HOME.bak",
+    "rm -rf $HOME/notes",
+    "rm -rf $HOME/a/..",
+    "rm -rf '/'",
+    'rm -rf "~"',
+    'rm -rf "$HOME"/"x"',
+    # What is removed is not only the first target, so a build folder does not pass.
+    "rm -rf $HOME/project/node_modules",
+    "rm -rf $HOME/x/dist $HOME",
+    "rm -rf $HOME >/dev/null 2>&1",
+    # `main` can be a tag at the remote, and then no branch changes.
+    "git push -f origin main",
+    "git push origin main -f",
+    "git push -fu origin main",
+    "git push -uf origin master",
+    "git push origin +main",
+    "git push origin +HEAD:main",
+    "git push -f origin tag main",
+    "git push -f origin feature/login",
+    "git push -f",
+    "git push -f origin main  # comment",
+    "git push -f origin main 2>&1",
+    "git push -f origin :",
+    "git push -f --mirror",
+    "git push --mirror backup",
+    'git push -f origin "main"',
+    "git push -f origin 'main'\"tain\"",
+    'git push "/srv/a (b).git" main -f',
+    'git push -o "a;b" -f origin main',
+    'git push "--force" origin feature',
+    "git push origin -'f' main",
+    "git push origin +'main'",
+    'git push --fo"rc"e origin main',
+    "git push -f origin \\",
+    "git push --new-option -f origin main",
+    "git push " + "-q " * 40 + "-f origin main",
+]
+PASSES = [
+    "rm -rf ./build",
+    "rm -rf build",
+    "rm -rf .",
+    "rm -rf ",
+    "rm -rf $HOMEWORK",
+    "git push",
+    "git push origin main",
+    "git push -u origin feature/login",
+    "git push origin feature/login --follow-tags",
+    "git push origin feature; rm -f main",
+    "git push origin feature  # never -f to +main",
+    'git push origin "$BRANCH" && rm -f x',
+    'git push -o "a;b" origin main',
+    "git push -ofix origin main",
+]
+
 
 @pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf /",
-        "rm -rf /*",
-        "sudo rm -rf /",
-        "rm -rf --no-preserve-root /",
-        "rm -rf ~",
-        "rm -rf ~/",
-        "rm -rf ~/*",
-        "rm -rf ~/.*",
-        "rm -rf $HOME",
-        'rm -rf "$HOME"',
-        "rm -rf ${HOME}/",
-        "rm -rf $HOME/*",
-        "rm -rf /Users/alice",
-        "rm -rf /Users/alice/",
-        "rm -rf /Users/alice/*",
-        "rm -rf /home/alice",
-        "rm -rf /home",
-        "rm -rf /Users",
-        "rm -rf /root",
-        "rm -rf /etc",
-        "rm -rf /usr/*",
-        "rm -rf ~/..",
-        "rm -rf /Users/alice/..",
-        "rm -fr ~",
-        "rm --force ~",
-        "rm -rf ~bob",
-    ],
+    ("command", "level"),
+    [(c, "block") for c in BLOCKS] + [(c, "warn") for c in WARNS] + [(c, None) for c in PASSES],
 )
-def test_rm_of_root_or_a_home_folder_always_blocks(command: str) -> None:
-    assert _level(command, "rm_rf_root") == "block", command
+def test_only_what_4_24_3_blocked_blocks(command: str, level: str | None) -> None:
+    label = "git_push_force" if "git push" in command else "rm_rf_root"
+    assert _OLD_PATTERNS[label].search(command) is not None or level != "block"
+    assert _OLD_PATTERNS[label].search(command) is None or level == "block"
+    assert _level(command + "\n", label) == level
+    assert _level(f"echo a && {command}\n", label) == level
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf /Users/alice/node_modules",
-        "rm -rf /Users/alice/project/dist",
-        "rm -rf /Users/alice/project/build/",
-        "rm -rf ~/project/node_modules",
-        "rm -rf /tmp/app/__pycache__",
-        "rm -rf /srv/app/.pytest_cache",
-        "rm -rf ~/work/pkg/.turbo",
-        "rm -rf /work/coverage",
-        "rm -rf /work/pkg.egg-info",
-    ],
-)
-def test_rm_of_an_absolute_build_artifact_stays_blocked(command: str) -> None:
-    # Blocked before the two-level check, so it stays blocked (floor), whatever the target.
-    assert _level(command, "rm_rf_root") == "block", command
+@pytest.mark.parametrize("command", [c for c in BLOCKS + WARNS if "'" not in c and "#" not in c])
+def test_a_command_in_source_text_has_the_same_level(command: str) -> None:
+    label = "git_push_force" if "git push" in command else "rm_rf_root"
+    level = "block" if command in BLOCKS else "warn"
+    for text in (f"run('{command}', check=True)", f"['{command}',1]", f"`{command}`"):
+        assert _level(text + "\n", label) == level, text
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf $HOME/project/.next",
-        "rm -rf $HOME/project/node_modules",
-        'rm -rf "$HOME/project/dist"',
-        "rm -rf ${HOME}/work/coverage",
-    ],
-)
-def test_rm_of_a_build_artifact_under_home_variable_passes(command: str) -> None:
-    # The old pattern never matched a $HOME target, so this form is new coverage and may pass.
-    assert _level(command, "rm_rf_root") is None, command
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf /tmp/scratch",
-        "rm -rf /tmp/*",
-        "rm -rf ~/projects/old-thing",
-        "rm -rf /Users/alice/Documents",
-        "rm -rf /home/user/project",
-        "rm -ffff /tmp/example",
-        "rm /tmp/scratch",
-        "rm -rf /Users/alice/project/../other",
-        "rm -rf /Users/alice/project/dist/../src",
-    ],
-)
-def test_rm_of_any_other_absolute_or_home_path_stays_blocked(command: str) -> None:
-    assert _level(command, "rm_rf_root") == "block", command
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf $HOME/notes",
-        'rm -rf "$HOME/notes"',
-        "rm -rf --no-preserve-root /tmp/scratch",
-        "rm -rf ${HOME}/old/thing",
-    ],
-)
-def test_rm_forms_the_old_pattern_never_saw_warn_when_not_a_home_or_root(command: str) -> None:
-    assert _level(command, "rm_rf_root") == "warn", command
-
-
-@pytest.mark.parametrize("command", ["rm -rf ./build", "rm -rf build", "rm -rf .", "rm -rf "])
-def test_relative_rm_is_still_not_flagged(command: str) -> None:
-    assert _level(command, "rm_rf_root") is None, command
-
-
-def test_a_later_block_line_wins_over_an_earlier_warn_line() -> None:
+def test_a_blocked_line_wins_over_an_earlier_warning() -> None:
     text = "rm -rf $HOME/notes\necho ok\nrm -rf ~\n"
     hits = [f for f in _danger(text) if f.label == "rm_rf_root"]
-    assert len(hits) == 1
-    assert hits[0].severity == "high"
-    assert hits[0].line == 3
+    assert [(f.severity, f.line) for f in hits] == [("high", 3)]
 
 
-def test_a_build_artifact_line_does_not_hide_a_later_block_line() -> None:
-    text = "rm -rf $HOME/x/node_modules\nrm -rf $HOME\n"
-    hits = [f for f in _danger(text) if f.label == "rm_rf_root"]
-    assert [(f.severity, f.line) for f in hits] == [("high", 2)]
-
-
-def test_the_floor_blocks_a_line_the_classifier_would_only_warn_about() -> None:
-    text = "rm -rf $HOME/notes\nrm -rf /x/node_modules\n"
-    hits = [f for f in _danger(text) if f.label == "rm_rf_root"]
-    assert [(f.severity, f.line) for f in hits] == [("high", 2)]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ('os.system("rm -rf /")', "block"),
-        ("os.system('rm -rf ~')", "block"),
-        ("`rm -rf $HOME`", "block"),
-        ("(rm -rf ~/)", "block"),
-        ('run("rm -rf /Users/alice")', "block"),
-        ("rm -rf '/'; echo done", "block"),
-        ("rm -rf / && echo done", "block"),
-        ('run("rm -rf /tmp/scratch")', "block"),
-        ('run("rm -rf /work/app/node_modules")', "block"),
-        ("(rm -rf ~/proj/dist)", "block"),
-        ('run("rm -rf $HOME/proj/dist")', None),
-        ('run("rm -rf $HOME/notes")', "warn"),
-    ],
-)
-def test_rm_inside_source_text_reads_only_the_path(text: str, expected: str | None) -> None:
-    assert _level(text, "rm_rf_root") == expected, text
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ('os.system("git push -f origin main")', "block"),
-        ("`git push --force origin master`", "block"),
-        ("(git push --force-with-lease origin main)", "block"),
-        ('sh("git push --force origin feature/login")', "block"),
-        ('sh("git push --force-with-lease origin feature/login")', "block"),
-        ('sh("git push -f origin feature/login")', "warn"),
-        ("git push origin feature && git push -f origin main", "block"),
-    ],
-)
-def test_git_push_inside_source_text_reads_only_the_command(
-    text: str, expected: str | None
-) -> None:
-    assert _level(text, "git_push_force") == expected, text
-
-
-# --------------------------------------------------------------------------- #
-# git push --force
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push --force origin main",
-        "git push origin main --force",
-        "git push -f origin main",  # the short form
-        "git push origin main -f",
-        "git push -fu origin main",
-        "git push -uf origin master",
-        "git push origin +main",  # leading + forces one refspec
-        "git push origin +HEAD:main",
-        "git push -f origin HEAD:main",
-        "git push --force origin refs/heads/main",
-        "git push --force origin feature:main",
-        "git push --force-with-lease origin main",  # a lease is not a licence on the default branch
-        "git push --force-with-lease=main:abc123 origin main",
-        "git push --force --all",
-        "git push -f --mirror",
-        "git push --force origin trunk",
-        "git push --force origin main:main",
-    ],
-)
-def test_force_push_to_the_default_branch_always_blocks(command: str) -> None:
-    assert _level(command, "git_push_force") == "block", command
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push --force-with-lease origin feature/login",  # old pattern matched --force*
-        "git push --force-with-lease=feature/login:abc123 origin feature/login",
-        "git push --force-with-lease --force-if-includes origin feature/login",
-        "git push --force-with-lease",
-        "git push --force-if-includes origin feature/login",
-        "git push --force origin feature/login",
-        "git push --force",
-        "git push --force --force-with-lease origin feature/login",
-        "git push origin feature/login --force",
-    ],
-)
-def test_a_long_force_flag_stays_blocked_on_any_branch(command: str) -> None:
-    assert _level(command, "git_push_force") == "block", command
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push origin main",
-        "git push -u origin feature/login",
-        "git push origin feature/login --follow-tags",
-        "git push",
-        "git push origin maintenance",
-        "git push origin feature/main-menu",
-    ],
-)
-def test_plain_pushes_pass(command: str) -> None:
-    assert _level(command, "git_push_force") is None, command
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push -f origin feature/login",  # the short form was never matched before
-        "git push origin feature/login -f",
-        "git push origin +feature/login",
-        "git push -f",
-        "git push -f origin",
-    ],
-)
-def test_short_or_plus_force_push_to_a_feature_branch_warns(command: str) -> None:
-    assert _level(command, "git_push_force") == "warn", command
-
-
-def test_a_chained_command_is_not_read_as_a_push_argument() -> None:
-    # The old pattern read the rest of the line, so a later --force still counted: block.
-    assert _level("git push origin feature && echo --force main", "git_push_force") == "block"
-    # No force flag anywhere in the push: nothing to block.
-    assert _level("git push origin feature; rm -f main", "git_push_force") is None
+def test_a_second_push_on_the_line_is_read() -> None:
+    text = '["git push origin a", "git push -f origin main"]\n'
+    assert _level(text, "git_push_force") == "warn"
 
 
 # --------------------------------------------------------------------------- #
@@ -366,7 +272,7 @@ def test_every_dangerous_label_has_a_level() -> None:
 
     labels = {label for label, _ in DANGEROUS_COMMAND_PATTERNS}
     assert labels <= set(DANGEROUS_COMMAND_LEVELS)
-    assert set(DANGEROUS_COMMAND_LEVELS.values()) <= {"block", "warn", "classified"}
+    assert set(DANGEROUS_COMMAND_LEVELS.values()) <= {"block", "warn"}
     assert "truncate_table" in labels
 
 
@@ -375,7 +281,7 @@ def test_finding_detail_names_its_level() -> None:
     warn = _danger("rm -rf $HOME/notes")[0]
     assert block.detail.startswith("ALWAYS BLOCK")
     assert warn.detail.startswith("WARN")
-    assert "home" in block.detail.lower()
+    assert "home" in warn.detail.lower()
 
 
 def test_finding_detail_says_when_the_floor_kept_a_block() -> None:
@@ -393,7 +299,6 @@ def test_finding_detail_says_when_the_floor_kept_a_block() -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "git push -f origin main",
         "git push --force",
         "git push --force-with-lease origin feature/login",
         "git reset --hard HEAD~1",
@@ -412,7 +317,7 @@ def test_strict_fails_on_a_block_level_command(tmp_path, line: str) -> None:
 
 def test_strict_does_not_fail_on_a_warn_level_command(tmp_path) -> None:
     sample = tmp_path / "warn.txt"
-    sample.write_text("git push -f origin feature/login\nrm -rf $HOME/notes\n", encoding="utf-8")
+    sample.write_text("git push -f origin main\nrm -rf $HOME\n", encoding="utf-8")
     result = runner.invoke(app, ["safe", "--strict", str(sample)])
     assert result.exit_code == 0
 
@@ -420,7 +325,7 @@ def test_strict_does_not_fail_on_a_warn_level_command(tmp_path) -> None:
 def test_strict_passes_safe_commands_with_no_dangerous_finding(tmp_path) -> None:
     sample = tmp_path / "safe.txt"
     sample.write_text(
-        "rm -rf $HOME/project/node_modules\ngit push -u origin feature/login\nrm -rf ./build\n",
+        "git push -u origin feature/login\nrm -rf ./build\n",
         encoding="utf-8",
     )
     result = runner.invoke(app, ["safe", "--strict", "--json", str(sample)])
@@ -432,7 +337,7 @@ def test_a_warn_level_command_raises_the_caution_level_not_the_high_level() -> N
     from hyodo.safety import _risk_level_action, risk_score
 
     warn_score = risk_score(_danger("git push -f origin feature/login"))
-    block_score = risk_score(_danger("git push -f origin main"))
+    block_score = risk_score(_danger("git push --force origin main"))
     assert _risk_level_action(warn_score)[0] == "caution"
     assert _risk_level_action(block_score)[0] == "high"
 
@@ -550,6 +455,14 @@ def test_nothing_blocked_before_is_weaker_now() -> None:
     assert not weaker, f"{len(weaker)} texts were blocked before and are weaker now: {weaker[:5]}"
 
 
+def test_no_new_rm_or_push_form_blocks() -> None:
+    """``rm`` and ``git push`` are ``high`` exactly where an old pattern matched."""
+    for text in _old_corpus() + _generated_commands():
+        for label in ("rm_rf_root", "git_push_force"):
+            old = _OLD_PATTERNS[label].search(text) is not None
+            assert (label in _high_labels(text)) is old, (label, text)
+
+
 @pytest.mark.parametrize("label", sorted(_OLD_PATTERNS))
 def test_strict_still_exits_1_for_every_old_block(tmp_path, label: str) -> None:
     samples = {
@@ -594,107 +507,6 @@ def test_the_linear_force_push_floor_accepts_exactly_what_the_old_regex_accepted
 def test_finding_names_the_first_line_that_is_blocked(label: str, first: str, second: str) -> None:
     findings = [f for f in scan_text(f"echo a\n{first}\n{second}\n") if f.label == label]
     assert [(f.severity, f.line) for f in findings] == [("high", 2)]
-
-
-# --------------------------------------------------------------------------- #
-# A new form blocks only when it is spelled plainly; otherwise it warns
-# --------------------------------------------------------------------------- #
-
-PLAIN_BLOCKS = [
-    "git push -f origin main",
-    "git push -f origin HEAD:refs/heads/master",
-    "git push -f origin HEAD:heads/main",
-    "git push -q origin +trunk --no-verify",
-    "git push -f origin main  # comment",
-    "git push -f origin main; ls",
-    "git push -f origin :",
-    "git push -f --branches origin",
-    "git push --mirror -f backup",
-    "rm -rf $HOME",
-    "rm -rf ${HOME}/",
-    "rm -rf $HOME/*",
-    "rm -rf $HOME/*/",
-    "rm -rf -- ~",
-    "rm -rf -- /",
-    'rm -rf "$HOME"',
-    'rm -rf "$HOME"/*',
-    'rm -rf "$HOME/"*',
-    "rm -rf '/'",
-]
-WARNS = [
-    "git push -f origin feature",
-    "git push -f origin feature  # not main",
-    "git push -f origin HEAD:refs/main",
-    "git push -f origin HEAD:refs/heads/heads/main",
-    "git push -f origin tag main",
-    "git push -f origin main,",
-    "git push --mirror backup",
-    "rm -rf $HOME/project",
-    "rm -rf $HOME.bak",
-    "rm -rf $HOME/x*",
-    "rm -rf -- /x",
-    "rm -rf $HOME/a/..",
-    "rm -rf $HOME/../x",
-    "rm -rf $HOME/x/dist/../*",
-    # The scan does not interpret these, whatever a shell would make of them.
-    'git push -f origin "main"',
-    "git push -f origin 'main'\"tain\"",
-    'git push -f origin main"tain"',
-    'git push "/srv/a (b).git" main -f',
-    'git push -o "a;b" -f origin main',
-    'git push -f origin "$BRANCH"',
-    "git push origin '+refs/heads/*'",
-    'git push "--force" origin feature',
-    "git push origin -'f' main",
-    "git push origin +'main'",
-    'git push --fo"rc"e origin main',
-    "git push -f origin \\",
-    "git push -f -o main origin feature",
-    "git push -f origin main 2>&1",
-    "rm -rf '$HOME'",
-    'rm -rf "~"',
-    'rm -rf "$HOME/*"',
-    'rm -rf "$HOME"/"x"',
-    "rm -rf $HOME,old",
-    "rm -rf $HOME\\ old",
-    'rm -rf "${HOME:?}"',
-]
-PASSES = [
-    "git push origin feature  # never -f to +main",
-    'git push origin "$BRANCH" && rm -f x',
-    'git push -o "a;b" origin main',
-    "git push -ofix origin main",
-    "rm -rf $HOME/x/node_modules/*",
-    'rm -rf "$HOME/my x/dist"',
-    'rm -rf "$HOME"/.cache',
-    "rm -rf $HOMEWORK",
-    "rm -- $HOME/dist",
-]
-
-
-@pytest.mark.parametrize(
-    ("command", "level"),
-    [(c, "block") for c in PLAIN_BLOCKS]
-    + [(c, "warn") for c in WARNS]
-    + [(c, None) for c in PASSES],
-)
-def test_only_a_plainly_spelled_command_blocks(command: str, level: str | None) -> None:
-    label = "git_push_force" if command.startswith("git") else "rm_rf_root"
-    assert _level(command + "\n", label) == level
-    assert _level(f"echo a && {command}\n", label) == level
-
-
-@pytest.mark.parametrize("command", [c for c in PLAIN_BLOCKS if "'" not in c and "#" not in c])
-def test_a_plain_command_in_a_string_blocks(command: str) -> None:
-    label = "git_push_force" if command.startswith("git") else "rm_rf_root"
-    for text in (f"run('{command}', check=True)", f"['{command}',1]", f"x = f'{command}'"):
-        assert _level(text + "\n", label) == "block", text
-
-
-def test_a_second_push_on_the_line_is_read() -> None:
-    text = '["git push origin a", "git push -f origin main"]\n'
-    assert _level(text, "git_push_force") == "block"
-    assert _level("git push " + "-q " * 40 + "-f origin main\n", "git_push_force") == "warn"
 
 
 def test_long_lines_with_quotes_are_bounded() -> None:
