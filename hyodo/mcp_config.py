@@ -24,9 +24,9 @@ install — the same caution ``hyodo connect`` applies to the cursor/codex hook
 contracts. JSON files are merged key-level (existing servers/keys preserved);
 the TOML file is merged with a marked block, the same technique
 ``hyodo/connect.py`` uses for ``.pre-commit-config.yaml``. A file HyoDo did
-not create itself gets a ``.bak`` alongside it on its first write; once the
-``hyodo`` entry exists, later writes update it in place without another
-backup (idempotent).
+not create itself gets a ``.bak`` alongside it on its first write; while the
+``hyodo`` entry is as HyoDo wrote it, later writes update it in place without
+another backup (idempotent). An entry that someone edited is backed up first.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from urllib.parse import quote
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
 from hyodo.json_input import (
     UnreadableConfigError,
+    dump_object,
     read_existing_object,
     read_existing_text,
     require_type,
@@ -213,7 +214,12 @@ def _json_already_owned(existing: dict[str, Any] | None, key_path: tuple[str, st
     if not isinstance(existing, dict):
         return False
     section = existing.get(key_path[0])
-    return isinstance(section, dict) and key_path[1] in section
+    entry = section.get(key_path[1]) if isinstance(section, dict) else None
+    args = entry.get("args") if isinstance(entry, dict) else None
+    if not isinstance(args, list) or not args or not isinstance(args[-1], str):
+        return False
+    root = Path(args[-1])
+    return entry in (build_server_entry(root), build_vscode_server_entry(root))
 
 
 def build_json_config(
@@ -341,7 +347,7 @@ def plan_host(
         already_owned = _json_already_owned(existing, target.key_path)
         entry = build_vscode_server_entry(root) if host == "vscode" else build_server_entry(root)
         new_config = build_json_config(existing, target.key_path, entry)
-        content = json.dumps(new_config, indent=2, sort_keys=True) + "\n"
+        content = dump_object(target.path, new_config)
     else:  # toml (codex)
         current_text = read_existing_text(target.path)
         already_owned = _toml_already_owned(current_text)
