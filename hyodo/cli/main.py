@@ -4740,6 +4740,8 @@ def mcp_config_cmd(
         }
         if not write:
             payload["content"] = plan.content
+        if plan.backup is not None:
+            payload["backup"] = str(plan.backup)
         if plan.deep_links:
             payload["deep_links"] = plan.deep_links
             payload["deep_link_label"] = DEEP_LINK_LABEL
@@ -4761,6 +4763,8 @@ def mcp_config_cmd(
             # that would silently strip the line from the preview.
             console.print(f"  {line}", markup=False)
         console.print("  ---")
+        if plan.backup is not None:
+            console.print(f"  the earlier file is kept as {plan.backup}", markup=False)
     if not plan.verified:
         console.print(f"[yellow]{UNVERIFIED_FORMAT_LABEL}[/yellow]")
     for name in DEEP_LINK_HOSTS:

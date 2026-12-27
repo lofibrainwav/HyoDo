@@ -27,7 +27,6 @@ it *would* have made — stamped ``policy.shadow: true`` — while always exitin
 from __future__ import annotations
 
 import re
-import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -37,6 +36,7 @@ from urllib.parse import urlsplit
 
 from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, content_digest, count_run_events
+from hyodo.file_write import back_up, with_line_ends, write_text
 from hyodo.json_input import (
     UnreadableConfigError,
     dump_object,
@@ -147,12 +147,16 @@ def _merge_hook_list(
     hook: dict[str, Any] = {"type": "command", "command": command}
     if fail_closed:
         hook["onFailure"] = HOOK_ON_FAILURE_BLOCK
-    # The owned entry is rebuilt whole, so re-running connect upgrades a legacy
-    # entry that lacks onFailure and a switch to shadow mode drops it.
+    # The owned hook is rebuilt whole, so re-running connect upgrades a legacy
+    # hook that lacks onFailure and a switch to shadow mode drops it. Other hooks in
+    # the same group stay there, with the group's own matcher.
     owned_entry = {"matcher": "*", "hooks": [hook]}
     for index, entry in enumerate(entries):
-        if any(_owned_hooks(entry, owned_prefix)):
-            entries[index] = owned_entry
+        owned = [id(item) for item in _owned_hooks(entry, owned_prefix)]
+        if owned:
+            others = [item for item in entry["hooks"] if id(item) not in owned]
+            kept = [{**entry, "hooks": others}] if others else []
+            entries[index : index + 1] = [*kept, owned_entry]
             return entries
     entries.append(owned_entry)
     return entries
@@ -369,12 +373,16 @@ def build_precommit_config(existing_text: str | None) -> str:
 
     The text outside the HyoDo block is copied as it is, so comments and layout stay.
     PyYAML reads the text before and after the change, and the only difference may be
-    the one HyoDo entry. Raises ``ValueError`` for any other result and for a layout that
-    it cannot extend, such as ``repos: []``.
+    the one HyoDo entry. The result is also loaded as pre-commit loads it, and the entry must
+    be there. Raises ``ValueError`` for any other result and for a layout that it cannot
+    extend, such as ``repos: []``.
     """
     if existing_text is None:
         return f"repos:\n{_precommit_block()}"
+    return with_line_ends(_extend_precommit_config, existing_text)
 
+
+def _extend_precommit_config(existing_text: str) -> str:
     base = existing_text
     start: int | None = None
     end = 0
@@ -412,7 +420,50 @@ def build_precommit_config(existing_text: str | None) -> str:
     expected = [item.says for item in _precommit_outline(f"repos:\n{_precommit_block()}").repos]
     if own != expected or _without(after, start, start + len(block)) != said:
         raise ValueError("adding the HyoDo entry would change what the rest of the file says")
+    index = next(n for n, item in enumerate(after.repos) if item.offset >= start)
+    _require_loaded_entry(merged, index, len(after.repos))
     return merged
+
+
+#: How many keys one mapping can have after its ``<<`` keys are read. Merged mappings can
+#: refer to each other, so a small file could otherwise fill the memory.
+_YAML_MERGED_KEYS = 10_000
+
+
+def _require_loaded_entry(text: str, index: int, count: int) -> None:
+    """Raise ``ValueError`` unless pre-commit would load the HyoDo entry from *text*.
+
+    The parser events do not say what a tag, an alias or a repeated key turns into. Only the
+    loader does: it can refuse the file, or take another ``repos`` value. Pre-commit uses the
+    C loader if PyYAML has it, and otherwise the Python one, so both must agree.
+    """
+    import yaml
+
+    class _Bounded:
+        def flatten_mapping(self, node: Any) -> None:
+            """Merge the ``<<`` keys of *node*, unless the result would be too big."""
+            size = len(node.value)
+            for key, value in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    parts = value.value if isinstance(value, yaml.SequenceNode) else [value]
+                    for part in parts:
+                        if isinstance(part, yaml.MappingNode):
+                            self.flatten_mapping(part)
+                            size += len(part.value)
+            if size > _YAML_MERGED_KEYS:
+                raise ValueError("too many merged keys")
+            super().flatten_mapping(node)  # type: ignore[misc]
+
+    own = yaml.safe_load(_precommit_block())[0]
+    for base in {yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader)}:
+        loader = type("BoundedLoader", (_Bounded, base), {})
+        try:
+            loaded = yaml.load(text, Loader=loader)
+        except Exception as exc:  # a constructor can raise nearly anything for a bad value
+            raise ValueError("pre-commit cannot load it") from exc
+        repos = loaded.get("repos") if isinstance(loaded, dict) else None
+        if not isinstance(repos, list) or len(repos) != count or repos[index] != own:
+            raise ValueError("pre-commit would not read the HyoDo entry from it")
 
 
 def build_github_actions_workflow() -> str:
@@ -551,7 +602,7 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
         # it either.
     elif name == "pre-commit":
         path = PRECOMMIT_CONFIG_RELATIVE_PATH
-        current_text = read_existing_text(root / path)
+        current_text = read_existing_text(root / path, keep_line_ends=True)
         try:
             content = build_precommit_config(current_text)
         except ValueError as exc:
@@ -624,7 +675,12 @@ def save_connect_state(root: Path, state: dict[str, Any]) -> None:
     """Write *state* to ``.hyodo/connect.json``, creating the directory if needed."""
     path = root / CONNECT_RELATIVE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(dump_object(path, state), encoding="utf-8")
+    write_text(path, dump_object(path, state))
+
+
+def _text_digest(text: str) -> str | None:
+    """Digest of *text* as ``read_text`` returns it, whatever its line ends are."""
+    return content_digest(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def _tracked_paths(state: dict[str, Any]) -> set[str]:
@@ -654,15 +710,13 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
         if planned.will_change:
             backup_rel: str | None = None
             if planned.existed_before and str(planned.path) not in tracked:
-                backup_path = full.with_name(full.name + ".bak")
-                shutil.copy2(full, backup_path)
-                backup_rel = str(planned.path) + ".bak"
+                backup_rel = str(planned.path.with_name(back_up(full).name))
             full.parent.mkdir(parents=True, exist_ok=True)
-            full.write_text(planned.content, encoding="utf-8")
+            write_text(full, planned.content)
             written_files.append(
                 {
                     "path": str(planned.path),
-                    "digest": content_digest(planned.content),
+                    "digest": _text_digest(planned.content),
                     "backup": backup_rel,
                 }
             )
@@ -682,7 +736,7 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
                 existing_entry
                 or {
                     "path": str(planned.path),
-                    "digest": content_digest(planned.content),
+                    "digest": _text_digest(planned.content),
                     "backup": None,
                 }
             )
@@ -693,10 +747,16 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
         "files": written_files,
     }
     if plan.status == "would_write":
+        backups = {entry["path"]: entry["backup"] for entry in written_files if entry["backup"]}
+        written = [str(file.path) for file in plan.files if file.will_change]
         return replace(
             plan,
             status="written",
-            message="; ".join(f"{file.path} written" for file in plan.files if file.will_change),
+            message="; ".join(
+                f"{path} written"
+                + (f" (the earlier file is kept as {backups[path]})" if path in backups else "")
+                for path in written
+            ),
         )
     return plan
 
@@ -758,7 +818,7 @@ def check_status(root: Path) -> list[DriftReport]:
             except (OSError, UnicodeError):
                 reports.append(DriftReport(target_name, entry["path"], "UNOBSERVED", "unreadable"))
                 continue
-            if content_digest(current) != entry["digest"]:
+            if _text_digest(current) != entry["digest"]:
                 reports.append(
                     DriftReport(target_name, entry["path"], "UNOBSERVED", "digest_mismatch")
                 )

@@ -110,7 +110,8 @@ Default is print-only: shows the exact snippet and the target file path.
 `--write` merges it in key-level — every other server or key already in the
 file is preserved. An existing file gets a `.bak` alongside it when `--write`
 changes it and it has no `hyodo` entry yet. A JSON `hyodo` entry that is not as
-HyoDo wrote it is replaced after such a backup. An edited entry in the `codex`
+HyoDo wrote it is replaced after such a backup. An earlier backup is never replaced: if
+`.bak` exists with other content, the new one is `.bak.1`, then `.bak.2`. An edited entry in the `codex`
 file is refused instead. While the entry is as HyoDo wrote it, a later write makes
 no backup. Running `--write` again with no other change makes no further edits.
 

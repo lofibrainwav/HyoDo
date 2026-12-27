@@ -27,7 +27,7 @@ by hand.
 - `.hyodo/connect.json`: which targets were written, when, shadow or
   enforced, and the digest of every file `connect` wrote.
 - A `.bak` alongside any file HyoDo did not create itself, on its first
-  write.
+  write. An earlier backup is never replaced; the next one is `.bak.1`.
 - `hyodo connect claude-code --write` also bootstraps `.hyodo/policy.toml`
   when no policy file exists yet, and tracks its digest in `connect.json`
   the same way it tracks `.claude/settings.json` (so `--status` reports

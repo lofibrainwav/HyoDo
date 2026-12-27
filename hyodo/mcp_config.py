@@ -34,14 +34,14 @@ from __future__ import annotations
 import base64
 import json
 import re
-import shutil
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
+from hyodo.file_write import back_up, with_line_ends, write_text
 from hyodo.json_input import (
     UnreadableConfigError,
     dump_object,
@@ -318,6 +318,7 @@ class HostPlan:
     existed_before: bool = False
     will_change: bool = False
     needs_backup: bool = False
+    backup: Path | None = None  # where the earlier file was copied to
     verified: bool = True
     deep_links: dict[str, str] = field(default_factory=dict)
 
@@ -349,7 +350,7 @@ def plan_host(
         new_config = build_json_config(existing, target.key_path, entry)
         content = dump_object(target.path, new_config)
     else:  # toml (codex)
-        current_text = read_existing_text(target.path)
+        current_text = read_existing_text(target.path, keep_line_ends=True)
         already_owned = _toml_already_owned(current_text)
         # Check the old text and the result: a server table that already exists
         # without the markers would make the merged file invalid.
@@ -357,7 +358,9 @@ def plan_host(
         try:
             tomllib.loads(current_text or "")
             problem = "cannot be merged"
-            content = build_codex_config(current_text, root)
+            content = with_line_ends(
+                lambda text: build_codex_config(text, root), current_text or ""
+            )
             tomllib.loads(content)
         except (ValueError, RecursionError) as exc:
             raise UnreadableConfigError(f"{target.path} {problem} ({exc})") from exc
@@ -405,10 +408,9 @@ def write_host(
         return plan
     full = plan.path
     if plan.needs_backup:
-        backup_path = full.with_name(full.name + ".bak")
-        shutil.copy2(full, backup_path)
+        plan = replace(plan, backup=back_up(full))
     full.parent.mkdir(parents=True, exist_ok=True)
-    full.write_text(plan.content, encoding="utf-8")
+    write_text(full, plan.content)
     return plan
 
 
