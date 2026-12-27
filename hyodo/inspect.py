@@ -144,10 +144,7 @@ def _resolve_symlink_status(entry: Path, root: Path) -> tuple[str | None, Path |
         return f"read_error:{exc.__class__.__name__}", None
     except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return "symlink_outside_root", None
-    resolved_root = root.resolve()
-    try:
-        resolved.relative_to(resolved_root)
-    except ValueError:
+    if _below(resolved, root) is None:
         return "symlink_outside_root", None
     if resolved.is_dir():
         return "symlink_dir_skipped", None
@@ -316,10 +313,8 @@ def run_inspect(
 
         symlink_target_display: str | None = None
         if entry.is_symlink() and symlink_resolved is not None:
-            try:
-                symlink_target_display = symlink_resolved.relative_to(root_abs.resolve()).as_posix()
-            except ValueError:
-                symlink_target_display = symlink_resolved.as_posix()
+            inside = _below(symlink_resolved, root_abs)
+            symlink_target_display = (inside or symlink_resolved).as_posix()
 
         try:
             data, info = _read_regular_file(entry)
@@ -450,10 +445,7 @@ def run_inspect(
     files = [row for row in files if row["path"] not in incomplete_paths]
     observed = expected - len(unreadable)
 
-    try:
-        root_display = Path(path).resolve().relative_to(base_root.resolve()).as_posix()
-    except ValueError:
-        root_display = Path(path).as_posix()
+    root_display = (_below(target.resolve(), base_root) or target).as_posix()
 
     folder_manifest: dict[str, Any] = {
         "schema": FOLDER_MANIFEST_SCHEMA,
@@ -487,16 +479,22 @@ def manifest_paths(root: str | Path) -> tuple[Path, Path]:
 def _is_output(entry: Path, outputs: tuple[Path, ...]) -> bool:
     """Whether *entry* is, or links to, a file that this run writes (it may not exist yet).
 
-    The file itself is compared, not its name: a disk that ignores case has more than one
-    name for it. Only a link to a file that does not exist yet is compared by name.
+    What exists is compared as a file, because a disk can have more than one name for it. A
+    link that leads nowhere is compared by the folder and, without case, by the last two
+    names. This also holds on a disk where case matters: the link leads nowhere there after
+    the run too, so each run gives the same answer.
     """
     try:
         if entry.exists():
             return any(_same_file(entry, output) for output in outputs)
-        target = str(entry.resolve()).casefold()
-        return target in {str(output.resolve()).casefold() for output in outputs}
+        place = entry.resolve()
     except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return False
+    return any(
+        [part.casefold() for part in place.parts[-2:]] == list(output.parts[-2:])
+        and _same_file(place.parent.parent, output.parent.parent)
+        for output in outputs
+    )
 
 
 def _same_file(first: str | Path, second: Path) -> bool:
@@ -504,6 +502,18 @@ def _same_file(first: str | Path, second: Path) -> bool:
         return second.samefile(first)
     except (OSError, ValueError):
         return False
+
+
+def _below(path: Path, root: Path) -> Path | None:
+    """Return the existing *path* relative to *root*, or ``None`` if it is not inside.
+
+    The folders are compared as files, because the text of a link can name them in another
+    way than *root* does.
+    """
+    for folder in (path, *path.parents):
+        if _same_file(folder, root):
+            return path.relative_to(folder)
+    return None
 
 
 def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:

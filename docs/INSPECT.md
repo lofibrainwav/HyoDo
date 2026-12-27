@@ -9,17 +9,18 @@ folders and names that are never walked (see "Evaluation order"). Every
 conclusion cites a file digest, a chunk id, or a byte range; nothing is ever
 silently treated as "checked and clean".
 
-`hyodo inspect` is a local report generator. It writes only its two manifest
-files under `.hyodo/`, and each run writes them again in place, so their access rules
-stay. It never reads them as input, also if they are inside the inspected directory, or if a
-disk that ignores case shows them under a name in other case. If
-`.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or
-has a second name (a hard link), nothing is written and the exit is 2. This check does not
-protect against another process that changes `.hyodo` at the same time. A
-`--remote-inventory` file that is one of the two is refused. It never calls
-`evaluate_policy` and never makes a network call — absorbing a directory the
-operator explicitly pointed HyoDo at is not itself an external variable the
-way fetching a skill from an unlisted source is (see `docs/SKILLS.md`).
+`hyodo inspect` is a local report generator. It writes only its two manifest files under
+`.hyodo/`, and each run writes them again in place, so their access rules stay. It never
+reads them as input, also if they are inside the inspected directory, or if the disk has
+another name for them, in other case or another Unicode form. A link is judged by the
+folder that it reaches, not by how its text names that folder. If `.hyodo` or one of the
+two is a symbolic link, or one of the two is not a regular file or has a second name (a
+hard link), nothing is written and the exit is 2. This check does not protect against
+another process that changes `.hyodo` at the same time. A `--remote-inventory` file that
+is one of the two is refused. It never calls `evaluate_policy` and never makes a network
+call — absorbing a directory the operator explicitly pointed HyoDo at is not itself an
+external variable the way fetching a skill from an unlisted source is (see
+`docs/SKILLS.md`).
 
 ## CLI surface
 
@@ -161,7 +162,8 @@ Symlinks:
   `unreadable` with reason `symlink_dir_skipped` (no directory symlink
   recursion), again at the symlink's own path.
 - A symlink to one of the two manifests that this run writes is not followed. It is
-  listed under `unreadable` with reason `symlink_to_manifest`.
+  listed under `unreadable` with reason `symlink_to_manifest`. The same applies to a link
+  that leads nowhere and names one of them in other case.
 - A symlink to a regular file inside `<path>` is followed once, like a
   normal file: it gets its own `files` entry, at its own path, carrying the
   target's digest and a `symlink_target` pointing at the target's own
@@ -237,6 +239,8 @@ There is no `ASK`/exit-3 case: `hyodo inspect` never calls `evaluate_policy`.
 
 Two runs with the same options over an unchanged tree produce identical manifests except
 `generated_at`. The two manifests that the runs write do not count as a change.
+On a disk such as exFAT, macOS can add `._` files beside the manifests. These are other
+files, so they count as a change.
 
 ## Backward compatibility
 

@@ -190,5 +190,34 @@ def test_an_output_under_a_name_in_other_case_is_not_input(tmp_path: Path) -> No
         made.pop("generated_at")
         seen.append(made)
     assert seen[0] == seen[1] == seen[2]
+    assert seen[0]["unreadable"] == [{"path": "link", "reason": "symlink_to_manifest"}]
     names = [row["path"] for row in seen[0]["files"]]
     assert names == (["a.txt"] if same_file else [".hyodo/FOLDER-MANIFEST.JSON", "a.txt"])
+
+
+def test_a_link_is_judged_by_the_folder_and_not_by_its_spelling(tmp_path: Path) -> None:
+    root = tmp_path / "caf\u00e9"
+    (root / "docs").mkdir(parents=True)
+    (root / "a.txt").write_text("a\n")
+    other = tmp_path / "cafe\u0301"
+    one_folder = other.exists()  # the disk ignores the Unicode form
+    for number, name in enumerate(OUTPUTS):
+        (root / f"out{number}").symlink_to(other / ".hyodo" / name)
+    (root / "file").symlink_to(other / "a.txt")
+    (root / "folder").symlink_to(other / "docs")
+    seen = []
+    for _ in range(3):
+        assert _inspect(root).exit_code == 0
+        made = _manifest(root)
+        made.pop("generated_at")
+        seen.append(made)
+    assert seen[0] == seen[1] == seen[2]
+    reasons = {row["path"]: row["reason"] for row in seen[0]["unreadable"]}
+    if one_folder:
+        own = dict.fromkeys(("out0", "out1"), "symlink_to_manifest")
+        assert reasons == {**own, "folder": "symlink_dir_skipped"}
+        (link,) = [row for row in seen[0]["files"] if row["path"] == "file"]
+        assert link["symlink_target"] == "a.txt"
+    else:
+        names = ("out0", "out1", "file", "folder")
+        assert reasons == dict.fromkeys(names, "symlink_outside_root")
