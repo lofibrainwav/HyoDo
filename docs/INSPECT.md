@@ -10,9 +10,10 @@ conclusion cites a file digest, a chunk id, or a byte range; nothing is ever
 silently treated as "checked and clean".
 
 `hyodo inspect` is a local report generator. It writes only its two manifest
-files under `.hyodo/`, and each run replaces them, also if they are inside the
-inspected directory. If `.hyodo` or one of the two is a symbolic link, or one of the
-two is not a regular file, nothing is written and the exit is 2. This check does not
+files under `.hyodo/`, and each run writes them again in place, so their access rules
+stay. It never reads them as input, also if they are inside the inspected directory. If
+`.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or
+has a second name (a hard link), nothing is written and the exit is 2. This check does not
 protect against another process that changes `.hyodo` at the same time. A
 `--remote-inventory` file that is one of the two is refused. It never calls
 `evaluate_policy` and never makes a network call — absorbing a directory the
@@ -113,7 +114,8 @@ byte ranges, never the vectors and never the text.
 
 1. Walk the tree, skipping the same build/vendor directories `hyodo safe`
    already skips (`_SKIPPED_DIR_NAMES`: `.venv`, `node_modules`,
-   `__pycache__`, `dist`, `build`, and the tool caches), and every entry whose name
+   `__pycache__`, `dist`, `build`, and the tool caches), the two manifests that
+   this run writes, and every entry whose name
    starts with `.git`, such as `.github` and `.gitignore` — never walked, never
    listed.
 2. Digest each readable file's whole bytes into `folder-manifest.json`.
@@ -157,6 +159,8 @@ Symlinks:
 - A symlink to a directory is never recursed into. It is listed under
   `unreadable` with reason `symlink_dir_skipped` (no directory symlink
   recursion), again at the symlink's own path.
+- A symlink to one of the two manifests that this run writes is not followed. It is
+  listed under `unreadable` with reason `symlink_to_manifest`.
 - A symlink to a regular file inside `<path>` is followed once, like a
   normal file: it gets its own `files` entry, at its own path, carrying the
   target's digest and a `symlink_target` pointing at the target's own
@@ -222,19 +226,21 @@ declared without HyoDo pretending it observed content it never touched.
 | --- | --- |
 | Manifests written, also when `coverage` is not `N/N` | 0 |
 | `<path>` does not exist or is not a directory | 1 |
-| A `--remote-inventory` file is malformed or the wrong schema | 1 |
-| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created or is a symbolic link) | 2 |
+| A `--remote-inventory` file cannot be read, is malformed, has the wrong schema, or is one of the two manifests | 1 |
+| The `--report` value is not `md` or `json` | 1 |
+| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created, or a manifest is a link or cannot be written) | 2 |
 
 There is no `ASK`/exit-3 case: `hyodo inspect` never calls `evaluate_policy`.
 
 ## Determinism
 
-Two runs over an unchanged tree produce identical manifests except
-`generated_at`.
+Two runs with the same options over an unchanged tree produce identical manifests except
+`generated_at`. The two manifests that the runs write do not count as a change.
 
 ## Backward compatibility
 
-`hyodo inspect` is a wholly new command. It writes only
-`.hyodo/folder-manifest.json` and `.hyodo/chunks-manifest.json`; a checkout
-that has never run `inspect` is unaffected. No existing schema, CLI surface,
-or exit contract changes.
+`hyodo inspect` exists since 4.15.0. It writes only `.hyodo/folder-manifest.json` and
+`.hyodo/chunks-manifest.json`; a checkout that has never run `inspect` is unaffected.
+5.0.0 keeps the options and both schema names. It changes which entries are listed, and
+it exits 1 or 2 in cases where 4.24.3 replaced an input file or wrote through a link. See
+the [5.0.0 release notes](./releases/5.0.0.md).

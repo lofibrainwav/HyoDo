@@ -21,13 +21,13 @@ import hashlib
 import json
 import os
 import stat
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from hyodo.events import content_digest
+from hyodo.file_write import write_own_files
 from hyodo.json_input import parse_json
 from hyodo.safety import _SKIPPED_DIR_NAMES, scan_text
 
@@ -183,7 +183,9 @@ def load_remote_inventory(path: str) -> dict[str, Any]:
     try:
         doc = parse_json(raw)
     except json.JSONDecodeError as exc:
-        raise RemoteInventoryError(f"remote inventory is not valid JSON: {path} ({exc})") from exc
+        raise RemoteInventoryError(
+            f"remote inventory cannot be read as JSON: {path} ({exc})"
+        ) from exc
     if not isinstance(doc, dict):
         raise RemoteInventoryError(f"remote inventory must be a JSON object: {path}")
     if doc.get("schema") != REMOTE_INVENTORY_SCHEMA:
@@ -269,6 +271,7 @@ def run_inspect(
 
     ignore_patterns = list(ignore or [])
     entries, unlisted = _walk_files(target)
+    outputs = tuple(output.resolve() for output in manifest_paths(base_root))
 
     files: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
@@ -292,6 +295,14 @@ def run_inspect(
         display_path = _lexical_display_path(entry, root_abs)
         name = entry.name
         ignore_match = _is_ignored(display_path, name, ignore_patterns)
+
+        # The manifests of an earlier run are not input: reading them would make the
+        # result of each run depend on the run before it.
+        if _is_output(entry, outputs):
+            if entry.is_symlink() and not ignore_match:
+                expected += 1
+                unreadable.append({"path": display_path, "reason": "symlink_to_manifest"})
+            continue
 
         symlink_reason, symlink_resolved = _resolve_symlink_status(entry, target)
         if symlink_reason is not None:
@@ -473,6 +484,16 @@ def manifest_paths(root: str | Path) -> tuple[Path, Path]:
     return hyodo_dir / "folder-manifest.json", hyodo_dir / "chunks-manifest.json"
 
 
+def _is_output(entry: Path, outputs: tuple[Path, ...]) -> bool:
+    """Whether *entry* is, or links to, a file that this run writes (it may not exist yet)."""
+    try:
+        if not entry.is_symlink() and entry.name not in {output.name for output in outputs}:
+            return False
+        return entry.resolve() in outputs
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
+        return False
+
+
 def _same_file(first: str | Path, second: Path) -> bool:
     try:
         return second.samefile(first)
@@ -483,45 +504,18 @@ def _same_file(first: str | Path, second: Path) -> bool:
 def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:
     """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure.
 
-    Each one is a new file that takes the place of the old one, so a link is never
-    followed and another name of the old file keeps its content. A symlink or any other
-    entry that is not a regular file is refused before anything is written.
+    See :func:`hyodo.file_write.write_own_files` for what is kept and what is refused.
     """
     folder_path, chunks_path = manifest_paths(root)
     if folder_path.parent.is_symlink():
         raise OSError(f"{folder_path.parent} is a symbolic link")
     folder_path.parent.mkdir(parents=True, exist_ok=True)
-    modes: dict[Path, int | None] = {}
-    for path in (folder_path, chunks_path):
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            modes[path] = None
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{path} is not a regular file")
-        if not os.access(path, os.W_OK):
-            raise PermissionError(f"{path} is not writable")
-        modes[path] = stat.S_IMODE(info.st_mode)
-    fresh: dict[Path, Path] = {}
-    try:
-        for path, manifest in (
-            (folder_path, result.folder_manifest),
-            (chunks_path, result.chunks_manifest),
-        ):
-            draft = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-            with draft.open("x", encoding="utf-8") as handle:  # never an existing entry
-                fresh[path] = draft
-                handle.write(json.dumps(manifest, indent=2) + "\n")
-            mode = modes[path]
-            if mode is not None:
-                draft.chmod(mode)
-        for path, draft in list(fresh.items()):
-            draft.replace(path)
-            del fresh[path]
-    finally:
-        for draft in fresh.values():
-            draft.unlink(missing_ok=True)
+    write_own_files(
+        {
+            folder_path: json.dumps(result.folder_manifest, indent=2) + "\n",
+            chunks_path: json.dumps(result.chunks_manifest, indent=2) + "\n",
+        }
+    )
     return folder_path, chunks_path
 
 

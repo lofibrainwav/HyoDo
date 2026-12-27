@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -67,16 +68,64 @@ def test_an_output_that_is_a_pipe_is_refused(tree: Path) -> None:
 
 
 @posix_only
-def test_another_name_of_an_old_output_keeps_its_content(tree: Path) -> None:
+@pytest.mark.parametrize("name", OUTPUTS)
+def test_an_output_with_another_name_is_refused(tree: Path, name: str) -> None:
     (tree / ".hyodo").mkdir()
     other = tree.parent / "other.json"
     other.write_text("keep\n", encoding="utf-8")
-    other.chmod(0o640)
-    (tree / ".hyodo" / OUTPUTS[0]).hardlink_to(other)
-    assert _inspect(tree).exit_code == 0
+    (tree / ".hyodo" / name).hardlink_to(other)
+    result = _inspect(tree)
+    assert result.exit_code == 2
+    assert "hard link" in result.output
     assert other.read_text(encoding="utf-8") == "keep\n"
-    assert (tree / ".hyodo" / OUTPUTS[0]).stat().st_mode & 0o777 == 0o640
+    assert os.listdir(tree / ".hyodo") == [name]
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o444])
+def test_an_old_output_is_written_in_place(tree: Path, mode: int) -> None:
+    assert _inspect(tree).exit_code == 0
+    path = tree / ".hyodo" / OUTPUTS[0]
+    before = path.read_bytes()
+    path.chmod(mode)
+    info = path.stat()
+    (tree / "new.txt").write_text("new\n", encoding="utf-8")
+    writable = os.access(path, os.W_OK)
+    assert _inspect(tree).exit_code == (0 if writable else 2)
+    now = path.stat()
+    assert (now.st_ino, now.st_mode) == (info.st_ino, info.st_mode)
+    assert (path.read_bytes() == before) is not writable
     assert sorted(os.listdir(tree / ".hyodo")) == sorted(OUTPUTS)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+def test_an_access_control_list_stays_on_an_output(tree: Path) -> None:
+    assert _inspect(tree).exit_code == 0
+    path = tree / ".hyodo" / OUTPUTS[0]
+    subprocess.run(["/bin/chmod", "+a", "everyone deny read", path], check=True)
+    assert _inspect(tree).exit_code == 0
+    with pytest.raises(PermissionError):
+        path.read_bytes()
+    subprocess.run(["/bin/chmod", "-N", path], check=True)
+    assert json.loads(path.read_bytes())["files"]
+
+
+@posix_only
+def test_an_earlier_result_is_not_input(tree: Path) -> None:
+    (tree / "link.json").symlink_to(Path(".hyodo") / OUTPUTS[1])
+    seen = []
+    for _ in range(3):
+        assert _inspect(tree).exit_code == 0
+        manifest = _manifest(tree)
+        manifest.pop("generated_at")
+        seen.append((manifest, (tree / ".hyodo" / OUTPUTS[1]).read_bytes()))
+    assert seen[0] == seen[1] == seen[2]
+    assert seen[0][0]["unreadable"] == [{"path": "link.json", "reason": "symlink_to_manifest"}]
+    # The manifests of another root are ordinary files.
+    other = tree.parent / "other"
+    other.mkdir()
+    assert _inspect(tree, "--root", str(other)).exit_code == 0
+    assert f".hyodo/{OUTPUTS[0]}" in json.dumps(_manifest(other)["files"])
 
 
 @posix_only
