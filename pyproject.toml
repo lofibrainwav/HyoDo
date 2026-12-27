@@ -59,6 +59,9 @@ dependencies = [
     # a base dependency, not dev-only, because hyodo.cli.main imports
     # hyodo.gates unconditionally at CLI startup.
     "tomli>=1.2.0; python_version < \"3.11\"",
+    # hyodo.connect reads .pre-commit-config.yaml with the parser that pre-commit
+    # itself uses, before and after it adds the HyoDo entry.
+    "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -80,7 +83,6 @@ dev = [
     # twine <7 cannot parse Metadata-Version 2.5 sdis that current hatchling
     # emits; `twine check dist/*` then fails on a perfectly valid distribution.
     "twine>=7.0",
-    "PyYAML>=6.0",
     # Both SDK majors are supported (hyodo._mcp_compat); v1 fastmcp and v2
     # MCPServer are exercised by CI on separate pins.
     "mcp>=1.27,<3",

@@ -90,8 +90,10 @@ Fixture tests prove `hyodo_adapter = BUILT`; they do not promote
 
 Every file HyoDo did not create itself gets a `.bak` alongside it on its first
 write; everything HyoDo does not own in that file (other hooks, other
-pre-commit repos, other keys) is left untouched. Running `--write` twice with
-no other change makes no further edits. A `.hyodo/policy.toml` that already
+pre-commit repos, other keys) keeps its value. In a JSON file the keys are sorted
+and the layout is new. Running `--write` twice with no other change makes no
+further edits to these files; only the `written_at` time in `.hyodo/connect.json`
+changes. A `.hyodo/policy.toml` that already
 exists — written by HyoDo before or authored by the operator — is never
 overwritten; `connect` only creates one when the file is absent.
 
@@ -195,19 +197,19 @@ see, and what the host still has to enforce are in
 `connect` with no target, or a `<target>` preview for `claude-code`,
 `pre-commit`, or `github-actions`: 0. If an existing file that the target
 depends on cannot be read or safely merged, the preview and `--write` both
-exit 2 and write nothing. This covers JSON that cannot be parsed or has the wrong
-type, text that cannot be read, and a `.pre-commit-config.yaml` that is not one
-plain block mapping with a block list under `repos`, such as `repos: []`. A repeated
-top-level key and a quoted top-level value that spans lines are refused too, also
-when an anchor, a tag or a new line is before its first quote. If the
+exit 2 and write nothing. This covers text that cannot be read, and JSON that cannot
+be parsed, has the wrong type, has the same key twice in one object, or has a value
+that JSON does not define, such as `NaN`.
+
+`.pre-commit-config.yaml` is read with PyYAML, the parser that `pre-commit` itself
+uses. It must be one block mapping, and `repos` must be a block list, empty, or
+absent; `repos: []` and more than 100 nested levels are refused. The new text is read again before it is written. If
+anything except the one HyoDo entry would differ, nothing is written. Comments and
+layout are outside this check, and stay because the rest of the text is copied. If the
 file has HyoDo markers, they must be around exactly the entry that HyoDo wrote; only
-its indent and the plain version in `rev` can differ. An edited entry, a second
-entry, another repo, or a YAML anchor, alias or tag between the markers is refused,
-so no entry or setting of yours is replaced or left without its anchor. The `rev`
-line itself is rewritten: a comment on it is removed. A file without `repos` that
-ends with block text (`|` or `>`) and has no newline at its end is refused, because the
-added newline could become a part of that text. It is
-not a YAML syntax check, so an error elsewhere in the file is not reported.
+its indent and the plain version in `rev` can differ. The `rev` line itself is
+rewritten: a comment on it is removed.
+
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
 replaced and kept as `.bak`. `connect cursor` and `connect codex`
 write nothing and exit 2 (`status: unobserved`), with or without `--write`.

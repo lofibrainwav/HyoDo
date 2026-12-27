@@ -39,6 +39,7 @@ from hyodo import __version__
 from hyodo.events import AGENT_EVENT_SCHEMA_VERSION, content_digest, count_run_events
 from hyodo.json_input import (
     UnreadableConfigError,
+    dump_object,
     read_existing_object,
     read_existing_text,
     require_type,
@@ -205,87 +206,129 @@ def _precommit_block(indent: str = "  ") -> str:
     )
 
 
-_YAML_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?")
-_YAML_ITEM = re.compile(r"( *)-(?:[ \t]|$)")
-_YAML_QUOTED = re.compile(r"""\"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'(?!')""")
-#: The header of a ``|`` or ``>`` text whose value depends on the newline at its end.
-_YAML_BLOCK_TEXT = re.compile(
-    r"( *)(?:- +)*(?:[^\s#-][^#]*?:[ \t]+)?(?:[&!]\S*[ \t]+)*[|>][+0-9]*(?:[ \t]+#.*)?"
-)
+_NOT_A_LIST = "its repos value is not a block list"
 
 
-_YAML_PROPERTIES = re.compile(r"(?:[&!]\S*(?:[ \t]+|$))*")
+@dataclass(frozen=True)
+class _RepoItem:
+    """One entry of the ``repos`` list: where it starts, and everything it says."""
+
+    offset: int
+    says: tuple[Any, ...]
 
 
-def _is_open_quote(text: str) -> bool:
-    """Whether *text* starts a quoted value that does not end on the same line."""
-    text = text[_YAML_PROPERTIES.match(text).end() :]  # type: ignore[union-attr]
-    return text[:1] in {"'", '"'} and _YAML_QUOTED.match(text) is None
+@dataclass(frozen=True)
+class _PrecommitOutline:
+    """What a YAML parser reads in a pre-commit config, apart from comments and layout."""
+
+    #: Every top-level key with its value, in order. The value of ``repos`` is only its
+    #: anchor and tag; the entries are in ``repos``.
+    keys: tuple[tuple[Any, ...], ...]
+    repos: tuple[_RepoItem, ...]
+    #: Where the text after the ``repos:`` line starts; ``None`` without that key.
+    position: int | None
+    #: The indent of the list; ``None`` when it has no entry.
+    indent: str | None
 
 
-def _ends_in_block_text(lines: list[str]) -> bool:
-    """Whether the last lines are the text of a ``|`` or ``>`` value."""
-    lowest: int | None = None  # the smallest indent of the lines after the current one
-    for line in reversed([line.rstrip() for line in lines if line.strip()]):
-        header = _YAML_BLOCK_TEXT.fullmatch(line)
-        indent = len(line) - len(line.lstrip(" "))
-        if header is not None and lowest is not None and indent < lowest:
-            return True
-        lowest = indent if lowest is None else min(lowest, indent)
-    return False
+def _yaml_says(event: Any) -> tuple[Any, ...]:
+    """Return what one parser event says, without its place or its quotes."""
+    names = ("anchor", "tag", "implicit", "value", "version", "tags")
+    return (type(event).__name__, *(getattr(event, name, None) for name in names))
 
 
-def _precommit_insertion(lines: list[str]) -> tuple[int | None, str]:
-    """Return the line index after ``repos:`` (or ``None``) and the list indent.
+#: How deeply a pre-commit file can be nested. Real files have about six levels.
+_YAML_LEVELS = 100
 
-    This is not a YAML parser. It accepts one plain block mapping and raises
-    ``ValueError`` for any other layout, where added text could change or hide
-    what the file already says.
+
+class _TooDeepError(ValueError):
+    """The file has more than ``_YAML_LEVELS`` levels."""
+
+
+def _precommit_outline(text: str) -> _PrecommitOutline:
+    """Read *text* with PyYAML, the parser that pre-commit uses.
+
+    Raises ``ValueError`` when it is not one block mapping whose ``repos``, if present,
+    is a block list or empty.
     """
+    import yaml
+
+    opens = (yaml.FlowSequenceStartToken, yaml.FlowMappingStartToken)
+    opens += (yaml.BlockSequenceStartToken, yaml.BlockMappingStartToken)
+    closes = (yaml.FlowSequenceEndToken, yaml.FlowMappingEndToken, yaml.BlockEndToken)
+    try:
+        dashes = []
+        level = 0
+        for token in yaml.scan(text, Loader=yaml.SafeLoader):
+            if isinstance(token, yaml.BlockEntryToken):
+                dashes.append(token.start_mark)
+            level += isinstance(token, opens) - isinstance(token, closes)
+            if level > _YAML_LEVELS:  # each level makes PyYAML slower: it would not end
+                raise _TooDeepError("it is nested too deeply")
+        events = list(yaml.parse(text, Loader=yaml.SafeLoader))
+    except _TooDeepError:
+        raise
+    except (yaml.YAMLError, ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError("it is not valid YAML") from exc
+    body = events[1:-1]  # without the start and the end of the stream
+    if sum(isinstance(event, yaml.DocumentStartEvent) for event in body) > 1:
+        raise ValueError("it has more than one YAML document")
+    if not body or _yaml_says(body[1])[1:5] == (None, None, (True, False), ""):
+        return _PrecommitOutline((), (), None, None)
+    if not isinstance(body[1], yaml.MappingStartEvent) or body[1].flow_style:
+        raise ValueError("it is not one YAML block mapping")
+
+    # Cut the mapping into its keys and values, each one a list of events.
+    nodes: list[list[Any]] = []
+    depth = 0
+    for event in body[2:-2]:
+        if depth == 0:
+            nodes.append([])
+        nodes[-1].append(event)
+        depth += isinstance(event, yaml.CollectionStartEvent)
+        depth -= isinstance(event, yaml.CollectionEndEvent)
+    keys: list[tuple[Any, ...]] = [
+        tuple(_yaml_says(event) for event in (body[0], body[1], *body[-2:]))
+    ]
+    repos: list[_RepoItem] = []
     position: int | None = None
-    keys: list[str] = []
-    for index, raw in enumerate(lines):
-        line = raw.rstrip()
-        if not line or line.startswith((" ", "#")) or (line == "---" and not keys):
+    indent: str | None = None
+    unsure = False  # a key that could stand for `repos` in another spelling
+    for key, value in zip(nodes[::2], nodes[1::2], strict=True):
+        name = key[0]
+        plain = isinstance(name, yaml.ScalarEvent) and name.tag is None
+        if not plain or name.value != "repos":
+            unsure = unsure or not plain or name.value == "<<"
+            keys.append(tuple(_yaml_says(event) for event in (*key, *value)))
             continue
-        if keys and (_YAML_ITEM.match(line) or line in {"]", "}"}):
+        if position is not None:
+            raise ValueError("it has more than one repos key")
+        first = value[0]
+        empty = _yaml_says(first)[1:5] == (None, None, (True, False), "")
+        if not empty and (not isinstance(first, yaml.SequenceStartEvent) or first.flow_style):
+            raise ValueError(_NOT_A_LIST)
+        newline = text.find("\n", name.end_mark.index)
+        position = newline + 1 if newline >= 0 else len(text)
+        keys.append((_yaml_says(name), getattr(first, "anchor", None), getattr(first, "tag", None)))
+        if empty:
             continue
-        key = _YAML_KEY.fullmatch(line)
-        if key is None or key.group(1) in keys:
-            raise ValueError("it is not one plain YAML block mapping")
-        keys.append(key.group(1))
-        value = key.group(2) or ""
-        if keys[-1] == "repos":
-            if value and not value.startswith("#"):
-                raise ValueError("its repos value is not a block list")
-            position = index + 1
-        else:
-            if not re.sub(r"(?:^|[ \t])#.*", "", _YAML_PROPERTIES.sub("", value, count=1)).strip():
-                # Only an anchor, a tag or a comment: the value starts on a later line.
-                later = (text.strip() for text in lines[index + 1 :])
-                value = next((text for text in later if text and text[0] != "#"), "")
-            if not _is_open_quote(value):
-                continue
-            raise ValueError("it has a quoted value that continues on the next line")
-    if position is None:
-        if not keys and any(line.strip() and line.startswith(" ") for line in lines):
-            raise ValueError("it is not one plain YAML block mapping")
-        open_end = bool(lines) and not lines[-1].endswith(("\n", "\r"))
-        if open_end and _ends_in_block_text(lines):
-            # The new key needs a newline before it, and the text could gain it.
-            raise ValueError("it has block text and no newline at the end of the file")
-        return None, "  "
-    for raw in lines[position:]:
-        line = raw.rstrip()
-        if not line or line.lstrip(" ").startswith("#"):
-            continue
-        item = _YAML_ITEM.match(line)
-        if item is not None:
-            return position, item.group(1)
-        if line.startswith((" ", "\t")):
-            raise ValueError("its repos value is not a block list")
-        break
-    return position, "  "
+        dash = next(mark for mark in dashes if mark.index >= first.start_mark.index)
+        indent = " " * dash.column
+        depth = 0
+        items: list[list[Any]] = []
+        for event in value[1:-1]:
+            if depth == 0:
+                items.append([])
+            items[-1].append(event)
+            depth += isinstance(event, yaml.CollectionStartEvent)
+            depth -= isinstance(event, yaml.CollectionEndEvent)
+        repos = [
+            _RepoItem(item[0].start_mark.index, tuple(_yaml_says(event) for event in item))
+            for item in items
+        ]
+    if position is None and unsure:
+        raise ValueError("it has a key that could already set repos")
+    return _PrecommitOutline(tuple(keys), tuple(repos), position, indent)
 
 
 #: The entry exactly as HyoDo writes it. Only the indent and the version in ``rev`` can
@@ -301,67 +344,75 @@ _PRECOMMIT_OWNED = re.compile(
 )
 
 
-def _precommit_owned_lines(lines: list[str], position: int | None) -> tuple[int, int]:
-    """Return the first and last line index of the block that HyoDo wrote."""
+def _precommit_owned_span(text: str) -> tuple[int, int]:
+    """Return where the block that HyoDo wrote starts and ends in *text*."""
     problem = ValueError("its HyoDo markers are not around the one entry that HyoDo wrote")
-    bare = [line.strip() for line in lines]
-    begin, end = _PRECOMMIT_MARKER_BEGIN.strip(), _PRECOMMIT_MARKER_END.strip()
-    if position is None or sum("hyodo:connect:" in line for line in lines) != 2:
+    if text.count("hyodo:connect:") != 2:
         raise problem
-    if bare.count(begin) != 1 or bare.count(end) != 1:
+    start = text.rfind("\n", 0, text.index("hyodo:connect:")) + 1
+    end = text.find("\n", text.rindex("hyodo:connect:"))
+    end = len(text) if end < 0 else end + 1
+    if _PRECOMMIT_OWNED.fullmatch(text[start:end].removesuffix("\n")) is None:
         raise problem
-    first, last = bare.index(begin), bare.index(end)
-    if not position <= first < last:
-        raise problem
-    if any(_YAML_KEY.fullmatch(line.rstrip()) for line in lines[position : last + 1]):
-        raise problem
-    owned = _PRECOMMIT_OWNED.fullmatch("\n".join(line.rstrip() for line in lines[first : last + 1]))
-    if owned is None:
-        raise problem
-    indent = owned.group("indent")
-    # A deeper line after the end marker still belongs to the entry.
-    after = next((line for line in lines[last + 1 :] if line.strip(" #\r\n")), "")
-    if after.startswith(indent + " ") and not after.lstrip().startswith("#"):
-        raise problem
-    before = (_YAML_ITEM.match(line.rstrip()) for line in lines[position:first])
-    listed = next((found.group(1) for found in before if found is not None), None)
-    if listed is not None and indent != listed:
-        raise problem
-    return first, last
+    return start, end
+
+
+def _without(outline: _PrecommitOutline, start: int, end: int) -> tuple[Any, ...]:
+    """Return what the config says apart from the entries that start in this span."""
+    keys = outline.keys
+    others = tuple(item.says for item in outline.repos if not start <= item.offset < end)
+    return (keys, others)
 
 
 def build_precommit_config(existing_text: str | None) -> str:
     """Return the full ``.pre-commit-config.yaml`` content.
 
-    Merges at the "one HyoDo repo entry" level using marker comments rather
-    than a full YAML AST rewrite (PyYAML is a dev-only dependency here, not a
-    runtime one) — unrelated repos/hooks in the file are left byte-for-byte
-    untouched outside the marked block. Raises ``ValueError`` for a layout that
+    The text outside the HyoDo block is copied as it is, so comments and layout stay.
+    PyYAML reads the text before and after the change, and the only difference may be
+    the one HyoDo entry. Raises ``ValueError`` for any other result and for a layout that
     it cannot extend, such as ``repos: []``.
     """
     if existing_text is None:
         return f"repos:\n{_precommit_block()}"
 
-    lines = existing_text.splitlines(keepends=True)
-    position, indent = _precommit_insertion(lines)
+    base = existing_text
+    start: int | None = None
+    end = 0
     if "hyodo:connect:" in existing_text:
-        first, last = _precommit_owned_lines(lines, position)
-        # The other entries set the indent; 4.24.3 always wrote two spaces.
-        others = lines[position or 0 : first]
-        for line in lines[last + 1 :]:
-            if _YAML_KEY.fullmatch(line.rstrip()):
-                break
-            others.append(line)
-        items = (_YAML_ITEM.match(line.rstrip()) for line in others)
-        indent = next((item.group(1) for item in items if item is not None), indent)
-        return "".join(lines[:first]) + _precommit_block(indent) + "".join(lines[last + 1 :])
-    if position is None:
-        position, block = len(lines), f"repos:\n{_precommit_block()}"
-    else:
-        block = _precommit_block(indent)
-    before = "".join(lines[:position])
-    separator = "" if not before or before.endswith("\n") else "\n"
-    return before + separator + block + "".join(lines[position:])
+        start, end = _precommit_owned_span(existing_text)
+        base = existing_text[:start] + existing_text[end:]
+    outline = _precommit_outline(base)
+    said = _without(outline, 0, 0)
+    if start is not None:
+        if outline.position is None or start < outline.position:
+            raise ValueError("its HyoDo markers are not in the repos list")
+        try:
+            before = _precommit_outline(existing_text)
+        except ValueError:
+            # 4.24.3 always wrote two spaces, which is not valid YAML beside entries with
+            # another indent. The rest of the file is valid, so the block is what to fix.
+            pass
+        else:
+            if _without(before, start, end) != said or len(before.repos) != len(outline.repos) + 1:
+                raise ValueError("its HyoDo markers are not around one entry of the repos list")
+    block = _precommit_block("  " if outline.indent is None else outline.indent)
+    if outline.position is None:
+        start, block = len(base), f"repos:\n{block}"
+        if not outline.keys:
+            said = (_precommit_outline(block).keys, ())
+        else:
+            said = ((*outline.keys, *_precommit_outline(block).keys[1:]), ())
+    elif start is None:
+        start = outline.position
+    if start and base[start - 1] != "\n":
+        block = "\n" + block
+    merged = base[:start] + block + base[start:]
+    after = _precommit_outline(merged)
+    own = [item.says for item in after.repos if start <= item.offset < start + len(block)]
+    expected = [item.says for item in _precommit_outline(f"repos:\n{_precommit_block()}").repos]
+    if own != expected or _without(after, start, start + len(block)) != said:
+        raise ValueError("adding the HyoDo entry would change what the rest of the file says")
+    return merged
 
 
 def build_github_actions_workflow() -> str:
@@ -454,8 +505,6 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
     if name not in WRITABLE_TARGETS:
         return TargetPlan(name=name, status="unknown", message=f"unknown target: {name}")
 
-    import json
-
     # Every write updates this record, so a damaged one must stop the preview too.
     state = load_connect_state(root)
     shadow_ignored = False
@@ -468,7 +517,7 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
         for hook_event in ("PreToolUse", "PostToolUse"):
             require_type(root / path, hooks, hook_event, list)
         new_settings = build_claude_code_settings(existing, shadow=shadow)
-        content = json.dumps(new_settings, indent=2, sort_keys=True) + "\n"
+        content = dump_object(root / path, new_settings)
         # A missing policy.toml is what made shadow mode (and every hook) fail
         # closed with nothing to evaluate against -- bootstrap a permissive
         # starter policy alongside the hooks so a fresh `connect` leaves a
@@ -573,11 +622,9 @@ def load_connect_state(root: Path) -> dict[str, Any]:
 
 def save_connect_state(root: Path, state: dict[str, Any]) -> None:
     """Write *state* to ``.hyodo/connect.json``, creating the directory if needed."""
-    import json
-
     path = root / CONNECT_RELATIVE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(dump_object(path, state), encoding="utf-8")
 
 
 def _tracked_paths(state: dict[str, Any]) -> set[str]:

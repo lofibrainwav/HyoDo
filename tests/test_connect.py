@@ -1025,6 +1025,14 @@ def test_connect_doc_opens_with_the_boundary_notice() -> None:
         "default_stages: [\n  commit,\n]\nrepos:\n- repo: local\n  hooks: []",
         "fail_fast: true\n",
         "",
+        "---\n",
+        "# only a note\n",
+        '"repos":\n  - repo: local\n',
+        "repos :\n  - repo: local\n",
+        "  repos:\n    - repo: local\n",
+        "repos: &r  # ours\n  - repo: local\n",
+        "x: &x {a: 1}\n<<: *x\nrepos:\n  - repo: local\n",
+        "repos:\n  -\n    repo: local\n",
     ],
 )
 def test_precommit_merge_keeps_every_entry(text: str) -> None:
@@ -1047,9 +1055,19 @@ def test_precommit_merge_keeps_every_entry(text: str) -> None:
         "repos: [{repo: local, hooks: []}]\n",
         "repos:\n  [{repo: local, hooks: []}]\n",
         "{repos: []}\n",
-        '"repos":\n  - repo: local\n',
-        "repos :\n  - repo: local\n",
-        "  repos:\n    - repo: local\n",
+        "repos: *r\n",
+        "repos: &r\n",
+        "repos: null\n",
+        "repos: local\n",
+        "? repos\n: - repo: local\n",
+        "x: &x\n  repos:\n    - repo: local\n<<: *x\n",
+        "!!str repos:\n  - repo: local\n",
+        "  fail_fast: true\n",
+        "fail_fast: true\n...\n",
+        "- repo: local\n",
+        "a: 'b\n",
+        'a: "\\UFFFFFFFF"\n',
+        "a: \x01\n",
         "repos:\n  - repo: local\nrepos:\n  - repo: meta\n",
         "a: 1\n---\nrepos:\n  - repo: local\n",
     ],
@@ -1087,7 +1105,7 @@ _END = "  # hyodo:connect:end\n"
     ],
 )
 def test_misplaced_precommit_markers_are_refused(text: str) -> None:
-    with pytest.raises(ValueError, match="not"):
+    with pytest.raises(ValueError, match=r"not|more than one"):
         connect_mod.build_precommit_config(text)
 
 
@@ -1115,7 +1133,7 @@ def test_a_changed_rev_in_the_marked_entry_is_updated(rev: str) -> None:
 @pytest.mark.parametrize("header", ["exclude: |", "exclude: >  # c", "ci:\n  a: |2"])
 def test_block_text_without_a_final_newline_is_not_changed(header: str) -> None:
     text = f"{header}\n    ^vendor/"
-    with pytest.raises(ValueError, match="newline"):
+    with pytest.raises(ValueError, match="would change"):
         connect_mod.build_precommit_config(text)
     assert connect_mod.build_precommit_config(text + "\n").startswith(text + "\nrepos:\n")
     assert connect_mod.build_precommit_config("exclude: ^vendor/").startswith("exclude: ^vendor/\n")
@@ -1154,9 +1172,25 @@ def test_other_files_without_a_final_newline_keep_their_values(text: str) -> Non
         '\n  "a\n  b"',
     ],
 )
-def test_a_quoted_value_that_spans_lines_is_refused(value: str) -> None:
-    with pytest.raises(ValueError, match="next line"):
-        connect_mod.build_precommit_config(f"exclude: {value}\n")
+def test_a_quoted_value_that_spans_lines_is_kept(value: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    for rest in ("", "repos:\n  - repo: local\n"):
+        text = f"exclude: {value}\n{rest}"
+        merged = connect_mod.build_precommit_config(text)
+        assert yaml.safe_load(merged)["exclude"] == yaml.safe_load(text)["exclude"]
+        assert connect_mod.build_precommit_config(merged) == merged
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["'a\n\n  repos:\n  - x: b'", "&q\n  !!str\n  'a\n  repos:\n  b'", "|\n  repos:\n  - a"],
+)
+def test_the_word_repos_in_another_value_is_not_the_list(value: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    text = f"exclude: {value}\n"
+    merged = yaml.safe_load(connect_mod.build_precommit_config(text))
+    assert merged["exclude"] == yaml.safe_load(text)["exclude"]
+    assert len(merged["repos"]) == 1
 
 
 @pytest.mark.parametrize("rev", ["&v v4.24.3", "*v", "!!str v1", ">-", "{a: 1}", "'v1"])
