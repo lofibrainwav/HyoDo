@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from hyodo.events import content_digest
-from hyodo.json_input import parse_json
+from hyodo.json_input import parse_json, refusal_code
 from hyodo.virtues import CANONICAL_VIRTUE_KEYS
 
 SKILLS_MANIFEST_SCHEMA = "hyodo.skills-manifest/v1"
@@ -345,8 +345,8 @@ def parse_node_retrieval_file(path: Path) -> tuple[dict[str, Any] | None, list[s
         return None, ["file_unreadable"]
     try:
         data = parse_json(raw_text)
-    except json.JSONDecodeError:
-        return None, ["invalid_json"]
+    except json.JSONDecodeError as exc:
+        return None, [refusal_code(exc)]
     if not isinstance(data, dict):
         return None, ["invalid_field:root"]
     return data, []

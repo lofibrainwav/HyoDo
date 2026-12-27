@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hyodo.intent_review import normalize_intent_review
-from hyodo.json_input import parse_json
+from hyodo.json_input import parse_json, refusal_code
 from hyodo.ledger_origin import anchored_append
 from hyodo.retrieval_provenance import normalize_event_provenance
 
@@ -708,5 +708,5 @@ def load_event_from_text(text: str) -> tuple[Any | None, str | None]:
     """Parse JSON object from a string. Returns ``(data, error_code)``."""
     try:
         return parse_json(text), None
-    except ValueError:
-        return None, "invalid_json"
+    except ValueError as exc:
+        return None, refusal_code(exc)

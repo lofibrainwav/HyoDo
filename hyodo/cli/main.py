@@ -5387,7 +5387,7 @@ def observation_record(
     try:
         raw = parse_json(payload_text)
     except (ValueError, RecursionError):
-        typer.echo("ERROR: observation is not valid JSON", err=True)
+        typer.echo("ERROR: observation cannot be read as JSON", err=True)
         raise typer.Exit(2) from None
 
     ok, reasons, normalized = validate_orchestration_observation(raw)

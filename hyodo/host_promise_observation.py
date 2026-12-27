@@ -257,5 +257,5 @@ def load_host_promise_observation(root: Path | None) -> dict[str, Any] | None:
     try:
         parsed = parse_json(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
-        return _unobserved("host promise observation is not valid JSON")
+        return _unobserved("host promise observation cannot be read as JSON")
     return parse_host_promise_observation(parsed)

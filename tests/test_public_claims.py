@@ -204,6 +204,7 @@ def post_action_events(tmp_path: Path) -> None:
     "character, and, without `--root`, a working directory that is not a valid path.",
     "`NaN` and `Infinity`, which JSON does not have, are refused in the same way.",
     "So is a number that is too big for a float, such as `1e400`, although JSON allows it.",
+    "The reason code is then `number_too_big`.",
     "`hyodo admission record` already refused them, and now gives another reason.",
 )
 def unusable_input(tmp_path: Path) -> None:
@@ -216,7 +217,8 @@ def unusable_input(tmp_path: Path) -> None:
         for command in (["policy", "check"], ["event", "validate"], ["event", "record"]):
             result = _hyodo(*command, "--file", path, "--json")
             assert result.exit_code == 2, (command, text[:60])
-            assert "invalid_json" in result.stdout
+            reason = "number_too_big" if "1e400" in text else "invalid_json"
+            assert f'"{reason}"' in result.stdout
         for host in BEFORE:
             native = [] if host == "claude-code" else ["--native-response"]
             assert _check(host, tmp_path, *native, stdin=text).exit_code == 2, (host, text[:60])

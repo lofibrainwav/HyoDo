@@ -42,12 +42,13 @@ success.
   without `--root`, a working directory that is not a valid path. 4.24.3 could
   stop with an uncaught error and exit 1 for such input. `NaN` and `Infinity`,
   which JSON does not have, are refused in the same way. So is a number that is
-  too big for a float, such as `1e400`, although JSON allows it. 4.24.3 accepted
-  these values. `hyodo admission record` already refused them, and now gives
-  another reason. A `policy.decision` that is a list or an object also stopped
-  4.24.3. It is now a validation error: `hyodo policy check` exits 2, and the
-  `hyodo event` commands still exit 1. A validation error that 4.24.3 already
-  reported keeps its exit code outside shadow mode.
+  too big for a float, such as `1e400`, although JSON allows it. The reason code
+  is then `number_too_big`. 4.24.3 accepted these values. `hyodo admission
+  record` already refused them, and now gives another reason. A
+  `policy.decision` that is a list or an object also stopped 4.24.3. It is now a
+  validation error: `hyodo policy check` exits 2, and the `hyodo event` commands
+  still exit 1. A validation error that 4.24.3 already reported keeps its exit
+  code outside shadow mode.
 - A line in `.hyodo/agent-events.jsonl` that cannot be read, or that has no
   valid `run_id`, now makes the step count unknown. With `max_steps`, the
   decision is then `UNOBSERVED`, unless another rule already denies the action.

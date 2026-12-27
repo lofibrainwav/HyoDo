@@ -19,6 +19,15 @@ from pathlib import Path
 from typing import Any
 
 
+class NumberTooBigError(json.JSONDecodeError):
+    """The text is JSON, but one of its numbers does not fit in a float."""
+
+
+def refusal_code(error: ValueError) -> str:
+    """Return the reason code to report for an *error* that ``parse_json`` raised."""
+    return "number_too_big" if isinstance(error, NumberTooBigError) else "invalid_json"
+
+
 def _no_constant(name: str) -> Any:
     raise json.JSONDecodeError(f"{name} is not a JSON value", "", 0)
 
@@ -26,7 +35,7 @@ def _no_constant(name: str) -> Any:
 def _finite(text: str) -> float:
     number = float(text)
     if math.isinf(number):
-        raise json.JSONDecodeError("a number is too big for a float", "", 0)
+        raise NumberTooBigError("a number is too big for a float", "", 0)
     return number
 
 

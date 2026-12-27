@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from hyodo.json_input import parse_json
+from hyodo.json_input import parse_json, refusal_code
 
 HUMAN_FRICTION_EVENT_SCHEMA = "hyodo.human-friction-event/v1"
 HUMAN_FRICTION_SCORE_SCHEMA = "hyodo.human-friction-score/v1"
@@ -240,8 +240,8 @@ def parse_events_text(text: str) -> tuple[list[Any], Any, list[dict[str, Any]]]:
             continue
         try:
             item = parse_json(line)
-        except ValueError:
-            unreadable.append({"line": line_no, "reason": "invalid_json"})
+        except ValueError as exc:
+            unreadable.append({"line": line_no, "reason": refusal_code(exc)})
             continue
         if isinstance(item, dict) and item.get("schema") == HUMAN_FRICTION_OBSERVATION_SCHEMA:
             if envelope is not None:
