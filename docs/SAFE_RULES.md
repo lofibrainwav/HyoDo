@@ -35,35 +35,39 @@ never lowers a block.** Anything `hyodo safe` blocked before the two-level check
 ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
 command forms the old patterns did not match at all.
 
-The scan reads text and does not run a shell. The lists below mean a command
-written out plainly on one line. They describe the spellings that the scanner
-recognizes, not every command with the same effect. In `git push` options and names and in an `rm`
-target, quotes are read as a shell reads them: `"$HOME"/"my dir"` is one path and
-`main"tain"` is the branch `maintain`. What a shell does not expand is a plain name:
-`'$HOME'`, `"~"` and the `*` in `"$HOME/*"`. A comma is a part of the name too, so
-`main,` is not `main`. A `]` or `}` directly after `$HOME` is read as text around the
-command. A quote that was open before the command on its line, as in
-`run("rm -rf $HOME")`, ends the command. In a double-quoted string, `'$HOME'` only
-warns: a shell expands it there, but Python does not. Other spellings
-that a shell would treat as the same command, such as a quoted `"rm"` or
-`r"m"`, a quoted `rm` option, `"--hard"`, `"777"`, a backslash, a variable, an
-alias, a line continuation, or `git -C dir push`, can pass with no finding.
+The scan reads text and does not run or interpret a shell. A command form that is new
+in 5.0.0 blocks only when it is **spelled plainly**, so that a shell and Git can read it
+in one way only:
+
+- `git push`: every word is made of letters, digits and `_ . : / + @ = , % ^ ~ -`, and
+  every option is one that the scanner knows (`-f`, `-u`, `-q`, `-v` and their
+  combinations, `--all`, `--branches`, `--mirror`, and common options that do not
+  change which refs are written). The command ends at the end of the line, at
+  `;`, `&`, `|` or `)`, at a comment, or at the quote directly before it, as in
+  `run("git push -f origin main")`.
+- `rm`: the target is `/`, `~`, `$HOME` or `${HOME}`, with or without one pair of quotes
+  around its start, and with a simple path after it.
+
+With any other quote, a variable, a backslash, a redirection or an unknown option, a
+command that looks forced or that names such a target only warns. The scanner does not
+guess what it means. Other spellings of the command itself, such as a quoted `"rm"`,
+an alias, a line continuation, or `git -C dir push`, can pass with no finding.
 
 What blocks (fails `--strict`):
 
 - `rm` of an unquoted path that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
   folder, a system directory, and also `/tmp/x`, `~/projects/old`, or a build
-  directory such as `/work/app/node_modules`. Also `$HOME`, `${HOME}`, `"$HOME"`
-  when it is the whole home folder or its contents (`"$HOME"/x` and
-  `"$HOME"/"x"` are read as one path, and `$HOMEWORK` is another variable), and the `--no-preserve-root`
-  forms of `/`. After `--`, as in `rm -rf -- /x`, only the root, a home folder, its
-  contents and a system directory block. Before the path, only option words with an
-  `f` (such as `-rf`), `--force`, `--no-preserve-root` and `--` are read. With any
-  other option word, as in `rm -r -f ~` or `rm -r "$HOME"`, there is no finding.
-- `git push` with a long `--force` flag on any branch, including
-  `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.
-  Also `-f`, `-fu` or `+refspec` aimed at `main`, `master` or `trunk`, and any
-  forced push with `--all`, `--branches`, `--mirror`, a `*` refspec or a bare `:`.
+  directory such as `/work/app/node_modules`. Also a plain `$HOME`, `${HOME}`,
+  `"$HOME"`, `"/"`, or a path after `--` or `--no-preserve-root`, when it is the root, a
+  home folder, its contents or a system directory. Before the path, only option words
+  with an `f` (such as `-rf`), `--force`, `--no-preserve-root` and `--` are read. With
+  any other option word, as in `rm -r -f ~` or `rm -r "$HOME"`, there is no finding.
+- `git push` with a long `--force` flag later on the line, on any branch, including
+  `--force-with-lease` and `--force-if-includes` and a bare `git push --force`. This is
+  the 4.24.3 rule: it does not read quotes or comments.
+  Also a plain `-f`, `-fu` or `+refspec` push to `main`, `master` or `trunk`, and a plain
+  forced push with `--all`, `--branches`, `--mirror` or a bare `:`. A `*` refspec only
+  warns, because a shell can expand it.
 - `git reset --hard`.
 - `chmod 777` and `chmod -R 777`.
 - `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE` and
@@ -73,27 +77,29 @@ What blocks (fails `--strict`):
 What only warns (exit 0, shown and scored):
 
 - `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
-  or `trunk`, or with no branch named, when no long `--force` flag is present.
+  or `trunk`, or with no branch named, when no long `--force` flag is present. Also any
+  forced push that is not spelled plainly, even to `main`.
   A tag is not a branch, so `tag main` and `refs/tags/main` only warn too, and so
   does another ref such as `refs/main`. `heads/main` counts as `main`, because Git
   reads it as that branch when the remote has it.
 - `git push --mirror` without another force flag. Git itself overwrites and
-  deletes remote refs in a mirror push. A later `--no-mirror` cancels it. A later
-  `--no-force` is not read, so an earlier `-f` still counts.
+  deletes remote refs in a mirror push. A later `--no-mirror` or `--no-force` is not
+  read as a cancellation.
 - `rm` of a `$HOME`, `${HOME}`, quoted or `--no-preserve-root` target that is
-  not the home folder itself or a build directory.
+  not the home folder itself or a build directory, that has `..` in it, or that is
+  not spelled plainly, such as `'$HOME'` or `"$HOME"/"x"`.
 
 What passes with no finding:
 
-- `rm` of a build or test directory under `$HOME` (`node_modules`, `dist`,
+- `rm` of a plainly spelled build or test directory under `$HOME` (`node_modules`, `dist`,
   `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`,
   `*.egg-info`, ...), and relative paths such as `rm -rf ./build`.
 - A push with no force flag, `+refspec` or `--mirror`; prose and code that merely say "truncate".
 
 | Label | ALWAYS BLOCK | WARN | passes |
 |---|---|---|---|
-| `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); `$HOME`, `${HOME}` and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
-| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all`, `--branches`, `--mirror`, a `*` refspec or a bare `:` | `-f`, `-fu` or `+refspec` to another branch or with no branch named; `--mirror` alone | a push with no force flag, `+refspec` or `--mirror` |
+| `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); plain `$HOME`, `${HOME}`, quoted and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
+| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); a plain `-f` / `-fu` / `+refspec` push to `main`, `master` or `trunk`; a plain forced push with `--all`, `--branches`, `--mirror` or a bare `:` | `-f`, `-fu` or `+refspec` to another branch, with no branch named, or not spelled plainly; `--mirror` alone | a push with no force flag, `+refspec` or `--mirror` |
 | `truncate_table` | `TRUNCATE TABLE` and `TRUNCATE ONLY` (any case); upper-case `TRUNCATE x` at the end of a statement or before `CASCADE`, `RESTART` or `CONTINUE` | — | prose and code that merely say "truncate" |
 | `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
 | `drop_table` | `DROP TABLE` | — | — |
@@ -170,9 +176,8 @@ The level never changes the exit code. The exit codes are:
   cannot ask the repository, so a short `-f` or `+refspec` push is ALWAYS BLOCK
   only when it names `main`, `master` or `trunk`; otherwise it is WARN. A long
   `--force` flag is ALWAYS BLOCK on any branch, as it was before the two-level
-  check. Quotes inside a branch name are read (`ma"i"n`), but backslashes,
-  variables, aliases and command substitutions are not expanded, so a branch
-  written that way is not recognized.
+  check. A branch written with quotes, a backslash, a variable or a command
+  substitution is not recognized, so such a push only warns.
 - **Pushes that delete are not all covered.** `git push --delete`, `--prune` and
   `:branch` have no finding, and shortened option names that Git accepts, such as
   `--forc` or `--mirr`, are not read as the full option.

@@ -7,14 +7,13 @@ SAST, dependency audit, tests, or human security review.
 from __future__ import annotations
 
 import errno
-import itertools
 import json
 import os
 import posixpath
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,12 +75,12 @@ DANGEROUS_COMMAND_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
         "rm_rf_root",
         re.compile(
             r"\brm\s+(-[a-eg-zA-Z]*f[a-zA-Z]*\s+|--force\s+|--no-preserve-root\s+|--\s+)*"
-            r"[\"']?(?:[/~]|\$HOME(?!\w)|\$\{HOME(?!\w))\S*"
+            r"(?P<target>[\"']?(?:[/~]|\$HOME(?!\w)|\$\{HOME(?!\w))\S*)"
         ),
     ),
     ("git_reset_hard", re.compile(r"\bgit\s+reset\s+--hard\b")),
     # Every `git push` is a candidate; the classifier keeps only forced ones.
-    ("git_push_force", re.compile(r"\bgit\s+push\b[^\n;&|`)]*")),
+    ("git_push_force", re.compile(r"\bgit\s+push\b")),
     ("drop_database", re.compile(r"(?i)\bDROP\s+(DATABASE|SCHEMA)\b")),
     ("drop_table", re.compile(r"(?i)\bDROP\s+TABLE\b")),
     (
@@ -218,129 +217,32 @@ _BUILD_ARTIFACT_DIRS = frozenset(
 _HOME_SENTINEL = "~"
 
 
-#: Letters that can stand before the opening quote of a string, as in ``f"..."``.
-_STRING_PREFIXES = frozenset({"r", "b", "f", "u", "br", "rb", "fr", "rf"})
-_TOKEN_BEFORE = re.compile(r"[^\W\d_]*\Z")
+# This module does not interpret a shell. A new form blocks only if the whole command is
+# spelled with the plain characters below, where a shell and Git can read it in one way
+# only. Everything else that looks dangerous is a warning, because a wrong reading would
+# either block a harmless command or hide a dangerous one.
+
+#: A quote or a backtick directly before a command. The same character may end it.
+_OUTER_QUOTES = "\"'`"
+#: What can follow a word, and what can follow the last argument of a command.
+_WORD_END = re.compile(r"\s|\Z|[;&|<>)]")
+_COMMAND_END = re.compile(r"[ \t\r]*(?:\n|\Z|[;&|)]|(?<=\s)\#)")
 
 
-class _LineQuotes:
-    """Tell which quotes are open before a command on its line, and where the line ends.
-
-    Such a quote belongs to the text around the command, for example a string in
-    source code, so it ends the command. Every other quote is shell syntax. Ask for
-    ascending positions: each character is then read once.
-    """
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._pos = 0
-        self._open = ""
-        self.end = -1
-
-    def before(self, pos: int) -> str:
-        """Return the open quotes at *pos*, the outer one first."""
-        text = self._text
-        if pos > self.end:
-            self._pos, self._open = text.rfind("\n", 0, pos) + 1, ""
-            newline = text.find("\n", pos)
-            self.end = len(text) if newline < 0 else newline
-        while self._pos < pos:
-            char = text[self._pos]
-            if char == "\\":
-                self._pos += 1
-            elif char in self._open:
-                self._open = self._open[: self._open.index(char)]
-            elif char == '"' or (char == "'" and not self._is_apostrophe(self._pos)):
-                self._open += char
-            self._pos += 1
-        return self._open
-
-    def _is_apostrophe(self, pos: int) -> bool:
-        """Whether the quote at *pos* is inside a word of prose, as in ``don't``."""
-        found = _TOKEN_BEFORE.search(self._text, max(0, pos - 3), pos)
-        letters = found.group() if found is not None else ""
-        after = self._text[pos + 1 : pos + 2]
-        return bool(letters) and after.isalpha() and letters.lower() not in _STRING_PREFIXES
+def _outer_quote(text: str, start: int) -> str:
+    char = text[start - 1 : start]
+    return char if char and char in _OUTER_QUOTES else ""
 
 
-# A shell does not expand these characters when they are quoted, so a quoted one is
-# only a part of a name. Each is moved to a private code point to tell them apart.
-# ``$`` is different: it expands in double quotes. ``${...}`` stays as it is there.
-_LITERAL_WHEN_QUOTED = re.compile(r"\$\{[^}]*\}|[*?~,\[\]{}\\]")
-_LITERAL_IN_SINGLE_QUOTES = re.compile(r"[*?~,\[\]{}\\$]")
-_LITERAL_OFFSET = 0xE000
-_UNMARK_LITERALS = {_LITERAL_OFFSET + ord(char): char for char in "*?~,[]{}\\$"}
-
-
-def _mark_literals(quoted: str, *, expands: bool) -> str:
-    """Mark the characters of a quoted part that a shell would not expand."""
-    pattern = _LITERAL_WHEN_QUOTED if expands else _LITERAL_IN_SINGLE_QUOTES
-    return pattern.sub(
-        lambda found: found[0] if len(found[0]) > 1 else chr(_LITERAL_OFFSET + ord(found[0])),
-        quoted,
-    )
-
-
-def _shell_words(text: str, pos: int, limit: int, outer: str) -> Iterator[str]:
-    """Yield the shell words of a command in ``text[pos:limit]``, with quotes removed.
-
-    *outer* holds the quotes that were open before the command. One of them ends the
-    command, and so does a quote that is not closed again, because it closes a string
-    that began on an earlier line. An unclosed quote at the start of a word is skipped.
-    Quoted characters that a shell would not expand are marked: see `_mark_literals`.
-    """
-    skip = False  # the next word is the file of a redirection
-    while pos < limit:
-        word, started, done = "", False, False
-        while pos < limit:
-            char = text[pos]
-            if char in outer:
-                # `"rm -rf "$HOME`: the string ends just before the word and goes on with it.
-                if started or not re.match(r"[\w/.$~*{]", text[pos + 1 : limit][:1]):
-                    done = True
-                    break
-                outer = outer[: outer.index(char)]
-                pos += 1
-            elif char in "\"'":
-                found = re.compile(f"[^{char}{outer}]*").match(text, pos + 1, limit)
-                stop = found.end() if found is not None else limit
-                if stop < limit and text[stop] == char:
-                    # Inside a double-quoted string an outer shell expands `'$HOME'`.
-                    expands = char == '"' or '"' in outer
-                    word += _mark_literals(text[pos + 1 : stop], expands=expands)
-                    pos = stop + 1
-                elif started:
-                    done = True
-                    break
-                else:
-                    pos += 1
-            elif char.isspace() or char in "`;|&)<>":
-                break
-            else:
-                found = re.compile(r"[^\s\"'`;|&)<>]+").match(text, pos, limit)
-                stop = found.end() if found is not None else pos + 1
-                word, pos = word + text[pos:stop], stop
-            started = True
-        redirects = not done and text[pos : pos + 1] in ("<", ">") and pos < limit
-        if started and not skip and not (redirects and word.isdigit()):
-            yield word
-        skip = redirects or (skip and not started)
-        if done or (pos < limit and text[pos] in "`;|&)"):
-            return
-        if pos < limit and (redirects or text[pos].isspace()):
-            pos += 1
+def _ends_plainly(end: re.Pattern[str], text: str, pos: int, outer: str) -> bool:
+    return end.match(text, pos) is not None or (bool(outer) and text[pos : pos + 1] == outer)
 
 
 def _rm_target_level(target: str) -> tuple[str | None, str]:
-    """Classify the target of an ``rm``, given as one shell word."""
-    home = re.match(r"\$(?:HOME|\{HOME(?::?[-=?+][^}]*)?\})", target)
-    if home is not None:
-        # `]`, `}` and `\n` can be text that follows the command, as in `[rm $HOME]`.
-        if re.match(r"[^/*{\]}\\]|\\(?![nrt])", target[home.end() :]):
-            return LEVEL_WARN, "a path beside the home folder"
-        target = "~" + target[home.end() :]
-    if not target.startswith(("/", "~")):
-        return None, "a relative path"  # such as a quoted "~" or a single-quoted '$HOME'
+    """Classify a plain absolute or home path."""
+    if ".." in target.split("/"):
+        return LEVEL_WARN, "a path with `..`, which this scan does not resolve"
+    target = re.sub(r"^\$(?:HOME|\{HOME\})", "~", target)
     wild = False
     while True:  # peel trailing slashes and glob tails: `/*`, `/.*`
         stripped = target.rstrip("/")
@@ -370,84 +272,105 @@ def _rm_target_level(target: str) -> tuple[str | None, str]:
     return LEVEL_WARN, "absolute or home path"
 
 
-def _classify_rm(match: re.Match[str], quotes: _LineQuotes) -> tuple[str | None, str]:
-    """``rm`` candidate -> (level, reason). The last token starts the matched target."""
-    outer = quotes.before(match.start())
-    token = match.group().split()[-1]
-    words = _shell_words(match.string, match.end() - len(token), quotes.end, outer)
-    level, reason = _rm_target_level(next(words, ""))
-    if level == LEVEL_BLOCK and token.startswith("'$") and '"' in outer:
-        # `"rm '$HOME'"`: a shell expands it before the command runs, Python does not.
-        return LEVEL_WARN, "the home folder, or a plain name if no shell reads the outer quotes"
-    return level, reason
-
-
-_LONG_FORCE_FLAGS = frozenset({"--force", "--force-with-lease", "--force-if-includes"})
-
-
-#: ``git push`` options whose value can be the next word.
-_PUSH_VALUE_OPTIONS = frozenset(
-    {"--exec", "--push-option", "--receive-pack", "--recurse-submodules", "--repo"}
+_PLAIN_HOME = r"(?:\$HOME(?!\w)|\$\{HOME\})"
+#: ``/*`` or ``/.*`` at the end of a path, also after a closing quote.
+_PLAIN_GLOB = r"(?:(?:(?<=/)|(?<=/[\"']))\.?\*/?)?"
+_PLAIN_TAIL = rf"(?:/[\w.@+-]*)*{_PLAIN_GLOB}"
+_PLAIN_RM_TARGETS = (
+    re.compile(rf"(?:{_PLAIN_HOME}|~|(?=/)){_PLAIN_TAIL}"),
+    re.compile(rf"\"(?:{_PLAIN_HOME}|(?=/))(?:/[\w.@+ -]*)*\"{_PLAIN_TAIL}"),
+    re.compile(rf"'(?=/)(?:/[\w.@+ -]*)*'{_PLAIN_TAIL}"),
 )
 
 
-def _classify_git_push(match: re.Match[str], quotes: _LineQuotes) -> tuple[str | None, str]:
-    """``git push`` candidate -> (level, reason); a ``None`` level is not a forced push."""
-    force = long_force = every_ref = mirror = False
-    positional: list[str] = []
-    options_done = False
-    outer = quotes.before(match.start())
-    words = _shell_words(match.string, match.start(), match.end(), outer)
-    for marked in itertools.islice(words, 2, None):
-        word = marked.translate(_UNMARK_LITERALS)  # Git reads `*` itself, quoted or not
-        if options_done or not word.startswith("-") or word == "-":
-            positional.append(word)
-        elif word == "--":
-            options_done = True
-        elif word.startswith("--"):
-            name = word.split("=", 1)[0]
-            if name in _LONG_FORCE_FLAGS:
-                long_force = True
-            elif name in ("--all", "--branches"):  # two names for one option
-                every_ref = True
-            elif name in ("--mirror", "--no-mirror"):  # the last one counts
-                mirror = name == "--mirror"
-            elif word in _PUSH_VALUE_OPTIONS:
-                next(words, "")
-        else:  # a short cluster such as -f or -fu; `o` takes the rest or the next word
-            flags, option, value = word[1:].partition("o")
-            force = force or "f" in flags
-            if option and not value:
-                next(words, "")
-    if long_force:
-        return LEVEL_BLOCK, "long force flag"
-    refspecs: list[str] = []
-    rest = iter(positional[1:])  # the first positional argument is the remote
-    for spec in rest:  # `tag <name>` is short for refs/tags/<name>
-        refspecs.append("refs/tags/" + next(rest, "") if spec == "tag" else spec)
-    plus = any(spec.startswith("+") for spec in refspecs)
-    if not (force or plus):
-        if mirror:
+def _rm_hits(text: str, pattern: re.Pattern[str]) -> Iterator[tuple[str, str, int]]:
+    """Yield ``(level, reason, offset)`` for each ``rm`` that is not routine."""
+    for match in pattern.finditer(text):
+        outer, start = _outer_quote(text, match.start()), match.start("target")
+        level: str | None = LEVEL_WARN
+        reason = "a home, quoted or absolute path that this scan cannot read for certain"
+        for plain in _PLAIN_RM_TARGETS:
+            target = plain.match(text, start)
+            if (
+                target is not None
+                and target[0]
+                and target[0][0] != outer
+                and _ends_plainly(_WORD_END, text, target.end(), outer)
+            ):
+                level, reason = _rm_target_level(re.sub("[\"']", "", target[0]))
+                break
+        if level is not None:
+            yield level, reason, match.start()
+
+
+#: One plain argument of ``git push``. No quote, variable, glob, backslash or brace.
+_PLAIN_WORD = r"[A-Za-z0-9_.:/+@=,%-][A-Za-z0-9_.:/+@=,%^~-]*"
+_PLAIN_ARGUMENTS = re.compile(rf"(?:[ \t]+{_PLAIN_WORD}){{0,32}}")
+#: Options that take no separate value and do not change which refs a push writes.
+_PLAIN_PUSH_OPTION = re.compile(
+    r"-[fuqv]+|--(?:quiet|verbose|progress|set-upstream|atomic|tags|follow-tags|porcelain|thin"
+    r"|no-thin|verify|no-verify|signed|no-signed|(?:push-option|repo|signed)=.*)"
+)
+_DEFAULT_BRANCH_REF = re.compile(
+    rf"(?:(?:refs/)?heads/)?(?:{'|'.join(sorted(_DEFAULT_BRANCH_NAMES))})"
+)
+#: The text up to the end of a push that is not plain. A quoted part is stepped over.
+_PUSH_REST = re.compile(r"""(?:"[^"\n]*"|'[^'\n]*'|(?<=\S)\#|[^\n"';&|\#])*""")
+#: Searched after the quotes are removed: a shell reads `-"f"` as `-f`.
+_FORCE_SIGN = re.compile(r"(?<!\S)(?:-[A-Za-np-z]*f|\+\S|--force|--mirror\b)")
+
+
+def _plain_push_level(words: list[str]) -> tuple[str | None, str] | None:
+    """Classify the arguments of a plain push; ``None`` if one of them is not known."""
+    options = [word for word in words if word.startswith("-")]
+    refspecs = [word for word in words if not word.startswith("-")][1:]  # the first is the remote
+    whole = {"--all", "--branches", "--mirror"}.intersection(options)
+    plain = (word for word in options if word not in whole)
+    if "tag" in refspecs or not all(_PLAIN_PUSH_OPTION.fullmatch(word) for word in plain):
+        return None
+    if not any(re.match("-[a-z]*f", word) for word in options) and not any(
+        word.startswith("+") for word in refspecs
+    ):
+        if "--mirror" in whole:
             return LEVEL_WARN, "a mirror push overwrites and deletes remote refs"
         return None, "not forced"
-    # Git reads `heads/main` as refs/heads/main if the remote has that branch.
-    destinations = [
-        re.sub(r"^(?:refs/)?heads/", "", spec.lstrip("+").rsplit(":", 1)[-1]) for spec in refspecs
-    ]
-    # "*" and a bare ":" stand for several branches, so they can include the default.
-    wide = any("*" in dest for dest in destinations) or any(
-        spec.lstrip("+") == ":" for spec in refspecs
-    )
-    default = any(dest in _DEFAULT_BRANCH_NAMES for dest in destinations)
-    if every_ref or mirror or wide or default:
-        return LEVEL_BLOCK, "forced push to the default branch or to every ref"
+    # Git reads `heads/main` as refs/heads/main if the remote has that branch. A bare `:`
+    # stands for every branch that both sides have.
+    targets = [word.lstrip("+") for word in refspecs]
+    if whole or ":" in targets:
+        return LEVEL_BLOCK, "forced push to every ref"
+    if any(_DEFAULT_BRANCH_REF.fullmatch(word.rsplit(":", 1)[-1]) for word in targets):
+        return LEVEL_BLOCK, "forced push to the default branch"
     return LEVEL_WARN, "forced push without a lease"
 
 
-_DANGEROUS_CLASSIFIERS = {
-    "rm_rf_root": _classify_rm,
-    "git_push_force": _classify_git_push,
-}
+def _push_hits(text: str, pattern: re.Pattern[str]) -> Iterator[tuple[str, str, int]]:
+    """Yield ``(level, reason, offset)`` for each push that is or may be forced."""
+    done = 0
+    for match in pattern.finditer(text):
+        arguments = _PLAIN_ARGUMENTS.match(text, match.end())
+        end = arguments.end() if arguments is not None else match.end()
+        if _ends_plainly(_COMMAND_END, text, end, _outer_quote(text, match.start())):
+            found = _plain_push_level(text[match.end() : end].split())
+            if found is not None:
+                if found[0] is not None:
+                    yield found[0], found[1], match.start()
+                continue
+        if match.start() < done:
+            continue  # inside a command whose rest was already read
+        rest = _PUSH_REST.match(text, match.end())
+        done = rest.end() if rest is not None else match.end()
+        if _FORCE_SIGN.search(re.sub("[\"']", "", text[match.end() : done])):
+            yield (
+                LEVEL_WARN,
+                "it may be a forced push; this scan cannot read its target",
+                (match.start()),
+            )
+
+
+_DANGEROUS_CLASSIFIERS: dict[
+    str, Callable[[str, re.Pattern[str]], Iterator[tuple[str, str, int]]]
+] = {"rm_rf_root": _rm_hits, "git_push_force": _push_hits}
 
 _FIXED_REASONS = {
     "git_reset_hard": "discards uncommitted work",
@@ -458,14 +381,17 @@ _FIXED_REASONS = {
 }
 
 
-def _classify_dangerous(
-    label: str, match: re.Match[str], quotes: _LineQuotes
-) -> tuple[str | None, str]:
-    """Return ``(level, reason)`` for one candidate match; a ``None`` level passes."""
+def _dangerous_hits(
+    label: str, pattern: re.Pattern[str], text: str
+) -> Iterator[tuple[str, str, int]]:
+    """Yield ``(level, reason, offset)`` for each hit of one label."""
     classifier = _DANGEROUS_CLASSIFIERS.get(label)
     if classifier is not None:
-        return classifier(match, quotes)
-    return DANGEROUS_COMMAND_LEVELS[label], _FIXED_REASONS.get(label, "high-risk command")
+        yield from classifier(text, pattern)
+        return
+    reason = _FIXED_REASONS.get(label, "high-risk command")
+    for match in pattern.finditer(text):
+        yield DANGEROUS_COMMAND_LEVELS[label], reason, match.start()
 
 
 PRODUCTION_IMPACT_PATTERNS: Sequence[tuple[str, re.Pattern[str]]] = (
@@ -902,13 +828,9 @@ def scan_text(text: str, *, path: str | None = None) -> list[Finding]:
 
     for label, pattern in DANGEROUS_COMMAND_PATTERNS:
         worst: tuple[str, str, int] | None = None  # (level, reason, offset) of the first worst hit
-        quotes = _LineQuotes(text)
-        for match in pattern.finditer(text):
-            level, reason = _classify_dangerous(label, match, quotes)
-            if level is None:
-                continue
-            if worst is None or (level == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
-                worst = (level, reason, match.start())
+        for hit in _dangerous_hits(label, pattern, text):
+            if worst is None or (hit[0] == LEVEL_BLOCK and worst[0] != LEVEL_BLOCK):
+                worst = hit
         floor_offset = _legacy_floor_hit(label, text)
         # Also when a later match blocks by itself: the finding names the first blocked line.
         if floor_offset is not None and (

@@ -596,182 +596,105 @@ def test_finding_names_the_first_line_that_is_blocked(label: str, first: str, se
     assert [(f.severity, f.line) for f in findings] == [("high", 2)]
 
 
-@pytest.mark.parametrize(
-    "refspec",
-    ['ma"i"n', "'main'", "HEAD:ma'i'n", 'HEAD:"main"', '"HEAD:refs/heads/"main', "HEAD:heads/main"],
-)
-def test_quotes_in_a_branch_name_do_not_hide_the_default_branch(refspec: str) -> None:
-    findings = scan_text(f"git push -f origin {refspec}\n")
-    assert [f.severity for f in findings if f.label == "git_push_force"] == ["high"]
+# --------------------------------------------------------------------------- #
+# A new form blocks only when it is spelled plainly; otherwise it warns
+# --------------------------------------------------------------------------- #
 
-
-def test_a_quoted_feature_branch_still_only_warns() -> None:
-    findings = scan_text('git push -f origin "feature"\n')
-    assert [f.severity for f in findings if f.label == "git_push_force"] == ["medium"]
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        'git push "--force" origin feature',
-        'git push "--force-with-lease" origin feature',
-        "git push '--force-with-lease=feature:abc' origin feature",
-        'git push --fo"rc"e origin feature',
-        'git push -"f" origin main',
-        'git push --mir"ror" -f origin',
-    ],
-)
-def test_quotes_in_a_push_option_do_not_hide_it(command: str) -> None:
-    findings = [f for f in scan_text(command + "\n") if f.label == "git_push_force"]
-    assert [f.severity for f in findings] == ["high"]
-
-
-def test_a_mirror_push_warns_without_a_force_flag() -> None:
-    findings = [f for f in scan_text("git push --mirror backup\n") if f.label == "git_push_force"]
-    assert [f.severity for f in findings] == ["medium"]
-
-
-@pytest.mark.parametrize(
-    ("command", "severity"),
-    [
-        ("git push --mirror --no-mirror backup", []),
-        ("git push --no-mirror --mirror backup", ["medium"]),
-        ("git push -f --branches origin", ["high"]),
-        ("git push origin '+refs/heads/*:refs/heads/*'", ["high"]),
-        ("git push -f origin :", ["high"]),
-        ('rm -rf "$HOME/project/"*', ["medium"]),
-        ("rm -rf $HOME/project/*", ["medium"]),
-        ("rm -rf $HOME/*", ["high"]),
-        ("rm -rf $HOME/project/node_modules/*", []),
-    ],
-)
-def test_equal_commands_get_equal_levels(command: str, severity: list[str]) -> None:
-    findings = [f for f in scan_text(command + "\n") if f.category == "dangerous_command"]
-    assert [f.severity for f in findings] == severity
-
-
-@pytest.mark.parametrize(
-    ("target", "severity"),
-    [
-        ('"$HOME"/projects/*', ["medium"]),
-        ('"${HOME}"/projects', ["medium"]),
-        ('$HOME"/projects/"*', ["medium"]),
-        ('"$HOME"/node_modules', []),
-        ('"$HOME"', ["high"]),
-        ('"$HOME"/*', ["high"]),
-        ('"$HOME"/', ["high"]),
-        ("${HOME:?}", ["high"]),
-        ('"${HOME:?}/projects"', ["medium"]),
-        ("$HOMEWORK", []),
-        ("${HOMEWORK}/x", []),
-        ("$HOME_OLD/*", []),
-        ("$HOME.bak", ["medium"]),
-    ],
-)
-def test_home_targets_are_read_as_one_shell_word(target: str, severity: list[str]) -> None:
-    for text in (f"rm -rf {target}\n", f"run('rm -rf {target}')\n"):
-        findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
-        assert [f.severity for f in findings] == severity, text
-
-
-def test_a_home_removal_inside_a_quoted_command_stays_blocked() -> None:
-    for text in ('sh("rm -rf $HOME")', 'sh(["rm -rf $HOME","/x"])', "sh('rm -rf \"$HOME\"')"):
-        findings = [f for f in scan_text(text + "\n") if f.label == "rm_rf_root"]
-        assert [f.severity for f in findings] == ["high"], text
+PLAIN_BLOCKS = [
+    "git push -f origin main",
+    "git push -f origin HEAD:refs/heads/master",
+    "git push -f origin HEAD:heads/main",
+    "git push -q origin +trunk --no-verify",
+    "git push -f origin main  # comment",
+    "git push -f origin main; ls",
+    "git push -f origin :",
+    "git push -f --branches origin",
+    "git push --mirror -f backup",
+    "rm -rf $HOME",
+    "rm -rf ${HOME}/",
+    "rm -rf $HOME/*",
+    "rm -rf $HOME/*/",
+    "rm -rf -- ~",
+    "rm -rf -- /",
+    'rm -rf "$HOME"',
+    'rm -rf "$HOME"/*',
+    'rm -rf "$HOME/"*',
+    "rm -rf '/'",
+]
+WARNS = [
+    "git push -f origin feature",
+    "git push -f origin feature  # not main",
+    "git push -f origin HEAD:refs/main",
+    "git push -f origin HEAD:refs/heads/heads/main",
+    "git push -f origin tag main",
+    "git push -f origin main,",
+    "git push --mirror backup",
+    "rm -rf $HOME/project",
+    "rm -rf $HOME.bak",
+    "rm -rf $HOME/x*",
+    "rm -rf -- /x",
+    "rm -rf $HOME/a/..",
+    "rm -rf $HOME/../x",
+    "rm -rf $HOME/x/dist/../*",
+    # The scan does not interpret these, whatever a shell would make of them.
+    'git push -f origin "main"',
+    "git push -f origin 'main'\"tain\"",
+    'git push -f origin main"tain"',
+    'git push "/srv/a (b).git" main -f',
+    'git push -o "a;b" -f origin main',
+    'git push -f origin "$BRANCH"',
+    "git push origin '+refs/heads/*'",
+    'git push "--force" origin feature',
+    "git push origin -'f' main",
+    "git push origin +'main'",
+    'git push --fo"rc"e origin main',
+    "git push -f origin \\",
+    "git push -f -o main origin feature",
+    "git push -f origin main 2>&1",
+    "rm -rf '$HOME'",
+    'rm -rf "~"',
+    'rm -rf "$HOME/*"',
+    'rm -rf "$HOME"/"x"',
+    "rm -rf $HOME,old",
+    "rm -rf $HOME\\ old",
+    'rm -rf "${HOME:?}"',
+]
+PASSES = [
+    "git push origin feature  # never -f to +main",
+    'git push origin "$BRANCH" && rm -f x',
+    'git push -o "a;b" origin main',
+    "git push -ofix origin main",
+    "rm -rf $HOME/x/node_modules/*",
+    'rm -rf "$HOME/my x/dist"',
+    'rm -rf "$HOME"/.cache',
+    "rm -rf $HOMEWORK",
+    "rm -- $HOME/dist",
+]
 
 
 @pytest.mark.parametrize(
-    ("target", "severity"),
-    [
-        ('"$HOME"/"projects"', ["medium"]),
-        ('"$HOME"/"projects"/*', ["medium"]),
-        ('"$HOME"/".cache"', []),
-        ('"$HOME"/"node_modules"', []),
-        ('"$HOME"/pro"jects"/"a"', ["medium"]),
-        ('"$HOME""/projects"', ["medium"]),
-        ('"$HOME"""/projects', ["medium"]),
-        ('"$HOME"/"*"', ["medium"]),  # a file with the name "*"
-        ('"$HOME""/"', ["high"]),
-        ('"$HOME"/"My Files"', ["medium"]),
-    ],
+    ("command", "level"),
+    [(c, "block") for c in PLAIN_BLOCKS]
+    + [(c, "warn") for c in WARNS]
+    + [(c, None) for c in PASSES],
 )
-def test_every_quoted_part_of_a_home_target_is_read(target: str, severity: list[str]) -> None:
-    for text in (f"rm -rf {target}\n", f"run('rm -rf {target}')\n", f"['rm -rf {target}',1]\n"):
-        findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
-        assert [f.severity for f in findings] == severity, text
+def test_only_a_plainly_spelled_command_blocks(command: str, level: str | None) -> None:
+    label = "git_push_force" if command.startswith("git") else "rm_rf_root"
+    assert _level(command + "\n", label) == level
+    assert _level(f"echo a && {command}\n", label) == level
 
 
-@pytest.mark.parametrize(
-    "tail", [")", ".split())", '.split("x"))', '+"/x")', ',"/x")', ',"a b")', "%x)", "]", "}", "/>"]
-)
-@pytest.mark.parametrize("home", ["$HOME", "$HOME/", "$HOME/*", "'$HOME'", "'$HOME'/*"])
-def test_source_text_after_the_command_does_not_hide_a_home_removal(home: str, tail: str) -> None:
-    text = f'run("rm -rf {home}"{tail}\n'
-    findings = [f for f in scan_text(text) if f.label == "rm_rf_root"]
-    # A shell expands '$HOME' in a double-quoted string, Python does not.
-    assert [f.severity for f in findings] == ["medium" if "'" in home else "high"], text
+@pytest.mark.parametrize("command", [c for c in PLAIN_BLOCKS if "'" not in c and "#" not in c])
+def test_a_plain_command_in_a_string_blocks(command: str) -> None:
+    label = "git_push_force" if command.startswith("git") else "rm_rf_root"
+    for text in (f"run('{command}', check=True)", f"['{command}',1]", f"x = f'{command}'"):
+        assert _level(text + "\n", label) == "block", text
 
 
-@pytest.mark.parametrize(
-    ("command", "severity"),
-    [
-        ('rm -rf "$HOME"/"@scope"/dist', []),
-        ('rm -rf "$HOME"/"+notes"', ["medium"]),
-        ('rm -rf "$HOME"/",x"/"(a)"', ["medium"]),
-        ('rm -rf "$HOME"/"my dir"/dist', []),
-        ('rm -rf "$HOME""@old"', ["medium"]),
-        ("git push -f origin 'main'\"tain\"", ["medium"]),
-        ("git push -f origin tag main", ["medium"]),
-        ("git push origin 'tag' v1 -f", ["medium"]),
-        ("git push -f origin tag v1 main", ["high"]),
-        ("git push -f -o main origin feature", ["medium"]),
-        ("git push -ofix origin main", []),
-        ("git push -f origin feature 2>main", ["medium"]),
-        ("git push -f origin main,", ["medium"]),
-        ("git push -f origin HEAD:refs/main", ["medium"]),
-        ("git push -f origin HEAD:refs/heads/heads/main", ["medium"]),
-        ("git push -f origin HEAD:heads/main", ["high"]),
-        ("git push -f origin 'main,'", ["medium"]),
-        ("git push -f origin '+refs/heads/*'", ["high"]),
-        ('rm -rf "~"', []),
-        ('rm -rf "~"/x', []),
-        ('rm -rf "$HOME/*"', ["medium"]),
-        ("rm -rf $HOME,old", ["medium"]),
-        ("rm -rf $HOME\\ old", ["medium"]),
-        ("rm -rf $HOME/*/", ["high"]),
-        ("git push -f origin main 2>&1", ["high"]),
-    ],
-)
-def test_a_command_is_read_as_a_shell_reads_it(command: str, severity: list[str]) -> None:
-    quote = "'" if "'" not in command else None
-    texts = [command, f"# don't: {command}"]
-    if quote:
-        texts += [f"run(f{quote}{command}{quote}, check=True)", f"[{quote}{command}{quote},1]"]
-    for text in texts:
-        findings = [f for f in scan_text(text + "\n") if f.category == "dangerous_command"]
-        assert [f.severity for f in findings] == severity, text
-
-
-def test_a_single_quoted_variable_is_a_plain_name() -> None:
-    for text, severity in (
-        ("rm -rf '$HOME'", []),
-        ("rm -rf '${HOME}'/*", []),
-        ("sh(\"rm -rf '$HOME'\")", ["medium"]),  # a shell expands it, Python does not
-        ("sh('rm -rf \"$HOME\"')", ["high"]),
-        ('rm -rf -- "$HOME"', ["high"]),
-        ("rm -rf -- ~", ["high"]),
-        ("rm -- $HOME/dist", []),
-        ("sh('rm -rf '$HOME)", ["high"]),
-        ("[rm -rf $HOME]", ["high"]),
-    ):
-        findings = [f for f in scan_text(text + "\n") if f.category == "dangerous_command"]
-        assert [f.severity for f in findings] == severity, text
-
-
-def test_a_string_that_began_on_an_earlier_line_still_ends_the_command() -> None:
-    for text in ('"""\nrm -rf $HOME""")\n', "'''\ngit push -f origin main''')\n"):
-        findings = [f for f in scan_text(text) if f.category == "dangerous_command"]
-        assert [f.severity for f in findings] == ["high"], text
+def test_a_second_push_on_the_line_is_read() -> None:
+    text = '["git push origin a", "git push -f origin main"]\n'
+    assert _level(text, "git_push_force") == "block"
+    assert _level("git push " + "-q " * 40 + "-f origin main\n", "git_push_force") == "warn"
 
 
 def test_long_lines_with_quotes_are_bounded() -> None:
