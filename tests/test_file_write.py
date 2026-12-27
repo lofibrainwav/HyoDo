@@ -83,70 +83,74 @@ def test_a_codex_file_keeps_its_windows_line_ends(tmp_path: Path) -> None:
     assert write_host("codex", tmp_path, home=tmp_path).status == "up_to_date"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
-def test_a_backup_takes_no_access_from_its_folder(tmp_path: Path) -> None:
-    rule = "everyone allow read,file_inherit,directory_inherit"
-    subprocess.run(["/bin/chmod", "+a", rule, str(tmp_path)], check=True)
+MAC = pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+SHARED = "everyone allow read,file_inherit,directory_inherit"
+
+
+def _rules(file: Path) -> str:
+    return subprocess.run(["/bin/ls", "-le", str(file)], capture_output=True, text=True).stdout
+
+
+@MAC
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "everyone deny add_subdirectory",
+        "everyone deny delete_child",
+        "everyone deny writesecurity,file_inherit",
+    ],
+)
+def test_a_backup_is_private_and_needs_only_the_right_to_create_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    for each in (rule, SHARED):
+        subprocess.run(["/bin/chmod", "+a", each, str(tmp_path)], check=True)
     path = tmp_path / "a.json"
     path.write_text("a")
+    assert "inherited allow read" in _rules(path)
 
-    def rules(file: Path) -> str:
-        return subprocess.run(["/bin/ls", "-le", str(file)], capture_output=True, text=True).stdout
+    seen = []
+    real = file_write._open_new_private
 
-    assert "inherited allow read" in rules(path)
+    def look(new: Path) -> int:
+        handle = real(new)
+        seen.append((new.stat().st_size, new.stat().st_mode & 0o777, "allow" in _rules(new)))
+        return handle
+
+    monkeypatch.setattr(file_write, "_open_new_private", look)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "missing"))
     made = back_up(path)
-    assert "allow" not in rules(made)
+    assert seen == [(0, 0o600, False)]  # already private while it is empty
+    assert (made.read_text(), "allow" in _rules(made)) == ("a", False)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.json", "a.json.bak"]
-    assert made.stat().st_mode & 0o777 == 0o600
+    subprocess.run(["/bin/chmod", "-N", str(tmp_path)], check=True)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
-def test_no_backup_stays_if_its_access_cannot_be_limited(
+@pytest.mark.skipif(os.name != "posix", reason="needs a umask")
+@pytest.mark.parametrize("mask", [0o000, 0o022, 0o077, 0o477, 0o777])
+def test_the_owner_can_read_a_backup_with_any_umask(tmp_path: Path, mask: int) -> None:
+    path = tmp_path / "a.json"
+    path.write_text("a")
+    before = os.umask(mask)
+    try:
+        made = back_up(path)
+    finally:
+        os.umask(before)
+    assert (made.stat().st_mode & 0o777, made.read_text()) == (0o600, "a")
+
+
+def test_no_part_of_a_backup_stays_if_it_cannot_be_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(path: Path) -> None:
-        raise OSError("no")
-
-    monkeypatch.setattr(file_write, "_remove_access_list", fail)
     path = tmp_path / "a.json"
     path.write_text("a")
-    with pytest.raises(OSError, match="no"):
+    real = file_write._open_new_private
+
+    def read_only(new: Path) -> int:
+        os.close(real(new))
+        return os.open(new, os.O_RDONLY)
+
+    monkeypatch.setattr(file_write, "_open_new_private", read_only)
+    with pytest.raises(OSError, match=r"Bad file descriptor|not writable"):
         back_up(path)
     assert [p.name for p in tmp_path.iterdir()] == ["a.json"]
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
-@pytest.mark.parametrize("links", [True, False])
-def test_a_backup_needs_no_right_to_make_a_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, links: bool
-) -> None:
-    for rule in ("everyone deny add_subdirectory", "everyone allow read,file_inherit"):
-        subprocess.run(["/bin/chmod", "+a", rule, str(tmp_path)], check=True)
-    if not links:  # as on another disk than the one of the temporary folder
-
-        def no_link(*names: object) -> None:
-            raise OSError(18, "Cross-device link")
-
-        monkeypatch.setattr(file_write.os, "link", no_link)
-    path = tmp_path / "a.json"
-    path.write_text("a")
-    made = back_up(path)
-    listed = subprocess.run(["/bin/ls", "-le", str(made)], capture_output=True, text=True).stdout
-    assert (made.read_text(), "allow" in listed) == ("a", False)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.json", "a.json.bak"]
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
-def test_a_disk_without_access_rules_still_gets_a_backup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "a.json"
-    path.write_text("a")
-    for error, works in (("Operation not supported", True), ("Operation not permitted", False)):
-        done = subprocess.CompletedProcess([], 1, "", f"chmod: Failed to clear ACL: {error}")
-        monkeypatch.setattr(file_write.subprocess, "run", lambda *a, _done=done, **k: _done)
-        if works:
-            back_up(path).unlink()
-        else:
-            with pytest.raises(OSError, match="cannot limit who reads"):
-                back_up(path)

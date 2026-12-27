@@ -15,17 +15,18 @@ something: the access rules of a file, an earlier backup, or its line ends.
 
 from __future__ import annotations
 
-import contextlib
+import ctypes
+import errno
 import itertools
 import os
 import stat
-import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 _WRITE = os.O_WRONLY | getattr(os, "O_BINARY", 0)
+#: From the macOS headers ``sys/fcntl.h`` and ``sys/acl.h``.
+_FILESEC_MODE, _FILESEC_ACL, _ACL_FLAG_NO_INHERIT = 4, 5, 1 << 17
 #: Never follow a link, and never wait for the reader of a named pipe.
 _NO_LINK = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
@@ -49,62 +50,63 @@ def back_up(path: Path) -> Path:
 
 
 def _create_private(path: Path, data: bytes) -> None:
-    """Create *path*, which only the owner can read, or raise ``FileExistsError``.
-
-    On macOS a new file takes access rules from its folder, and who opens it before they are
-    removed can still read it afterwards. So the file is made in a private folder that has no
-    such rules, and gets its name when it is complete. On Linux the mode is enough.
-    """
-    if sys.platform == "darwin":
-        for parent in (tempfile.gettempdir(), path.parent):
-            try:
-                _link_from_private_folder(parent, path, data)
-                return
-            except FileExistsError:
-                raise
-            except OSError:
-                continue  # another disk, no links on this one, or no right to make a folder
-    # This needs no other right than to make a file.
-    _create(path, data)
-
-
-def _link_from_private_folder(parent: str | Path, path: Path, data: bytes) -> None:
-    folder = Path(tempfile.mkdtemp(prefix=".hyodo.", dir=parent))
-    complete = folder / "copy"
-    try:
-        _remove_access_list(folder)
-        _create(complete, data)
-        os.link(complete, path)
-    finally:
-        with contextlib.suppress(OSError):
-            complete.unlink(missing_ok=True)
-            folder.rmdir()
-
-
-def _create(path: Path, data: bytes) -> None:
-    handle = os.open(path, _WRITE | os.O_CREAT | os.O_EXCL, 0o600)
+    """Create *path*, which only the owner can read, or raise ``FileExistsError``."""
+    handle = _open_new_private(path)
     try:
         with os.fdopen(handle, "wb") as opened:
-            if sys.platform == "darwin":
-                _remove_access_list(path)
+            # The umask can take away the owner's own rights.
+            if os.name == "posix" and os.fstat(handle).st_mode & 0o600 != 0o600:
+                os.fchmod(handle, 0o600)
             opened.write(data)
     except OSError:
         path.unlink(missing_ok=True)
         raise
 
 
-def _remove_access_list(path: Path) -> None:
-    """Remove the access control list of *path*. Python cannot do this itself."""
-    done = subprocess.run(
-        ["/bin/chmod", "-N", os.path.abspath(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={"LC_ALL": "C"},
-    )
-    # A disk without access control lists, such as exFAT, has nothing to remove.
-    if done.returncode != 0 and "Operation not supported" not in done.stderr:
-        raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
+def _open_new_private(path: Path) -> int:
+    """Open a new file for writing, with mode 0600 from the moment that it exists.
+
+    On macOS a new file also takes access rules from its folder. ``openx_np`` can create it
+    without them, so nobody else can open it, not even while it is empty. That needs no other
+    right than to create a file. On Linux the mode also limits the rules from the folder.
+    """
+    flags = _WRITE | os.O_CREAT | os.O_EXCL
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        pointer, number = ctypes.c_void_p, ctypes.c_int
+        for name, result, arguments in (
+            ("acl_init", pointer, [number]),
+            ("acl_get_flagset_np", number, [pointer, pointer]),
+            ("acl_add_flag_np", number, [pointer, number]),
+            ("acl_free", number, [pointer]),
+            ("filesec_init", pointer, []),
+            ("filesec_set_property", number, [pointer, number, pointer]),
+            ("filesec_free", None, [pointer]),
+            ("openx_np", number, [ctypes.c_char_p, number, pointer]),
+        ):
+            function = getattr(libc, name)
+            function.restype, function.argtypes = result, arguments
+        rules, rule_flags = pointer(libc.acl_init(1)), pointer()
+        security, mode = pointer(libc.filesec_init()), ctypes.c_uint16(0o600)
+        try:
+            if (
+                libc.acl_get_flagset_np(rules, ctypes.byref(rule_flags))
+                or libc.acl_add_flag_np(rule_flags, _ACL_FLAG_NO_INHERIT)
+                or libc.filesec_set_property(security, _FILESEC_MODE, ctypes.byref(mode))
+                or libc.filesec_set_property(security, _FILESEC_ACL, ctypes.byref(rules))
+            ):
+                raise OSError(ctypes.get_errno(), "cannot limit who reads", str(path))
+            handle = libc.openx_np(os.fsencode(path), flags | os.O_CLOEXEC, security)
+            problem = ctypes.get_errno()
+        finally:
+            libc.filesec_free(security)
+            libc.acl_free(rules)
+        if handle >= 0:
+            return handle
+        # A disk without access control lists, such as exFAT, has no rules to leave out.
+        if problem not in (errno.EINVAL, errno.ENOTSUP):
+            raise OSError(problem, os.strerror(problem), str(path))
+    return os.open(path, flags, 0o600)
 
 
 def write_own_files(contents: dict[Path, str]) -> None:
