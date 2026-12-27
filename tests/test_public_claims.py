@@ -23,7 +23,7 @@ import typer.testing
 import yaml
 from test_independent_verifier import _plate, _repo
 
-from hyodo.cli.main import app
+from hyodo.cli.main import app, collect_dashboard_evidence
 from hyodo.host_adapters.codex_response import map_codex_permission_response
 from hyodo.independent_verifier import observe_candidate, verify_exact_candidate
 from hyodo.policy import PolicyDecision
@@ -54,8 +54,7 @@ RUN_BY = {
     "Forms that 4.24.3 blocked stay blocked.": "test_safety_two_level.py::"
     "test_nothing_blocked_before_is_weaker_now",
     "New forms of `rm` and `git push` warn.": "safe_exit_codes",
-    "`TRUNCATE TABLE` and `TRUNCATE ONLY` block in any case, and upper-case `TRUNCATE x` "
-    "blocks at the end of a statement.": "safe_exit_codes",
+    "`TRUNCATE TABLE` and `TRUNCATE ONLY` block, and so do some shorter forms.": "safe_exit_codes",
     "It also adds optional Eternity (Yeong) evidence beside the score, and artifact-bound results "
     "for the independent verifier.": "test_score_yeong_input.py::"
     "test_observed_evidence_is_reported_and_leaves_the_score_alone",
@@ -64,7 +63,7 @@ RUN_BY = {
     "`hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong) evidence beside "
     "the five-input score.": "test_score_yeong_input.py::"
     "test_observed_evidence_is_reported_and_leaves_the_score_alone",
-    "The score and its exit code do not change.": "test_score_yeong_input.py::"
+    "This evidence does not change the score or its exit code.": "test_score_yeong_input.py::"
     "test_unobserved_yeong_does_not_change_the_five_input_result",
     "If the evidence file is missing, unreadable, or about another commit, Eternity is "
     "`UNOBSERVED`.": "test_score_yeong_input.py::test_unreadable_or_foreign_evidence_is_unobserved",
@@ -418,6 +417,8 @@ def independent_verifier(tmp_path: Path) -> None:
     "For `rm` and `git push`, it blocks exactly what 4.24.3 blocked.",
     'Other forms that can be dangerous, such as `git push -f origin main` and `rm -rf "$HOME"`, '
     "are now a warning, and `--strict` exits 0.",
+    "The new findings also count in `hyodo score --from-check` and in the dashboard evidence.",
+    "The same files can therefore get a lower score and a higher risk.",
 )
 @claim(
     "docs/SAFE_RULES.md",
@@ -467,9 +468,26 @@ def safe_exit_codes(tmp_path: Path) -> None:
         ("truncate table x;", 1),
         ("truncate only x;", 1),
         ("TRUNCATE x;", 1),
+        ("TRUNCATE a.b CASCADE;", 1),
         ("truncate x;", 0),
+        ('TRUNCATE "x";', 0),
+        ("TRUNCATE \u00e9t\u00e9;", 0),
+        ("TRUNCATE x, y;", 0),
+        ("TRUNCATE /* c */ TABLE x;", 0),
     ):
         assert _hyodo("safe", "--strict", _write(tmp_path / "x.sql", text)).exit_code == code, text
+    seen = []
+    for text in ("select 1;", "TRUNCATE x;"):
+        root = tmp_path / f"score{len(seen)}"
+        _repo(root)
+        _write(root / "x.sql", text)
+        subprocess.run(["git", "-C", root, "add", "x.sql"], check=True)
+        others = ["-t", "0.9", "-b", "0.9", "-i", "0.9", "-c", "0.9"]
+        score = _hyodo("score", "--from-check", "--root", root, "--json", *others)
+        risk = collect_dashboard_evidence(root)["safety"]["risk_score"]
+        seen.append((json.loads(score.stdout)["derivation"]["goodness"]["value"], risk))
+    assert seen[0][0] > seen[1][0]
+    assert seen[0][1] < seen[1][1]
     closed = _write(tmp_path / "closed.sh", "x\n")
     closed.chmod(0)
     for mode in ([], ["--strict"]):
@@ -735,21 +753,19 @@ CODEX_BLOCK = "# hyodo:mcp:begin"
 )
 @claim(
     NOTES,
-    "`hyodo connect --write` and `hyodo mcp config --write` no longer replace an earlier backup.",
-    "If `.bak` exists with other content, the new backup is `.bak.1`, then `.bak.2`.",
+    "`hyodo connect --write` and `hyodo mcp config --write` now make a new backup each time "
+    "before they change an existing file.",
+    "An earlier backup is never replaced.",
+    "If `.bak` exists, the new backup is `.bak.1`, then `.bak.2`.",
     "Only the owner can read a new backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT, the system decides.",
-    "`hyodo connect --write` now also makes one before it changes a file that was edited after "
-    "HyoDo wrote it.",
 )
 @claim(
     "docs/ONBOARDING.md",
-    "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
-    "`.bak.1`, then `.bak.2`.",
-    "An existing file gets a `.bak` alongside it when `--write` changes it and it has no `hyodo` "
-    "entry yet.",
-    "A JSON `hyodo` entry that is not as HyoDo wrote it is replaced after such a backup.",
+    "An earlier backup is never replaced: if `.bak` exists, the new one is `.bak.1`, then "
+    "`.bak.2`.",
+    "Each time before `--write` changes an existing file, it makes a new `.bak` alongside it.",
+    "A JSON `hyodo` entry that was edited is replaced after such a backup.",
     "An edited entry in the `codex` file is refused instead.",
-    "While the entry is as HyoDo wrote it, a later write makes no backup.",
     "Running `--write` again with no other change makes no further edits.",
 )
 def mcp_config_backups(tmp_path: Path) -> None:
@@ -775,9 +791,11 @@ def mcp_config_backups(tmp_path: Path) -> None:
     written = path.read_text()
     assert _hyodo(*config, tmp_path).exit_code == 0
     assert (path.read_text(), backup.exists()) == (written, False)
-    _write(path, written.replace(str(tmp_path.resolve()), "/another/root"))
+    moved = written.replace(str(tmp_path.resolve()), "/another/root")
+    _write(path, moved)
     assert _hyodo(*config, tmp_path).exit_code == 0
-    assert not backup.exists()
+    assert (path.read_text(), backup.read_text()) == (written, moved)
+    backup.unlink()
     edited = written.replace('"command": "hyodo"', '"command": "/my/hyodo"')
     assert edited != written
     _write(path, edited)
@@ -788,24 +806,23 @@ def mcp_config_backups(tmp_path: Path) -> None:
     connect = ["connect", "claude-code", "--write", "--yes", "--root", tmp_path]
     for changed, command in ((path, [*config, tmp_path]), (hook, connect)):
         saved = _write(changed.with_name(changed.name + ".bak"), "an earlier backup")
-        for number, text in ((1, '{"n": 1}'), (2, '{"n": 2}'), (1, '{"n": 1}')):
+        for number, text in ((1, '{"n": 1}'), (2, '{"n": 2}'), (3, '{"n": 1}')):
             _write(changed, text)
             (tmp_path / ".hyodo/connect.json").unlink(missing_ok=True)
             assert _hyodo(*command).exit_code == 0
             assert saved.read_text() == "an earlier backup"
             made = saved.with_name(f"{saved.name}.{number}")
             assert (made.read_text(), made.stat().st_mode & 0o777) == (text, 0o600)
-        assert not saved.with_name(f"{saved.name}.3").exists()
+        assert not saved.with_name(f"{saved.name}.4").exists()
 
 
 @claim(
     "docs/CONNECT.md",
-    "Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak` "
-    "alongside it, also if only its line ends are different.",
+    "Each time before `--write` changes an existing file, it makes a new `.bak` alongside it.",
     "Only the owner can read the backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT, the system decides.",
-    "If it is not as HyoDo last wrote it, it is kept as a backup.",
-    "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
-    "`.bak.1`, then `.bak.2`.",
+    "The earlier file is kept as a backup.",
+    "An earlier backup is never replaced or used again: if `.bak` exists, the new one is `.bak.1`, "
+    "then `.bak.2`.",
     "Everything HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) "
     "keeps its value.",
     "If another hook is in the same group as the HyoDo hook, it stays there with its matcher, and "
@@ -1044,7 +1061,9 @@ def test_every_other_sentence_has_a_check() -> None:
     parts = [notes.split("## Intent")[1].split("This is a major release")[0]]
     parts += [part.split("\n### ")[0] for part in re.split(r"(?m)^- ", fixed)[1:]]
     found = {s for part in parts for s in re.split(r"(?<=[.]) (?=[A-Z`]|4\.24\.3 )", _flat(part))}
-    found = {s for s in found if not s.startswith(("4.24.3 ", "See the [rule list]"))}
+    found = {
+        s for s in found if not s.startswith(("4.24.3 ", "See the [rule list]", "The [rule list]"))
+    }
     assert found - set(RUN_BY) - NOT_RUN == set()
     assert set(RUN_BY) - found == set()
     for name in RUN_BY.values():

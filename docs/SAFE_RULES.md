@@ -52,8 +52,9 @@ What blocks (fails `--strict`):
 - `git reset --hard`.
 - `chmod 777` and `chmod -R 777`.
 - `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE` and
-  `TRUNCATE ONLY` in any case. Also `TRUNCATE x` in SQL upper case when the
-  statement ends there or goes on with `CASCADE`, `RESTART` or `CONTINUE`.
+  `TRUNCATE ONLY` in any case, with only white space between the two words. Also
+  `TRUNCATE x` in SQL upper case when the statement ends there or goes on with `CASCADE`,
+  `RESTART` or `CONTINUE`. Here `x` is one name that starts with an ASCII letter or `_`.
 
 What only warns (exit 0, shown and scored):
 
@@ -69,6 +70,8 @@ What has no finding:
 - `rm` with another option word before the path, as in `rm -r -f ~`, and relative paths
   such as `rm -rf ./build`.
 - A push with no force flag, `+refspec` or `--mirror`; prose and code that merely say "truncate".
+- Other short `TRUNCATE` statements: in lower case, with a quoted name, with a name that starts
+  with another character, or with a list of names.
 - Other spellings of the command itself, such as a quoted `"rm"`, an alias, a line
   continuation, or `git -C dir push`.
 

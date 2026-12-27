@@ -74,7 +74,9 @@ success.
 - `hyodo safe --strict` can now exit 1 on SQL that 4.24.3 did not report, such
   as `TRUNCATE TABLE users;`. For `rm` and `git push`, it blocks exactly what
   4.24.3 blocked. Other forms that can be dangerous, such as `git push -f origin
-  main` and `rm -rf "$HOME"`, are now a warning, and `--strict` exits 0.
+  main` and `rm -rf "$HOME"`, are now a warning, and `--strict` exits 0. The new
+  findings also count in `hyodo score --from-check` and in the dashboard
+  evidence. The same files can therefore get a lower score and a higher risk.
 - `hyodo connect` with a target, `hyodo mcp config` and `hyodo skills ingest`
   now exit 2 before they write anything if an existing JSON or TOML file that
   they would change cannot be read or parsed. A preview exits 2 too. If the
@@ -111,13 +113,13 @@ success.
   server that HyoDo did not write, or if the entry between the HyoDo markers was
   edited. 4.24.3 added a second server, which made the file invalid TOML, or
   replaced the edited entry without a backup.
-- `hyodo connect --write` and `hyodo mcp config --write` no longer replace an
-  earlier backup. If `.bak` exists with other content, the new backup is
+- `hyodo connect --write` and `hyodo mcp config --write` now make a new backup
+  each time before they change an existing file. 4.24.3 did not make one for a
+  file that it had written or recorded before, so later edits could be lost. An
+  earlier backup is never replaced. If `.bak` exists, the new backup is
   `.bak.1`, then `.bak.2`. 4.24.3 could replace `.bak`. Only the owner can read
   a new backup on macOS and Linux; on Windows, and on a disk without access
-  rules such as exFAT, the system decides. `hyodo connect --write` now also
-  makes one before it changes a file that was edited after HyoDo wrote it.
-  4.24.3 changed such a file without a copy.
+  rules such as exFAT, the system decides.
 - `hyodo connect claude-code` now keeps another hook that is in the same group
   as the HyoDo hook. The HyoDo hook then moves to its own group. 4.24.3 removed
   the other hook. All copies of the HyoDo hook are replaced by one. 4.24.3
@@ -146,8 +148,8 @@ success.
   fails `--strict`) and WARN (`medium`, exit 0). See the
   [rule list](docs/SAFE_RULES.md) (#739, #740).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
-  evidence beside the five-input score. The score and its exit code do not
-  change. If the evidence file is missing, unreadable, or about another commit,
+  evidence beside the five-input score. This evidence does not
+  change the score or its exit code. If the evidence file is missing, unreadable, or about another commit,
   Eternity is `UNOBSERVED`. HyoDo does not judge the age of the evidence, so check
   its time yourself. If one option is missing or the SHA is not a full commit or
   artifact SHA, the command exits 2 (#738).
