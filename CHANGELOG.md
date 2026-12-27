@@ -114,9 +114,10 @@ success.
 - `hyodo connect --write` and `hyodo mcp config --write` no longer replace an
   earlier backup. If `.bak` exists with other content, the new backup is
   `.bak.1`, then `.bak.2`. 4.24.3 could replace `.bak`. Only the owner can read
-  a new backup. `hyodo connect --write` now also makes one before it changes a
-  file that was edited after HyoDo wrote it. 4.24.3 changed such a file without
-  a copy.
+  a new backup on macOS and Linux; on Windows, and on a disk without access
+  rules such as exFAT, the system decides. `hyodo connect --write` now also
+  makes one before it changes a file that was edited after HyoDo wrote it.
+  4.24.3 changed such a file without a copy.
 - `hyodo connect claude-code` now keeps another hook that is in the same group
   as the HyoDo hook. The HyoDo hook then moves to its own group. 4.24.3 removed
   the other hook. All copies of the HyoDo hook are replaced by one. 4.24.3
@@ -142,7 +143,7 @@ success.
 ### Added
 
 - Two-level dangerous-command findings in `hyodo safe`: ALWAYS BLOCK (`high`,
-  fails `--strict`) and WARN (`medium`, exit 0). New forms of `rm` and `git push` warn. See the
+  fails `--strict`) and WARN (`medium`, exit 0). See the
   [rule list](docs/SAFE_RULES.md) (#739, #740).
 - `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
   evidence beside the five-input score. The score and its exit code do not
@@ -159,43 +160,24 @@ success.
 
 ### Fixed
 
-- `hyodo policy check --stdin --hook cursor --native-response --json` exits 0
-  whenever it writes a valid response. The inspected Cursor 3.32.25 code treats
-  exit 1 and exit 3 as a hook failure. Without `"failClosed": true`, a `DENY` or `ASK`
-  could therefore let the action run. This was read from the code, not observed
-  on a running host. 4.24.0 made the same correction for Codex (#747).
-- `hyodo policy check --shadow` no longer exits 2 when the input is missing,
-  unreadable, or invalid (#747). `hyodo event record --shadow` now does the same.
-- JSON that Python cannot parse no longer stops HyoDo with an uncaught error.
-  Before, a file or ledger with deep nesting, a very long integer or invalid
-  UTF-8 could stop `hyodo policy check`, `hyodo event` and other commands that
-  read local JSON. A host can read that exit 1 as a hook failure and run the
-  action. Local JSON readers now report such input.
-- A policy file or `.hyodo/config.toml` with invalid UTF-8 no longer stops
-  `hyodo policy check` and `hyodo event record` with an uncaught error. An invalid
-  policy is `UNOBSERVED`, and an invalid display config is ignored. Any other
-  unexpected error in these two commands now exits 2, or 0 with `--shadow`.
+Most fixes change a result, so the list above has them. These are the others:
+
+- The inspected Cursor 3.32.25 code treats exit 1 and exit 3 as a hook failure.
+  Without `"failClosed": true`, a `DENY` or `ASK` could therefore let the action
+  run. This was read from the code, not observed on a running host. It also
+  accepts `ask` in `preToolUse` but does not enforce it. Other Cursor versions
+  were not checked. See the
+  [verification receipt](docs/research/HOST_WRAPPER_CONTRACT_2026-12-14.md) (#747).
+- An invalid policy file is `UNOBSERVED` also if it is not UTF-8, and an invalid
+  display config is ignored. Any other unexpected error in `hyodo policy check`
+  and `hyodo event record` exits 2, or 0 with `--shadow`.
 - `hyodo connect pre-commit` follows the list indentation of the existing file.
-  4.24.3 wrote invalid YAML if the `repos` list was not indented by two spaces.
-- `hyodo connect pre-commit` and `hyodo mcp config codex` keep Windows line ends (CRLF).
-  4.24.3 changed them in the whole file.
+- `hyodo connect pre-commit` and `hyodo mcp config codex` keep Windows line ends
+  (CRLF). 4.24.3 changed them in the whole file.
 - A ledger whose last row has no newline stays readable after the next append.
-  Before, the event, orchestration observation, admission, access and eval
-  ledgers joined the two rows and damaged both.
-- A damaged line in the event ledger can no longer keep a run below `max_steps`.
-- A Codex native response cannot carry `updatedInput` with a denial (#747).
+  4.24.3 joined the two rows in some ledgers and damaged both.
 - The independent verifier does not run repository filter programs or the
   fsmonitor program when it observes a checkout (#747).
-- Codex and Cursor native responses in `--shadow` mode return a message without
-  a permission field and exit 0, including for input errors, a wrong
-  `HYODO_AUDIENCE` value and an unexpected HyoDo error. Outside
-  shadow mode, malformed or unsupported native events exit 2 with a reason on
-  stderr (#747).
-- An `ASK` decision becomes `deny` in Cursor `preToolUse` native responses,
-  because the inspected Cursor build accepts `ask` there but does not enforce
-  it. Other Cursor versions were not checked. See the
-  [verification receipt](docs/research/HOST_WRAPPER_CONTRACT_2026-12-14.md)
-  (#747).
 
 ### Evidence
 

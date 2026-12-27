@@ -39,6 +39,54 @@ NOT_RUN = {
     "Shadow mode never blocks, so do not use its exit code as a check.",
     "Move free text to another key.",
     "A `policy.decision` that is a list or an object also stopped 4.24.3.",
+    "HyoDo does not judge the age of the evidence, so check its time yourself.",
+    "The inspected Cursor 3.32.25 code treats exit 1 and exit 3 as a hook failure.",
+    'Without `"failClosed": true`, a `DENY` or `ASK` could therefore let the action run.',
+    "This was read from the code, not observed on a running host.",
+    "It also accepts `ask` in `preToolUse` but does not enforce it.",
+    "Other Cursor versions were not checked.",
+    "See the [verification receipt](docs/research/HOST_WRAPPER_CONTRACT_2026-12-14.md) (#747).",
+}
+#: Sentences outside the list of breaking changes, and the test that runs each one. A name
+#: without a file is a check in this file.
+RUN_BY = {
+    "This release adds coverage to `hyodo safe` for dangerous commands.": "safe_exit_codes",
+    "Forms that 4.24.3 blocked stay blocked.": "test_safety_two_level.py::"
+    "test_nothing_blocked_before_is_weaker_now",
+    "New forms of `rm` and `git push` warn.": "safe_exit_codes",
+    "`TRUNCATE TABLE` and `TRUNCATE ONLY` block in any case, and upper-case `TRUNCATE x` "
+    "blocks at the end of a statement.": "safe_exit_codes",
+    "It also adds optional Eternity (Yeong) evidence beside the score, and artifact-bound results "
+    "for the independent verifier.": "test_score_yeong_input.py::"
+    "test_observed_evidence_is_reported_and_leaves_the_score_alone",
+    "Two-level dangerous-command findings in `hyodo safe`: ALWAYS BLOCK (`high`, fails `--strict`) "
+    "and WARN (`medium`, exit 0).": "safe_exit_codes",
+    "`hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong) evidence beside "
+    "the five-input score.": "test_score_yeong_input.py::"
+    "test_observed_evidence_is_reported_and_leaves_the_score_alone",
+    "The score and its exit code do not change.": "test_score_yeong_input.py::"
+    "test_unobserved_yeong_does_not_change_the_five_input_result",
+    "If the evidence file is missing, unreadable, or about another commit, Eternity is "
+    "`UNOBSERVED`.": "test_score_yeong_input.py::test_unreadable_or_foreign_evidence_is_unobserved",
+    "If one option is missing or the SHA is not a full commit or artifact SHA, the command exits 2 "
+    "(#738).": "test_score_yeong_input.py::test_invalid_subject_sha_is_refused",
+    "Optional artifact-bound check results for the independent verifier.": "test_verification_observations.py::test_real_process_result_is_bound_and_read_only",
+    "A pass stays within `HOST_REPORTED` and does not prove that a check ran (#747).": "test_verification_observations.py::test_real_process_result_is_bound_and_read_only",
+    "The optional `mutation` extra now pins mutmut 3.10.0 instead of 3.8.1.": "other_fixes",
+    "An invalid policy file is `UNOBSERVED` also if it is not UTF-8, and an invalid display config "
+    "is ignored.": "test_damaged_local_files.py::"
+    "test_a_damaged_display_config_does_not_change_the_decision",
+    "Any other unexpected error in `hyodo policy check` and `hyodo event record` exits 2, or 0 with "
+    "`--shadow`.": "test_damaged_local_files.py::test_an_unexpected_error_in_a_hook_command_blocks",
+    "`hyodo connect pre-commit` follows the list indentation of the existing file.": "other_fixes",
+    "`hyodo connect pre-commit` and `hyodo mcp config codex` keep Windows line ends (CRLF).": ""
+    "other_fixes",
+    "A ledger whose last row has no newline stays readable after the next append.": ""
+    "test_json_input_failures.py::"
+    "test_an_unfinished_row_survives_the_next_append_in_each_ledger",
+    "The independent verifier does not run repository filter programs or the fsmonitor program "
+    "when it observes a checkout (#747).": "test_independent_verifier.py::"
+    "test_candidate_observation_never_runs_repository_fsmonitor",
 }
 
 
@@ -415,6 +463,13 @@ def safe_exit_codes(tmp_path: Path) -> None:
         assert levels == (["high"] if text in blocked else ["medium"] if text in warned else []), (
             text
         )
+    for text, code in (
+        ("truncate table x;", 1),
+        ("truncate only x;", 1),
+        ("TRUNCATE x;", 1),
+        ("truncate x;", 0),
+    ):
+        assert _hyodo("safe", "--strict", _write(tmp_path / "x.sql", text)).exit_code == code, text
     closed = _write(tmp_path / "closed.sh", "x\n")
     closed.chmod(0)
     for mode in ([], ["--strict"]):
@@ -682,7 +737,7 @@ CODEX_BLOCK = "# hyodo:mcp:begin"
     NOTES,
     "`hyodo connect --write` and `hyodo mcp config --write` no longer replace an earlier backup.",
     "If `.bak` exists with other content, the new backup is `.bak.1`, then `.bak.2`.",
-    "Only the owner can read a new backup.",
+    "Only the owner can read a new backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT, the system decides.",
     "`hyodo connect --write` now also makes one before it changes a file that was edited after "
     "HyoDo wrote it.",
 )
@@ -746,7 +801,8 @@ def mcp_config_backups(tmp_path: Path) -> None:
 @claim(
     "docs/CONNECT.md",
     "Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak` "
-    "alongside it, which only the owner can read.",
+    "alongside it, also if only its line ends are different.",
+    "Only the owner can read the backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT, the system decides.",
     "If it is not as HyoDo last wrote it, it is kept as a backup.",
     "An earlier backup is never replaced: if `.bak` exists with other content, the new one is "
     "`.bak.1`, then `.bak.2`.",
@@ -808,6 +864,12 @@ def connect_writes(tmp_path: Path) -> None:
     flow = ["connect", "github-actions", "--root", shared, "--write", "--yes"]
     path = shared / ".github/workflows/hyodo.yml"
     assert _hyodo(*flow).exit_code == 0
+    made = path.read_bytes()
+    _write(path, made.replace(b"\n", b"\r\n") + b"\r\n")
+    assert _hyodo(*flow).exit_code == 0
+    windows = path.with_name("hyodo.yml.bak")
+    assert windows.read_bytes() == made.replace(b"\n", b"\r\n") + b"\r\n"
+    windows.unlink()
     for number, name in enumerate(("hyodo.yml.bak", "hyodo.yml.bak.1")):
         _write(path, f"edit: {number}\n")
         assert _hyodo(*flow).exit_code == 0
@@ -848,8 +910,9 @@ def connect_writes(tmp_path: Path) -> None:
     "docs/INSPECT.md",
     "It writes only its two manifest files under `.hyodo/`, and each run writes them again in "
     "place, so their access rules stay.",
-    "It never reads them as input, also if they are inside the inspected directory, or if a disk "
-    "that ignores case shows them under a name in other case.",
+    "It never reads them as input, also if they are inside the inspected directory, or if the "
+    "disk has another name for them, in other case or another Unicode form.",
+    "A link is judged by the folder that it reaches, not by how its text names that folder.",
     "If `.hyodo` or one of the two is a symbolic link, or one of the two is not a regular file or "
     "has a second name (a hard link), nothing is written and the exit is 2.",
     "Two runs with the same options over an unchanged tree produce identical manifests except "
@@ -957,6 +1020,45 @@ def connect_status(tmp_path: Path) -> None:
     assert _hyodo(*status).exit_code == 2
 
 
+def other_fixes(tmp_path: Path) -> None:
+    assert '"mutmut==3.10.0"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    path = _write(
+        tmp_path / ".pre-commit-config.yaml", "repos:\n    - repo: local\n      hooks: []\n"
+    )
+    write = ["connect", "pre-commit", "--root", tmp_path, "--write", "--yes"]
+    assert _hyodo(*write).exit_code == 0
+    assert "\n    - repo: https://github.com/lofibrainwav/HyoDo\n" in path.read_text()
+    config = _write(tmp_path / "home/.codex/config.toml", b"# mine\r\n[a]\r\nb = 1\r\n")
+    codex = ["mcp", "config", "codex", "--root", tmp_path, "--write"]
+    for file, command in ((config, codex), (path, write)):
+        _write(file, file.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        assert _hyodo(*command, HOME=str(tmp_path / "home")).exit_code == 0
+        text = file.read_bytes()
+        assert text.count(b"\r\n") == text.count(b"\n") > 3
+
+
+def test_every_other_sentence_has_a_check() -> None:
+    notes = (ROOT / NOTES).read_text(encoding="utf-8")
+    log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## [5.0.0]")[1]
+    fixed = log.split("### Added")[1].split("### Evidence")[0]
+    parts = [notes.split("## Intent")[1].split("This is a major release")[0]]
+    parts += [part.split("\n### ")[0] for part in re.split(r"(?m)^- ", fixed)[1:]]
+    found = {s for part in parts for s in re.split(r"(?<=[.]) (?=[A-Z`]|4\.24\.3 )", _flat(part))}
+    found = {s for s in found if not s.startswith(("4.24.3 ", "See the [rule list]"))}
+    assert found - set(RUN_BY) - NOT_RUN == set()
+    assert set(RUN_BY) - found == set()
+    for name in RUN_BY.values():
+        file, _, test = name.rpartition("::")
+        text = (Path(__file__).with_name(file) if file else Path(__file__)).read_text(
+            encoding="utf-8"
+        )
+        assert f"\ndef {test}(" in text, name
+
+
+def test_the_other_fixes(tmp_path: Path) -> None:
+    other_fixes(tmp_path)
+
+
 @pytest.mark.parametrize(
     "check", list(dict.fromkeys(c for _, _, c in CLAIMS)), ids=lambda c: c.__name__
 )
@@ -993,4 +1095,4 @@ def test_every_breaking_change_has_a_check() -> None:
     found = {sentence for sentence in found if not sentence.startswith("4.24.3 ")}
     claimed = {s for doc, sentences, _ in CLAIMS if doc == NOTES for s in sentences}
     assert found - claimed - NOT_RUN == set()
-    assert (claimed | NOT_RUN) - found == set()
+    assert claimed - found == set()
