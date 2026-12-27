@@ -108,18 +108,22 @@ hyodo mcp config <host> [--root PATH] [--write] [--json]
 
 Default is print-only: shows the exact snippet and the target file path.
 `--write` merges it in key-level — every other server or key already in the
-file is preserved. A file HyoDo did not create itself gets a `.bak`
-alongside it on its first write; running `--write` again with no other
-change makes no further edits (idempotent).
+file is preserved. An existing file gets a `.bak` alongside it when `--write`
+changes it and it has no `hyodo` entry yet. A JSON `hyodo` entry that is not as
+HyoDo wrote it is replaced after such a backup. An edited entry in the `codex`
+file is refused instead. While the entry is as HyoDo wrote it, a later write makes
+no backup. Running `--write` again with no other change makes no further edits.
 
 VS Code and Cursor also get a documented one-click deep link
 (`vscode:mcp/install?...`, `cursor://anysphere.cursor-deeplink/mcp/install?...`)
 printed as text — generated from the documented URL scheme, never claimed
 tested against a live install.
 
-Exit codes: print-only is always 0 unless the host is unknown or `chatgpt`
-(2, `UNOBSERVED`). `--write`: 0 on success (including "already up to
-date"), 2 on an unknown/unobserved host or a write error.
+Exit codes: 0 on success (including "already up to date"), with or without
+`--write`. 2 for an unknown host, for `chatgpt` (`UNOBSERVED`), and when the
+existing file cannot be read, parsed or merged; nothing is written then. Print-only
+exits 2 in the same cases, because it shows the merged result. `--write` also exits
+2 on a write error.
 
 ## Connecting a second host
 

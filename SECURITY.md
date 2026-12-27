@@ -8,7 +8,8 @@ HyoDo is a developer workflow tool for AI-assisted code review. Security reports
 |---------|------|--------------|
 | Public product | `hyodo/`, root `pyproject.toml` | Yes — CI smoke + truth/goodness gates |
 
-The public install path is intentionally thin (`typer`, `rich`). Details:
+The public install path is intentionally thin: `jsonschema`, `referencing`, `typer`,
+`rich`, `PyYAML`, and `tomli` on Python 3.10. Details:
 [`docs/SECURITY_SURFACE.md`](docs/SECURITY_SURFACE.md).
 
 ## Supply chain / PyPI publish
@@ -109,8 +110,9 @@ request review.
 - `chmod 777`
 
 By default, `hyodo safe` prints findings and exits `0`. With
-`hyodo safe --strict`, a high-severity finding returns a non-zero exit code;
-the caller or CI decides whether that result blocks further action.
+`hyodo safe --strict`, a high-severity finding returns a non-zero exit code.
+In both modes, a missing target or a file that cannot be read exits `2`, because the
+scan is incomplete. The caller or CI decides whether that result blocks further action.
 
 ### HIGH Keywords (manual review recommended)
 

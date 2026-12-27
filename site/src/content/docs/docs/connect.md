@@ -41,7 +41,7 @@ by hand.
 ## What is never stored
 
 - Anything HyoDo does not own inside a target file — other hooks, other
-  pre-commit repos, other keys are left untouched.
+  pre-commit repos, other keys keep their value.
 - A silently-blocked decision: HyoDo's Claude Code `PreToolUse` hook uses
   only exit 0 or 2, so `ASK` and `UNOBSERVED` are enforced as a hard
   block the moment the hook is installed — a real behavior change, not a
@@ -60,6 +60,7 @@ by hand.
 | Dry run, or `<target>` preview (`claude-code`, `pre-commit`, `github-actions`) | 0 |
 | `cursor` or `codex` (nothing written, `status: unobserved`) | 2 |
 | `--write` succeeded (including "already up to date") | 0 |
+| An existing file cannot be read, parsed or extended, also in a preview (nothing written) | 2 |
 | Confirmation declined without `--yes` | 1 |
 | Unknown/unsupported target, or a write error | 2 |
 | `--status`: in sync | 0 |
