@@ -57,12 +57,12 @@ def test_rejects_execution_claim_on_admission_only():
     [
         ({"decision": []}, "invalid_field:decision"),
         ({"decision": {}}, "invalid_field:decision"),
-        ({"s_score": float("nan")}, "invalid_field:s_score"),
-        ({"s_score": float("inf")}, "invalid_field:s_score"),
-        ({"s_score": -float("inf")}, "invalid_field:s_score"),
+        ({"s_score": float("nan")}, "is not a JSON value"),
+        ({"s_score": float("inf")}, "is not a JSON value"),
+        ({"s_score": -float("inf")}, "is not a JSON value"),
         ({"execution_attempted": True}, "admission_cannot_claim_execution"),
         ({"execution_observed": True}, "admission_cannot_claim_execution"),
-        ({"observation_identity": {"nested": float("nan")}}, "invalid_json_observation"),
+        ({"observation_identity": {"nested": float("nan")}}, "is not a JSON value"),
     ],
 )
 def test_cli_rejects_bad_observation_without_writing(tmp_path: Path, override, reason):
@@ -76,6 +76,13 @@ def test_cli_rejects_bad_observation_without_writing(tmp_path: Path, override, r
     assert receipt["ok"] is False
     assert any(reason in item for item in receipt["reasons"])
     assert not (tmp_path / ".hyodo").exists()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_a_score_that_is_not_finite_is_an_invalid_field(value: float):
+    ok, reasons, _ = validate_admission_observation(payload(s_score=value))
+    assert ok is False
+    assert any("invalid_field:s_score" in item for item in reasons)
 
 
 def test_invalid_observation_preserves_existing_ledger(tmp_path: Path):

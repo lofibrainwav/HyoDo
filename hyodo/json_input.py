@@ -4,28 +4,57 @@
 limit is a plain ``ValueError`` and deep nesting is a ``RecursionError``. A reader
 that handles only the first stops with a traceback instead of reporting
 ``UNOBSERVED``.
+
+``json.loads`` also accepts what JSON does not have: ``NaN``, ``Infinity`` and a number
+that is too big for a float. Another reader stops at such a file, or reads another value,
+so it is refused here.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import stat
 from pathlib import Path
 from typing import Any
 
 
-def parse_json(data: str | bytes) -> Any:
+def _no_constant(name: str) -> Any:
+    raise json.JSONDecodeError(f"{name} is not a JSON value", "", 0)
+
+
+def _finite(text: str) -> float:
+    number = float(text)
+    if math.isinf(number):
+        raise json.JSONDecodeError("a number is too big", "", 0)
+    return number
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise json.JSONDecodeError("an object has the same key twice", "", 0)
+    return result
+
+
+def parse_json(data: str | bytes, *, unique_keys: bool = False) -> Any:
     """Parse *data*, raising only ``json.JSONDecodeError`` when it is unusable.
 
     An unpaired surrogate (JSON ``"\\ud800"``) is refused too: it parses, but no
-    digest or file can encode it, so it would fail at a later step.
+    digest or file can encode it, so it would fail at a later step. *unique_keys* also
+    refuses an object with the same key twice, for a file that will be written again.
     """
     try:
         # json.loads decodes bytes with "surrogatepass", so decode strictly first.
         text = data if isinstance(data, str) else data.decode(json.detect_encoding(data))
         # Standard input may carry undecodable bytes as raw surrogates.
         text.encode("utf-8")
-        value = json.loads(text)
+        value = json.loads(
+            text,
+            parse_constant=_no_constant,
+            parse_float=_finite,
+            object_pairs_hook=_unique if unique_keys else None,
+        )
         if "\\u" in text:
             json.dumps(value, ensure_ascii=False).encode("utf-8")
     except json.JSONDecodeError:
@@ -75,12 +104,25 @@ def read_existing_object(path: Path) -> dict[str, Any] | None:
     if text is None:
         return None
     try:
-        data = parse_json(text)
+        data = parse_json(text, unique_keys=True)
     except json.JSONDecodeError as exc:
         raise UnreadableConfigError(f"{path} exists but is not valid JSON ({exc.msg})") from exc
     if not isinstance(data, dict):
         raise UnreadableConfigError(f"{path} exists but is not a JSON object")
     return data
+
+
+def dump_object(path: Path, value: dict[str, Any]) -> str:
+    """Return *value* as the new text of *path*, after reading that text back."""
+    problem = f"{path} cannot be written as the same JSON"
+    try:
+        text = json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        same = parse_json(text, unique_keys=True) == value
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise UnreadableConfigError(f"{problem} ({exc})") from exc
+    if not same:
+        raise UnreadableConfigError(problem)
+    return text
 
 
 def row_separator(existing: bytes) -> str:

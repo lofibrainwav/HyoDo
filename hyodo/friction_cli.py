@@ -22,6 +22,7 @@ from hyodo.friction import (
     write_friction_export,
 )
 from hyodo.human_friction import score_file, weights_for_types
+from hyodo.json_input import parse_json
 
 app = typer.Typer(
     name="friction",
@@ -278,8 +279,8 @@ def _read_receipt(path: Path) -> object:
     candidates = [text, last_line]
     for candidate in candidates:
         try:
-            parsed = json.loads(candidate)
-        except (ValueError, RecursionError):
+            parsed = parse_json(candidate)
+        except ValueError:
             continue
         if isinstance(parsed, dict):
             return parsed
