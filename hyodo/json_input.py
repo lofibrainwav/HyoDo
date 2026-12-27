@@ -5,9 +5,9 @@ limit is a plain ``ValueError`` and deep nesting is a ``RecursionError``. A read
 that handles only the first stops with a traceback instead of reporting
 ``UNOBSERVED``.
 
-``json.loads`` also accepts what JSON does not have: ``NaN``, ``Infinity`` and a number
-that is too big for a float. Another reader stops at such a file, or reads another value,
-so it is refused here.
+``json.loads`` also accepts ``NaN`` and ``Infinity``, which JSON does not have, and turns
+a number that is too big for a float, which JSON allows, into ``Infinity``. The value would
+be lost, or another reader would stop at it, so both are refused here.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def _no_constant(name: str) -> Any:
 def _finite(text: str) -> float:
     number = float(text)
     if math.isinf(number):
-        raise json.JSONDecodeError("a number is too big", "", 0)
+        raise json.JSONDecodeError("a number is too big for a float", "", 0)
     return number
 
 
@@ -72,7 +72,7 @@ class UnreadableConfigError(OSError):
     """An existing file cannot be read, so it must not be treated as missing."""
 
 
-def read_existing_text(path: Path) -> str | None:
+def read_existing_text(path: Path, *, keep_line_ends: bool = False) -> str | None:
     """Return the text of *path*, or ``None`` only when there is no such file.
 
     A caller that plans to replace the file must be able to tell "missing" from
@@ -81,7 +81,8 @@ def read_existing_text(path: Path) -> str | None:
     try:
         if not stat.S_ISREG(path.stat().st_mode):  # reading a pipe would block forever
             raise UnreadableConfigError(f"{path} exists but is not a regular file")
-        return path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="" if keep_line_ends else None) as file:
+            return file.read()
     except UnreadableConfigError:
         raise
     except FileNotFoundError:
@@ -106,7 +107,9 @@ def read_existing_object(path: Path) -> dict[str, Any] | None:
     try:
         data = parse_json(text, unique_keys=True)
     except json.JSONDecodeError as exc:
-        raise UnreadableConfigError(f"{path} exists but is not valid JSON ({exc.msg})") from exc
+        raise UnreadableConfigError(
+            f"{path} exists but cannot be read as JSON ({exc.msg})"
+        ) from exc
     if not isinstance(data, dict):
         raise UnreadableConfigError(f"{path} exists but is not a JSON object")
     return data
