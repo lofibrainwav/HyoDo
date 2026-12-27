@@ -4671,10 +4671,9 @@ def mcp_config_cmd(
 
     No bearer token or secret ever appears here - the stdio adapter needs
     none. Default is print-only; ``--write`` merges the entry key-level into
-    the host's config file, preserving any other servers already there. A
-    file HyoDo did not create itself gets a ``.bak`` alongside it on its
-    first write; running ``--write`` twice with no other change makes no
-    further edits.
+    the host's config file, preserving any other servers already there. An
+    existing file gets a new ``.bak`` alongside it before each change; running
+    ``--write`` twice with no other change makes no further edits.
 
     Exit codes: print-only is 0 unless the host is unknown or ``chatgpt`` (2,
     UNOBSERVED - the remote connector is not live), or the host's config file
@@ -6310,8 +6309,8 @@ def connect(
 
     With no target: detect harnesses present in this checkout, write nothing.
     Default is dry run — prints the exact files a target would create or
-    modify. ``--write`` performs the writes; a file that is not as
-    HyoDo last wrote it gets a ``.bak`` alongside it first. Running
+    modify. ``--write`` performs the writes; an existing
+    file gets a new ``.bak`` alongside it before each change. Running
     ``--write`` twice with no other change edits only HyoDo's own record.
 
     Exit: dry run 0, except 2 for an unobserved target (``cursor``,

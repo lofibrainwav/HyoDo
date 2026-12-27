@@ -5,20 +5,23 @@ something: the access rules of a file, an earlier backup, or its line ends.
 
 - A file is written in place. Its owner, mode, access control list and extended
   attributes stay, because nothing takes its place.
-- A backup is always a new file. An earlier backup is never replaced. Only the owner can
+- Every change of an existing file makes a new backup first. No record says who wrote the
+  file, because such a record can be old or wrong. An earlier backup is never replaced or
+  used again: its content or its access rules can be different. Only the owner can
   read it: the access rules of the file can be stricter than its mode shows, and a copy
-  does not carry them all. The rules that a folder gives to each new file are taken away
-  before the first byte is written.
+  does not carry them all.
 - Text goes to disk with the line ends that it has.
 """
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import os
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -33,37 +36,57 @@ def write_text(path: Path, text: str) -> None:
 
 
 def back_up(path: Path) -> Path:
-    """Copy *path* to ``<name>.bak``, or to the first free ``<name>.bak.<n>``.
-
-    A backup that already holds the same bytes is used again.
-    """
+    """Copy *path* to ``<name>.bak``, or to the first free ``<name>.bak.<n>``."""
     data = path.read_bytes()
     for number in itertools.count():
         backup = path.with_name(f"{path.name}.bak" + (f".{number}" if number else ""))
         try:
-            handle = os.open(backup, _WRITE | os.O_CREAT | os.O_EXCL, 0o600)
+            _create_private(backup, data)
         except FileExistsError:
-            if _holds(backup, data):
-                return backup
             continue
-        try:
-            with os.fdopen(handle, "wb") as opened:
-                _remove_inherited_access(backup)
-                opened.write(data)
-        except OSError:
-            backup.unlink(missing_ok=True)
-            raise
         return backup
     raise AssertionError("itertools.count() does not end")
 
 
-def _remove_inherited_access(path: Path) -> None:
-    """Remove the access control list that macOS copies from the folder to a new file.
+def _create_private(path: Path, data: bytes) -> None:
+    """Create *path*, which only the owner can read, or raise ``FileExistsError``.
 
-    Python cannot do this itself. On Linux the mode 0600 already limits such a list.
+    On macOS a new file takes access rules from its folder, and who opens it before they are
+    removed can still read it afterwards. So the file is made in a private folder that has no
+    such rules, and gets its name when it is complete. On Linux the mode is enough.
     """
     if sys.platform != "darwin":
+        _create(path, data)
         return
+    folder = Path(tempfile.mkdtemp(prefix=f".{path.name}.", dir=path.parent))
+    complete = folder / "copy"
+    try:
+        if _remove_access_list(folder):
+            _create(complete, data)
+            os.link(complete, path)
+        else:
+            _create(path, data)
+    finally:
+        with contextlib.suppress(OSError):
+            complete.unlink(missing_ok=True)
+            folder.rmdir()
+
+
+def _create(path: Path, data: bytes) -> None:
+    handle = os.open(path, _WRITE | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(handle, "wb") as opened:
+            opened.write(data)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _remove_access_list(path: Path) -> bool:
+    """Remove the access control list of *path*. False: the disk has none, such as exFAT.
+
+    Python cannot do this itself.
+    """
     done = subprocess.run(
         ["/bin/chmod", "-N", os.path.abspath(path)],
         capture_output=True,
@@ -71,16 +94,11 @@ def _remove_inherited_access(path: Path) -> None:
         check=False,
         env={"LC_ALL": "C"},
     )
-    # A disk without access control lists, such as exFAT, has nothing to remove.
-    if done.returncode != 0 and "Operation not supported" not in done.stderr:
-        raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
-
-
-def _holds(path: Path, data: bytes) -> bool:
-    try:
-        return stat.S_ISREG(path.lstat().st_mode) and path.read_bytes() == data
-    except OSError:
+    if done.returncode == 0:
+        return True
+    if "Operation not supported" in done.stderr:
         return False
+    raise OSError(f"cannot limit who reads {path}: {done.stderr.strip()}")
 
 
 def write_own_files(contents: dict[Path, str]) -> None:

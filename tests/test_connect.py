@@ -1200,3 +1200,32 @@ def test_a_rev_that_is_not_a_plain_version_is_refused(rev: str) -> None:
     text += "  - repo: local\n    hooks:\n      - id: a\n        name: *v\n"
     with pytest.raises(ValueError, match="markers"):
         connect_mod.build_precommit_config(text)
+
+
+@pytest.mark.parametrize("change", ["no backup", "odd backup", "adopted", "same backup"])
+def test_a_record_never_decides_whether_a_backup_is_made(tmp_path: Path, change: str) -> None:
+    """The record can be of an earlier version, incomplete, or of a file HyoDo only found."""
+    write = ["connect", "claude-code", "--write", "--yes", "--root", str(tmp_path)]
+    assert runner.invoke(app, write).exit_code == 0
+    path, record = tmp_path / ".claude/settings.json", tmp_path / ".hyodo/connect.json"
+    before = path.read_bytes()
+    state = json.loads(record.read_text())
+    for entry in state["targets"]["claude-code"]["files"]:
+        if change == "no backup":
+            del entry["backup"]
+        elif change == "odd backup":
+            entry["backup"] = [1]
+    record.write_text(json.dumps(state))
+    if change == "adopted":
+        record.unlink()
+        assert runner.invoke(app, write).exit_code == 0
+        assert not path.with_name("settings.json.bak").exists()
+    if change == "same backup":
+        path.with_name("settings.json.bak").write_bytes(before)
+        path.with_name("settings.json.bak").chmod(0o644)
+    result = runner.invoke(app, [*write, "--shadow"])
+    assert result.exit_code == 0, result.output
+    name = "settings.json.bak" + (".1" if change == "same backup" else "")
+    made = path.with_name(name)
+    assert (made.read_bytes(), made.stat().st_mode & 0o777) == (before, 0o600)
+    assert json.loads(record.read_text())["targets"]["claude-code"]["shadow"] is True

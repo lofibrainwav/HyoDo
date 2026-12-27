@@ -719,16 +719,6 @@ def _text_digest(text: str) -> str | None:
     return content_digest(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
-def _written_digests(state: dict[str, Any]) -> dict[str, str | None]:
-    """The digest of the exact text of each file as HyoDo last wrote it.
-
-    ``digest`` ignores line ends, so ``--status`` does not report them as drift. Records of
-    4.24.3 have only that one, and it is exact for them: 4.24.3 wrote ``\\n``.
-    """
-    files = [file for target in state.get("targets", {}).values() for file in target["files"]]
-    return {file["path"]: file.get("written_digest", file["digest"]) for file in files}
-
-
 def _tracked_paths(state: dict[str, Any]) -> set[str]:
     tracked: set[str] = set()
     for target_state in state.get("targets", {}).values():
@@ -749,25 +739,21 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
     if plan.status in ("unobserved", "unknown"):
         return plan
 
-    written_before = _written_digests(state)
     written_files: list[dict[str, Any]] = []
+    backups: dict[str, str] = {}
     for planned in plan.files:
         full = root / planned.path
         if planned.will_change:
             backup_rel: str | None = None
-            # A copy is needed unless the file is still as HyoDo wrote it.
-            current = read_existing_text(full, keep_line_ends=True)
-            if current is not None and content_digest(current) != written_before.get(
-                str(planned.path)
-            ):
+            if planned.existed_before:
                 backup_rel = str(planned.path.with_name(back_up(full).name))
+                backups[str(planned.path)] = backup_rel
             full.parent.mkdir(parents=True, exist_ok=True)
             write_text(full, planned.content)
             written_files.append(
                 {
                     "path": str(planned.path),
                     "digest": _text_digest(planned.content),
-                    "written_digest": content_digest(planned.content),
                     "backup": backup_rel,
                 }
             )
@@ -788,7 +774,6 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
                 or {
                     "path": str(planned.path),
                     "digest": _text_digest(planned.content),
-                    "written_digest": None,  # HyoDo did not write this file
                     "backup": None,
                 }
             )
@@ -799,7 +784,6 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
         "files": written_files,
     }
     if plan.status == "would_write":
-        backups = {entry["path"]: entry["backup"] for entry in written_files if entry["backup"]}
         written = [str(file.path) for file in plan.files if file.will_change]
         return replace(
             plan,

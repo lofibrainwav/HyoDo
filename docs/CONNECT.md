@@ -88,14 +88,13 @@ The adapter boundary is documented in [`HOST_ADAPTERS.md`](./HOST_ADAPTERS.md).
 Fixture tests prove `hyodo_adapter = BUILT`; they do not promote
 `live_canary = UNOBSERVED` to `OBSERVED`.
 
-Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak`
-alongside it, also if only its line ends are different. Only the owner can read the
-backup on macOS and Linux; on Windows, and on a disk without access rules such as exFAT,
-the system decides. An earlier backup is never replaced: if `.bak` exists with other
-content, the new one is `.bak.1`, then `.bak.2`. Everything HyoDo does not own in that
-file (other hooks, other pre-commit repos, other keys) keeps its value. If another hook
-is in the same group as the HyoDo hook, it stays there with its matcher, and the HyoDo
-hook moves to its own group.
+Each time before `--write` changes an existing file, it makes a new `.bak` alongside it.
+Only the owner can read the backup on macOS and Linux; on Windows, and on a disk without
+access rules such as exFAT, the system decides. An earlier backup is never replaced or
+used again: if `.bak` exists, the new one is `.bak.1`, then `.bak.2`. Everything HyoDo
+does not own in that file (other hooks, other pre-commit repos, other keys) keeps its
+value. If another hook is in the same group as the HyoDo hook, it stays there with its
+matcher, and the HyoDo hook moves to its own group.
 
 The HyoDo hook is recognized by its exact command. Every copy of it is replaced by one
 new hook for all tools, so a changed matcher or timeout is lost. If the command has other
@@ -226,13 +225,12 @@ its indent and the plain version in `rev` can differ. The `rev` line itself is
 rewritten: a comment on it is removed.
 
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
-replaced. If it is not as HyoDo last wrote it, it is kept as a backup. `connect cursor`
-and `connect codex` write nothing and exit 2 (`status: unobserved`), with or without
-`--write`. `connect <target> --write`: 0 on success (including "already up to date"), 1
-if a per-target confirmation was declined without `--yes`, 2 on an unknown/unsupported
-target or a write error. `connect --status`: 0 in sync, 2 when a written file has
-drifted from its recorded digest or `.hyodo/connect.json` itself cannot be read
-(`UNOBSERVED`).
+replaced. The earlier file is kept as a backup. `connect cursor` and `connect codex`
+write nothing and exit 2 (`status: unobserved`), with or without `--write`. `connect
+<target> --write`: 0 on success (including "already up to date"), 1 if a per-target
+confirmation was declined without `--yes`, 2 on an unknown/unsupported target or a write
+error. `connect --status`: 0 in sync, 2 when a written file has drifted from its
+recorded digest or `.hyodo/connect.json` itself cannot be read (`UNOBSERVED`).
 
 State lives at `.hyodo/connect.json` (schema `hyodo.connect/v1`): which
 targets were written, when, shadow or enforced, and the digest of every file

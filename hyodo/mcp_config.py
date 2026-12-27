@@ -23,10 +23,9 @@ Hosts and files:
 install — the same caution ``hyodo connect`` applies to the cursor/codex hook
 contracts. JSON files are merged key-level (existing servers/keys preserved);
 the TOML file is merged with a marked block, the same technique
-``hyodo/connect.py`` uses for ``.pre-commit-config.yaml``. A file HyoDo did
-not create itself gets a ``.bak`` alongside it on its first write; while the
-``hyodo`` entry is as HyoDo wrote it, later writes update it in place without
-another backup (idempotent). An entry that someone edited is backed up first.
+``hyodo/connect.py`` uses for ``.pre-commit-config.yaml``. An existing
+file gets a new ``.bak`` alongside it before each change. A write that would
+change nothing does not touch the file (idempotent).
 """
 
 from __future__ import annotations
@@ -210,18 +209,6 @@ def host_target(
 # --------------------------------------------------------------------------
 
 
-def _json_already_owned(existing: dict[str, Any] | None, key_path: tuple[str, str]) -> bool:
-    if not isinstance(existing, dict):
-        return False
-    section = existing.get(key_path[0])
-    entry = section.get(key_path[1]) if isinstance(section, dict) else None
-    args = entry.get("args") if isinstance(entry, dict) else None
-    if not isinstance(args, list) or not args or not isinstance(args[-1], str):
-        return False
-    root = Path(args[-1])
-    return entry in (build_server_entry(root), build_vscode_server_entry(root))
-
-
 def build_json_config(
     existing: dict[str, Any] | None, key_path: tuple[str, str], entry: dict[str, Any]
 ) -> dict[str, Any]:
@@ -297,10 +284,6 @@ def build_codex_config(existing_text: str | None, root: Path) -> str:
     return existing_text + separator + block
 
 
-def _toml_already_owned(existing_text: str | None) -> bool:
-    return existing_text is not None and _TOML_MARKER_BEGIN in existing_text
-
-
 # --------------------------------------------------------------------------
 # Planning — dry run and --write share this.
 # --------------------------------------------------------------------------
@@ -317,7 +300,6 @@ class HostPlan:
     content: str = ""
     existed_before: bool = False
     will_change: bool = False
-    needs_backup: bool = False
     backup: Path | None = None  # where the earlier file was copied to
     verified: bool = True
     deep_links: dict[str, str] = field(default_factory=dict)
@@ -345,13 +327,11 @@ def plan_host(
         existing = read_existing_object(target.path)
         current_text = read_existing_text(target.path)
         require_type(target.path, existing, target.key_path[0], dict)
-        already_owned = _json_already_owned(existing, target.key_path)
         entry = build_vscode_server_entry(root) if host == "vscode" else build_server_entry(root)
         new_config = build_json_config(existing, target.key_path, entry)
         content = dump_object(target.path, new_config)
     else:  # toml (codex)
         current_text = read_existing_text(target.path, keep_line_ends=True)
-        already_owned = _toml_already_owned(current_text)
         # Check the old text and the result: a server table that already exists
         # without the markers would make the merged file invalid.
         problem = "is not valid TOML"
@@ -367,7 +347,6 @@ def plan_host(
 
     existed_before = current_text is not None
     will_change = current_text != content
-    needs_backup = existed_before and not already_owned
     status = "would_write" if will_change else "up_to_date"
     message = (
         (
@@ -386,7 +365,6 @@ def plan_host(
         content=content,
         existed_before=existed_before,
         will_change=will_change,
-        needs_backup=needs_backup,
         verified=target.verified,
         deep_links=deep_links,
     )
@@ -400,14 +378,14 @@ def write_host(
     home: Path | None = None,
     appdata: str | None = None,
 ) -> HostPlan:
-    """Write *host*'s config file (idempotent, ``.bak`` on first foreign write)."""
+    """Write *host*'s config file (idempotent, with a new backup before each change)."""
     plan = plan_host(host, root, platform=platform, home=home, appdata=appdata)
     if plan.status in ("unobserved", "unknown") or plan.path is None:
         return plan
     if not plan.will_change:
         return plan
     full = plan.path
-    if plan.needs_backup:
+    if plan.existed_before:
         plan = replace(plan, backup=back_up(full))
     full.parent.mkdir(parents=True, exist_ok=True)
     write_text(full, plan.content)

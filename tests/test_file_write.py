@@ -25,9 +25,9 @@ def test_a_backup_never_replaces_another_file(tmp_path: Path) -> None:
     made = back_up(path)
     assert (made.name, made.read_text(), kept.read_text()) == ("a.json.bak.2", "one", "one")
     assert made.stat().st_mode & 0o777 == 0o600
-    assert back_up(path) == made
-    path.write_text("two")
-    assert back_up(path).name == "a.json.bak.3"
+    made.chmod(0o644)  # a backup with the same bytes can have other access rules
+    again = back_up(path)
+    assert (again.name, again.stat().st_mode & 0o777) == ("a.json.bak.3", 0o600)
     assert made.read_text() == "one"
 
 
@@ -96,16 +96,18 @@ def test_a_backup_takes_no_access_from_its_folder(tmp_path: Path) -> None:
     assert "inherited allow read" in rules(path)
     made = back_up(path)
     assert "allow" not in rules(made)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.json", "a.json.bak"]
     assert made.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
 def test_no_backup_stays_if_its_access_cannot_be_limited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(path: Path) -> None:
         raise OSError("no")
 
-    monkeypatch.setattr(file_write, "_remove_inherited_access", fail)
+    monkeypatch.setattr(file_write, "_remove_access_list", fail)
     path = tmp_path / "a.json"
     path.write_text("a")
     with pytest.raises(OSError, match="no"):
