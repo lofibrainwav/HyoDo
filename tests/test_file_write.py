@@ -18,10 +18,10 @@ def test_a_backup_never_replaces_another_file(tmp_path: Path) -> None:
     (tmp_path / "a.json.bak").symlink_to(kept)
     (tmp_path / "a.json.bak.1").mkdir()
     path.write_text("one")
-    path.chmod(0o640)
+    path.chmod(0o644)
     made = back_up(path)
     assert (made.name, made.read_text(), kept.read_text()) == ("a.json.bak.2", "one", "one")
-    assert made.stat().st_mode & 0o777 == 0o640
+    assert made.stat().st_mode & 0o777 == 0o600
     assert back_up(path) == made
     path.write_text("two")
     assert back_up(path).name == "a.json.bak.3"

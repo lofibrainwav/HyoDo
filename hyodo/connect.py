@@ -130,7 +130,7 @@ def _claude_code_hook_command(prefix: str, *, shadow: bool, extra: str = "") -> 
     return command
 
 
-def _owned_hooks(entry: Any, owned_prefix: str) -> Iterator[dict[str, Any]]:
+def _hooks_with(entry: Any, owned_prefix: str) -> Iterator[dict[str, Any]]:
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
         return
     for item in entry["hooks"]:
@@ -147,27 +147,44 @@ def _merge_hook_list(
     hook: dict[str, Any] = {"type": "command", "command": command}
     if fail_closed:
         hook["onFailure"] = HOOK_ON_FAILURE_BLOCK
+    # Only the exact command that HyoDo writes or wrote is its own.
+    # With other options somebody wrote it for a reason that HyoDo cannot know: to replace
+    # it loses that, and to leave it can block in shadow mode.
+    plain = command.removesuffix(" --shadow")
+    # The first version of connect also wrote `--root .` before the last option.
+    own = {
+        f"{text}{end}" for text in (plain, f"{owned_prefix} --root .") for end in ("", " --shadow")
+    }
     # The owned hook is rebuilt whole, so re-running connect upgrades a legacy
-    # hook that lacks onFailure and a switch to shadow mode drops it. Other hooks in
-    # the same group stay there, with the group's own matcher.
+    # hook that lacks onFailure and a switch to shadow mode drops it. Every copy of it goes,
+    # and other hooks stay in their group, with the group's own matcher.
     owned_entry = {"matcher": "*", "hooks": [hook]}
-    for index, entry in enumerate(entries):
-        owned = [id(item) for item in _owned_hooks(entry, owned_prefix)]
-        if owned:
-            others = [item for item in entry["hooks"] if id(item) not in owned]
-            kept = [{**entry, "hooks": others}] if others else []
-            entries[index : index + 1] = [*kept, owned_entry]
-            return entries
-    entries.append(owned_entry)
-    return entries
+    merged: list[Any] = []
+    place: int | None = None
+    for entry in entries:
+        owned = list(_hooks_with(entry, owned_prefix))
+        changed = next((item["command"] for item in owned if item["command"] not in own), None)
+        if changed is not None:
+            raise ValueError(f"it has a HyoDo hook with other options: {changed}")
+        if not owned:
+            merged.append(entry)
+            continue
+        others = [item for item in entry["hooks"] if not any(item is mine for mine in owned)]
+        if others:
+            merged.append({**entry, "hooks": others})
+        if place is None:
+            place = len(merged)
+    merged.insert(len(merged) if place is None else place, owned_entry)
+    return merged
 
 
 def build_claude_code_settings(existing: dict[str, Any] | None, *, shadow: bool) -> dict[str, Any]:
     """Return the full ``.claude/settings.json`` content, merged key-level.
 
     Only ``hooks.PreToolUse``/``hooks.PostToolUse`` entries whose command
-    HyoDo owns (recognized by prefix) are touched; every other key and every
-    other hook entry in the file is passed through unchanged.
+    HyoDo wrote are touched; every other key and every other hook entry in the
+    file is passed through unchanged. Raises ``ValueError`` for a HyoDo hook whose
+    command has other options.
 
     In enforce mode the HyoDo PreToolUse hook carries ``"onFailure": "block"``
     so a hook that fails to run blocks the tool call instead of letting it
@@ -361,6 +378,14 @@ def _precommit_owned_span(text: str) -> tuple[int, int]:
     return start, end
 
 
+def _indented(block: str, indent: str) -> str:
+    """Return the owned *block* with its entry moved to *indent*, and nothing else changed."""
+    match = _PRECOMMIT_OWNED.match(block)
+    old = match["indent"] if match is not None else ""
+    begin, *entry, end = block.splitlines(keepends=True)
+    return "".join([begin, *(indent + line.removeprefix(old) for line in entry), end])
+
+
 def _without(outline: _PrecommitOutline, start: int, end: int) -> tuple[Any, ...]:
     """Return what the config says apart from the entries that start in this span."""
     keys = outline.keys
@@ -398,8 +423,14 @@ def _extend_precommit_config(existing_text: str) -> str:
             before = _precommit_outline(existing_text)
         except ValueError:
             # 4.24.3 always wrote two spaces, which is not valid YAML beside entries with
-            # another indent. The rest of the file is valid, so the block is what to fix.
-            pass
+            # another indent. If the same block is valid with that indent, only this was wrong.
+            _precommit_outline(
+                existing_text[:start]
+                + _indented(
+                    existing_text[start:end], "  " if outline.indent is None else outline.indent
+                )
+                + existing_text[end:]
+            )
         else:
             if _without(before, start, end) != said or len(before.repos) != len(outline.repos) + 1:
                 raise ValueError("its HyoDo markers are not around one entry of the repos list")
@@ -567,7 +598,12 @@ def plan_target(name: str, root: Path, *, shadow: bool) -> TargetPlan:
         hooks = require_type(root / path, existing, "hooks", dict)
         for hook_event in ("PreToolUse", "PostToolUse"):
             require_type(root / path, hooks, hook_event, list)
-        new_settings = build_claude_code_settings(existing, shadow=shadow)
+        try:
+            new_settings = build_claude_code_settings(existing, shadow=shadow)
+        except ValueError as exc:
+            raise UnreadableConfigError(
+                f"{root / path} cannot be merged: {exc}. Change or remove that hook by hand"
+            ) from exc
         content = dump_object(root / path, new_settings)
         # A missing policy.toml is what made shadow mode (and every hook) fail
         # closed with nothing to evaluate against -- bootstrap a permissive
@@ -683,6 +719,12 @@ def _text_digest(text: str) -> str | None:
     return content_digest(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def _recorded_digests(state: dict[str, Any]) -> dict[str, str]:
+    """The digest of each file as HyoDo last wrote it."""
+    files = [file for target in state.get("targets", {}).values() for file in target["files"]]
+    return {file["path"]: file["digest"] for file in files}
+
+
 def _tracked_paths(state: dict[str, Any]) -> set[str]:
     tracked: set[str] = set()
     for target_state in state.get("targets", {}).values():
@@ -703,13 +745,15 @@ def write_target(name: str, root: Path, *, shadow: bool, state: dict[str, Any]) 
     if plan.status in ("unobserved", "unknown"):
         return plan
 
-    tracked = _tracked_paths(state)
+    recorded = _recorded_digests(state)
     written_files: list[dict[str, Any]] = []
     for planned in plan.files:
         full = root / planned.path
         if planned.will_change:
             backup_rel: str | None = None
-            if planned.existed_before and str(planned.path) not in tracked:
+            # A copy is needed unless the file is still as HyoDo wrote it.
+            current = read_existing_text(full)
+            if current is not None and _text_digest(current) != recorded.get(str(planned.path)):
                 backup_rel = str(planned.path.with_name(back_up(full).name))
             full.parent.mkdir(parents=True, exist_ok=True)
             write_text(full, planned.content)
@@ -786,7 +830,7 @@ def check_claude_hook_shape(root: Path) -> list[str]:
     if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse"), list):
         return []
     for entry in hooks["PreToolUse"]:
-        for hook in _owned_hooks(entry, HOOK_PRE_COMMAND_PREFIX):
+        for hook in _hooks_with(entry, HOOK_PRE_COMMAND_PREFIX):
             if "--shadow" in hook["command"].split():
                 continue
             if hook.get("onFailure") != HOOK_ON_FAILURE_BLOCK:

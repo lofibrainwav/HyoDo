@@ -6310,8 +6310,8 @@ def connect(
 
     With no target: detect harnesses present in this checkout, write nothing.
     Default is dry run — prints the exact files a target would create or
-    modify. ``--write`` performs the writes; a file `connect` did not create
-    itself gets a ``.bak`` alongside it on its first write. Running
+    modify. ``--write`` performs the writes; a file that is not as
+    HyoDo last wrote it gets a ``.bak`` alongside it first. Running
     ``--write`` twice with no other change edits only HyoDo's own record.
 
     Exit: dry run 0, except 2 for an unobserved target (``cursor``,

@@ -88,17 +88,24 @@ The adapter boundary is documented in [`HOST_ADAPTERS.md`](./HOST_ADAPTERS.md).
 Fixture tests prove `hyodo_adapter = BUILT`; they do not promote
 `live_canary = UNOBSERVED` to `OBSERVED`.
 
-Every file HyoDo did not create itself gets a `.bak` alongside it on its first
-write. An earlier backup is never replaced: if `.bak` exists with other content, the
-new one is `.bak.1`, then `.bak.2`. Everything HyoDo does not own in that file (other
-hooks, other pre-commit repos, other keys) keeps its value. If another hook is in the
-same group as the HyoDo hook, it stays there with its matcher, and the HyoDo hook moves
-to its own group. The HyoDo hook itself is written new, so changes to it are lost. In a JSON file the keys are sorted
-and the layout is new. Running `--write` twice with no other change makes no
-further edits to these files; only the `written_at` time in `.hyodo/connect.json`
-changes. A `.hyodo/policy.toml` that already
-exists — written by HyoDo before or authored by the operator — is never
-overwritten; `connect` only creates one when the file is absent.
+Before `--write` changes a file that is not as HyoDo last wrote it, it makes a `.bak`
+alongside it, which only the owner can read. An earlier backup is never replaced: if
+`.bak` exists with other content, the new one is `.bak.1`, then `.bak.2`. Everything
+HyoDo does not own in that file (other hooks, other pre-commit repos, other keys) keeps
+its value. If another hook is in the same group as the HyoDo hook, it stays there with
+its matcher, and the HyoDo hook moves to its own group.
+
+The HyoDo hook is recognized by its exact command. Every copy of it is replaced by one
+new hook for all tools, so a changed matcher or timeout is lost. If the command has other
+options, such as `--root /other`, HyoDo did not write it: `connect claude-code` exits 2
+and changes nothing. A command that starts in another way, such as a full path or a
+wrapper, counts as another hook. It stays, and also blocks in shadow mode if it did before.
+
+In a JSON file the keys are sorted and the layout is new. Running `--write` twice with
+no other change makes no further edits to these files; only the `written_at` time in
+`.hyodo/connect.json` changes. A `.hyodo/policy.toml` that already exists — written by
+HyoDo before or authored by the operator — is never overwritten; `connect` only creates
+one when the file is absent.
 
 The `pre-commit` and `github-actions` targets always enforce (`--shadow` has
 no effect on them); only the Claude Code `PreToolUse` gate has a shadow mode.
@@ -218,13 +225,13 @@ its indent and the plain version in `rev` can differ. The `rev` line itself is
 rewritten: a comment on it is removed.
 
 `.github/workflows/hyodo.yml` is not merged: an existing file with that name is
-replaced and kept as a backup. `connect cursor` and `connect codex`
-write nothing and exit 2 (`status: unobserved`), with or without `--write`.
-`connect <target> --write`: 0 on success (including "already up to date"), 1
-if a per-target confirmation was declined without `--yes`, 2 on an
-unknown/unsupported target or a write error. `connect --status`: 0 in
-sync, 2 when a written file has drifted from its recorded digest or
-`.hyodo/connect.json` itself cannot be read (`UNOBSERVED`).
+replaced. If it is not as HyoDo last wrote it, it is kept as a backup. `connect cursor`
+and `connect codex` write nothing and exit 2 (`status: unobserved`), with or without
+`--write`. `connect <target> --write`: 0 on success (including "already up to date"), 1
+if a per-target confirmation was declined without `--yes`, 2 on an unknown/unsupported
+target or a write error. `connect --status`: 0 in sync, 2 when a written file has
+drifted from its recorded digest or `.hyodo/connect.json` itself cannot be read
+(`UNOBSERVED`).
 
 State lives at `.hyodo/connect.json` (schema `hyodo.connect/v1`): which
 targets were written, when, shadow or enforced, and the digest of every file
