@@ -52,7 +52,6 @@ FORBIDDEN_COMPONENTS = {
     "pyright",
     "build",
     "twine",
-    "pyyaml",
     "fastapi",
     "httpx",
 }

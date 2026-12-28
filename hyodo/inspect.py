@@ -19,12 +19,17 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
+import stat
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from hyodo.events import content_digest
+from hyodo.file_write import write_own_files
+from hyodo.json_input import parse_json
 from hyodo.safety import _SKIPPED_DIR_NAMES, scan_text
 
 FOLDER_MANIFEST_SCHEMA = "hyodo.folder-manifest/v1"
@@ -66,33 +71,59 @@ def _is_ignored(rel_posix: str, name: str, patterns: list[str]) -> str | None:
     return None
 
 
-def _walk_files(root: Path) -> list[Path]:
-    """List regular files and readable-once symlinks under *root*, skipping build caches.
+def _walk_files(root: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """List every entry under *root* that is not a directory, skipping build caches.
 
     `_SKIPPED_DIR_NAMES` directories (and anything under `.git*`) are never
     walked at all, matching `hyodo/safety.py`'s corpus rule. Directory
     symlinks are surfaced by the caller as `unreadable`/`symlink_dir_skipped`
-    rather than recursed into (no directory symlink recursion).
+    rather than recursed into (no directory symlink recursion). The second list
+    holds each directory that could not be listed, with the reason: what it
+    contains is unknown, so it must not look like an empty directory.
     """
     results: list[Path] = []
-
-    def _walk(dir_path: Path) -> None:
+    unlisted: list[tuple[Path, str]] = []
+    pending = [root]
+    while pending:
+        dir_path = pending.pop()
         try:
-            entries = sorted(dir_path.iterdir(), key=lambda p: p.name)
-        except OSError:
-            return
+            with os.scandir(dir_path) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+            # Read from the listing, so it works in a directory that allows only listing.
+            folders = {entry.name for entry in entries if entry.is_dir(follow_symlinks=False)}
+        except OSError as exc:
+            unlisted.append((dir_path, f"directory_read_error:{exc.__class__.__name__}"))
+            continue
         for entry in entries:
             if entry.name.startswith(".git"):
                 continue
-            if entry.is_dir() and not entry.is_symlink():
-                if entry.name in _SKIPPED_DIR_NAMES:
-                    continue
-                _walk(entry)
-            else:
-                results.append(entry)
+            if entry.name not in folders:
+                results.append(dir_path / entry.name)
+            elif entry.name not in _SKIPPED_DIR_NAMES:
+                pending.append(dir_path / entry.name)
+    # The order of a depth-first walk by name, as in earlier versions.
+    return (
+        sorted(results, key=lambda item: item.relative_to(root).parts),
+        sorted(unlisted, key=lambda item: item[0].relative_to(root).parts),
+    )
 
-    _walk(root)
-    return results
+
+def _read_regular_file(path: Path) -> tuple[bytes, os.stat_result]:
+    """Read *path* if it is a regular file: reading a named pipe would wait forever."""
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise _NotRegularError(f"not a regular file: {path}")
+    return path.read_bytes(), info
+
+
+class _NotRegularError(OSError):
+    """An entry is a pipe, a socket or a device."""
+
+
+def _read_problem(exc: OSError) -> str:
+    if isinstance(exc, _NotRegularError):
+        return "not_a_regular_file"
+    return f"read_error:{exc.__class__.__name__}"
 
 
 def _resolve_symlink_status(entry: Path, root: Path) -> tuple[str | None, Path | None]:
@@ -106,16 +137,15 @@ def _resolve_symlink_status(entry: Path, root: Path) -> tuple[str | None, Path |
     caller can record it as `symlink_target` — never the target's own path
     silently standing in for the symlink's.
     """
-    if not entry.is_symlink():
-        return None, None
     try:
+        if not entry.is_symlink():
+            return None, None
         resolved = entry.resolve(strict=True)
-    except OSError:
+    except PermissionError as exc:
+        return f"read_error:{exc.__class__.__name__}", None
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return "symlink_outside_root", None
-    resolved_root = root.resolve()
-    try:
-        resolved.relative_to(resolved_root)
-    except ValueError:
+    if _below(resolved, root) is None:
         return "symlink_outside_root", None
     if resolved.is_dir():
         return "symlink_dir_skipped", None
@@ -146,12 +176,14 @@ def load_remote_inventory(path: str) -> dict[str, Any]:
     file_path = Path(path)
     try:
         raw = file_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise RemoteInventoryError(f"cannot read remote inventory file: {path} ({exc})") from exc
     try:
-        doc = json.loads(raw)
+        doc = parse_json(raw)
     except json.JSONDecodeError as exc:
-        raise RemoteInventoryError(f"remote inventory is not valid JSON: {path} ({exc})") from exc
+        raise RemoteInventoryError(
+            f"remote inventory cannot be read as JSON: {path} ({exc})"
+        ) from exc
     if not isinstance(doc, dict):
         raise RemoteInventoryError(f"remote inventory must be a JSON object: {path}")
     if doc.get("schema") != REMOTE_INVENTORY_SCHEMA:
@@ -225,14 +257,25 @@ def run_inspect(
 
     base_root = Path(root) if root is not None else Path.cwd()
     root_abs = base_root.absolute()
+    # The caller can spell *path* in another way than the disk or *root* does, for example in
+    # other case. The report and the ignore rules use one spelling: *root*, then the names as
+    # the folders list them.
+    inside = _below(target.absolute(), root_abs)
+    if inside is not None:
+        target = root_abs / _as_listed(inside, root_abs)
 
     remote_rows: list[dict[str, Any]] = []
     for inv_path in remote_inventory_paths or []:
+        if any(_same_file(inv_path, output) for output in manifest_paths(base_root)):
+            raise RemoteInventoryError(
+                f"remote inventory is a file that inspect writes: {inv_path}"
+            )
         doc = load_remote_inventory(inv_path)
         remote_rows.append(_summarize_remote_inventory(doc))
 
     ignore_patterns = list(ignore or [])
-    entries = _walk_files(target)
+    entries, unlisted = _walk_files(target)
+    outputs = manifest_paths(base_root)
 
     files: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = []
@@ -244,12 +287,26 @@ def run_inspect(
     chunkable: list[Path] = []
     expected = 0
 
+    for folder, reason in unlisted:
+        display_path = _lexical_display_path(folder, root_abs)
+        if not _is_ignored(display_path, folder.name, ignore_patterns):
+            expected += 1
+            unreadable.append({"path": display_path, "reason": reason})
+
     for entry in entries:
         # Report path relative to --root, POSIX separators — the entry's own
         # lexical location, never a symlink's resolved target.
         display_path = _lexical_display_path(entry, root_abs)
         name = entry.name
         ignore_match = _is_ignored(display_path, name, ignore_patterns)
+
+        # The manifests of an earlier run are not input: reading them would make the
+        # result of each run depend on the run before it.
+        if _is_output(entry, outputs):
+            if entry.is_symlink() and not ignore_match:
+                expected += 1
+                unreadable.append({"path": display_path, "reason": "symlink_to_manifest"})
+            continue
 
         symlink_reason, symlink_resolved = _resolve_symlink_status(entry, target)
         if symlink_reason is not None:
@@ -263,26 +320,23 @@ def run_inspect(
 
         symlink_target_display: str | None = None
         if entry.is_symlink() and symlink_resolved is not None:
-            try:
-                symlink_target_display = symlink_resolved.relative_to(root_abs.resolve()).as_posix()
-            except ValueError:
-                symlink_target_display = symlink_resolved.as_posix()
+            target_inside = _below(symlink_resolved, root_abs)
+            symlink_target_display = (
+                symlink_resolved if target_inside is None else _as_listed(target_inside, root_abs)
+            ).as_posix()
 
         try:
-            data = entry.read_bytes()
-            stat = entry.stat()
+            data, info = _read_regular_file(entry)
         except OSError as exc:
             if ignore_match:
                 continue
             expected += 1
-            unreadable.append(
-                {"path": display_path, "reason": f"read_error:{exc.__class__.__name__}"}
-            )
+            unreadable.append({"path": display_path, "reason": _read_problem(exc)})
             continue
 
         digest = content_digest(data)
         assert digest is not None  # content_digest(bytes) never returns None
-        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        mtime = datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat()
 
         if ignore_match:
             # Still listed (rule 3), but out of coverage/chunk scope entirely.
@@ -290,7 +344,7 @@ def run_inspect(
                 {
                     "path": display_path,
                     "digest": digest,
-                    "size": stat.st_size,
+                    "size": info.st_size,
                     "mtime": mtime,
                     "ignored": True,
                     "ignore_reason": f"pattern:{ignore_match}",
@@ -309,7 +363,7 @@ def run_inspect(
             {
                 "path": display_path,
                 "digest": digest,
-                "size": stat.st_size,
+                "size": info.st_size,
                 "mtime": mtime,
                 "ignored": False,
                 "ignore_reason": None,
@@ -345,12 +399,10 @@ def run_inspect(
             warnings.append(f"warning: {display_path} became {swapped_reason} during inspect")
             continue
         try:
-            data = entry.read_bytes()
+            data, _ = _read_regular_file(entry)
         except OSError as exc:
             incomplete_paths.add(display_path)
-            unreadable.append(
-                {"path": display_path, "reason": f"chunk_read_error:{exc.__class__.__name__}"}
-            )
+            unreadable.append({"path": display_path, "reason": f"chunk_{_read_problem(exc)}"})
             warnings.append(f"warning: {display_path} became unreadable during inspect")
             continue
         digest_before = pass1_digest[entry]
@@ -402,10 +454,7 @@ def run_inspect(
     files = [row for row in files if row["path"] not in incomplete_paths]
     observed = expected - len(unreadable)
 
-    try:
-        root_display = Path(path).resolve().relative_to(base_root.resolve()).as_posix()
-    except ValueError:
-        root_display = Path(path).as_posix()
+    root_display = (_below(target.resolve(), base_root) or target).as_posix()
 
     folder_manifest: dict[str, Any] = {
         "schema": FOLDER_MANIFEST_SCHEMA,
@@ -430,14 +479,95 @@ def run_inspect(
     )
 
 
-def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:
-    """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure."""
+def manifest_paths(root: str | Path) -> tuple[Path, Path]:
+    """The two files that :func:`write_manifests` creates or replaces."""
     hyodo_dir = Path(root) / ".hyodo"
-    hyodo_dir.mkdir(parents=True, exist_ok=True)
-    folder_path = hyodo_dir / "folder-manifest.json"
-    chunks_path = hyodo_dir / "chunks-manifest.json"
-    folder_path.write_text(json.dumps(result.folder_manifest, indent=2) + "\n", encoding="utf-8")
-    chunks_path.write_text(json.dumps(result.chunks_manifest, indent=2) + "\n", encoding="utf-8")
+    return hyodo_dir / "folder-manifest.json", hyodo_dir / "chunks-manifest.json"
+
+
+def _is_output(entry: Path, outputs: tuple[Path, ...]) -> bool:
+    """Whether *entry* is, or links to, a file that this run writes (it may not exist yet).
+
+    What exists is compared as a file, because a disk can have more than one name for it. A
+    link that leads nowhere is compared by the folder and, without case, by the last two
+    names. This also holds on a disk where case matters: the link leads nowhere there after
+    the run too, so each run gives the same answer.
+    """
+    try:
+        if entry.exists():
+            return any(_same_file(entry, output) for output in outputs)
+        place = entry.resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
+        return False
+    return any(
+        [part.casefold() for part in place.parts[-2:]] == list(output.parts[-2:])
+        and _same_file(place.parent.parent, output.parent.parent)
+        for output in outputs
+    )
+
+
+def _as_listed(inside: Path, root_abs: Path) -> Path:
+    """Return *inside*, a path below *root_abs*, with each name as its folder lists it.
+
+    A caller, or the text of a link, can spell a name in other case or in another Unicode form.
+    """
+    listed = Path()
+    for name in inside.parts:
+        folder = root_abs / listed
+        try:
+            names = os.listdir(folder)
+            if name not in names:
+                wanted = os.lstat(folder / name)
+                name = next(
+                    other
+                    for other in sorted(names)
+                    if _loose(other) == _loose(name)
+                    and os.path.samestat(os.lstat(folder / other), wanted)
+                )
+        except (OSError, StopIteration):
+            pass  # keep the name as it was given
+        listed /= name
+    return listed
+
+
+def _loose(name: str) -> str:
+    return unicodedata.normalize("NFD", name).casefold()
+
+
+def _same_file(first: str | Path, second: Path) -> bool:
+    try:
+        return second.samefile(first)
+    except (OSError, ValueError):
+        return False
+
+
+def _below(path: Path, root: Path) -> Path | None:
+    """Return the existing *path* relative to *root*, or ``None`` if it is not inside.
+
+    The folders are compared as files, because the text of a link can name them in another
+    way than *root* does.
+    """
+    for folder in (path, *path.parents):
+        if _same_file(folder, root):
+            return path.relative_to(folder)
+    return None
+
+
+def write_manifests(result: InspectResult, root: str | Path) -> tuple[Path, Path]:
+    """Write both manifests under `<root>/.hyodo/`. Raises OSError on any write failure.
+
+    See :func:`hyodo.file_write.write_own_files` for what is kept and what is refused.
+    """
+    folder_path, chunks_path = manifest_paths(root)
+    if folder_path.parent.is_symlink():
+        raise OSError(f"{folder_path.parent} is a symbolic link")
+    folder_path.parent.mkdir(parents=True, exist_ok=True)
+    write_own_files(
+        {
+            folder_path: json.dumps(result.folder_manifest, indent=2) + "\n",
+            chunks_path: json.dumps(result.chunks_manifest, indent=2) + "\n",
+        }
+    )
     return folder_path, chunks_path
 
 
@@ -453,7 +583,7 @@ def render_report_md(result: InspectResult) -> str:
     secret_shaped_count = sum(1 for f in manifest["files"] if f.get("secret_shaped"))
     ignored_count = sum(1 for f in manifest["files"] if f.get("ignored"))
     if unreadable_count:
-        out.append(f"unreadable: {unreadable_count}")
+        out.append(f"unreadable: {unreadable_count} (UNOBSERVED)")
     if secret_shaped_count:
         out.append(f"secret-shaped (not chunked): {secret_shaped_count}")
     if ignored_count:

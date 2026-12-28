@@ -28,10 +28,11 @@ projection is *not* "no promise"):
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
+
+from hyodo.json_input import parse_json
 
 HOST_PROMISE_SCHEMA = "hyodo.host-promise-observation/v0"
 #: Location HyoDo looks in, relative to the evidence root. The host writes it;
@@ -254,7 +255,7 @@ def load_host_promise_observation(root: Path | None) -> dict[str, Any] | None:
     if not path.is_file() or stat.st_size > MAX_BYTES:
         return _unobserved("host promise observation is not a regular file or too large")
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
+        parsed = parse_json(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
-        return _unobserved("host promise observation is not valid JSON")
+        return _unobserved("host promise observation cannot be read as JSON")
     return parse_host_promise_observation(parsed)

@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import row_separator
 from hyodo.user_state import (
     open_workspace_state_dir,
     read_json_private,
@@ -99,9 +100,9 @@ def ledger_origin(root: Path, relative: Path) -> str:
     """Classify the ledger at *root* / *relative* against its local anchor."""
     resolved = root.expanduser().resolve()
     path = resolved / relative
-    if not path.exists():
-        return ORIGIN_ABSENT
     try:
+        if not path.exists():
+            return ORIGIN_ABSENT
         content = path.read_bytes()
     except OSError:
         return ORIGIN_UNVERIFIED
@@ -225,6 +226,7 @@ def anchored_append(root: Path, relative: Path, line: str, *, root_fd: int | Non
             # Bytes that were not verifiably ours stay unverified forever:
             # appending one honest line must never launder a shipped ledger.
             tainted = _classify(anchors.get(key), before) != ORIGIN_VERIFIED
+        line = row_separator(before or b"") + line
         append_workspace_bytes(resolved, relative, line.encode("utf-8"), root_fd=root_fd)
         try:
             content = read_workspace_bytes(resolved, relative, root_fd=root_fd)

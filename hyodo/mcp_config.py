@@ -23,24 +23,36 @@ Hosts and files:
 install — the same caution ``hyodo connect`` applies to the cursor/codex hook
 contracts. JSON files are merged key-level (existing servers/keys preserved);
 the TOML file is merged with a marked block, the same technique
-``hyodo/connect.py`` uses for ``.pre-commit-config.yaml``. A file HyoDo did
-not create itself gets a ``.bak`` alongside it on its first write; once the
-``hyodo`` entry exists, later writes update it in place without another
-backup (idempotent).
+``hyodo/connect.py`` uses for ``.pre-commit-config.yaml``. An existing
+file gets a new ``.bak`` alongside it before each change. A write that would
+change nothing does not touch the file (idempotent).
 """
 
 from __future__ import annotations
 
 import base64
 import json
-import shutil
+import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from hyodo.connector_contract import REMOTE_CONNECTOR_URL
+from hyodo.file_write import back_up, with_line_ends, write_text
+from hyodo.json_input import (
+    UnreadableConfigError,
+    dump_object,
+    read_existing_object,
+    read_existing_text,
+    require_type,
+)
+
+if sys.version_info >= (3, 11):
+    import tomllib  # pyright: ignore[reportMissingImports]
+else:
+    import tomli as tomllib  # pyright: ignore[reportMissingImports]
 
 #: Hosts that get a real, generated MCP client config.
 MCP_HOSTS: tuple[str, ...] = ("claude-code", "claude-desktop", "cursor", "vscode", "codex")
@@ -197,33 +209,6 @@ def host_target(
 # --------------------------------------------------------------------------
 
 
-def _read_text(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    text = _read_text(path)
-    if text is None:
-        return None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _json_already_owned(existing: dict[str, Any] | None, key_path: tuple[str, str]) -> bool:
-    if not isinstance(existing, dict):
-        return False
-    section = existing.get(key_path[0])
-    return isinstance(section, dict) and key_path[1] in section
-
-
 def build_json_config(
     existing: dict[str, Any] | None, key_path: tuple[str, str], entry: dict[str, Any]
 ) -> dict[str, Any]:
@@ -256,28 +241,47 @@ def _codex_toml_block(root: Path) -> str:
     )
 
 
+_CODEX_OWNED = re.compile(
+    rf"^{_TOML_MARKER_BEGIN}\n.*\n.*\nargs = (\[.*\])\n{_TOML_MARKER_END}(?:\n|\Z)", re.MULTILINE
+)
+
+
+def _codex_owned_span(text: str) -> tuple[int, int] | None:
+    """Where the block that HyoDo wrote is, or ``None`` if *text* has no markers."""
+    if _TOML_MARKER_BEGIN not in text and _TOML_MARKER_END not in text:
+        return None
+    problem = ValueError("its HyoDo markers are not around the one entry that HyoDo wrote")
+    match = _CODEX_OWNED.search(text)
+    if match is None or text.count(_TOML_MARKER_BEGIN) + text.count(_TOML_MARKER_END) != 2:
+        raise problem
+    try:
+        args = tomllib.loads(f"args = {match[1]}")["args"]
+        block = _codex_toml_block(Path(str(args[-1]) if args else ""))
+        rest = tomllib.loads(text[: match.start()] + text[match.end() :], parse_float=str)
+        servers = {**rest.get("mcp_servers", {}), **tomllib.loads(block)["mcp_servers"]}
+        whole = tomllib.loads(text, parse_float=str)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise problem from exc
+    # The same text inside a string, or a key after the end marker, changes the result.
+    if match[0].rstrip("\n") != block.rstrip("\n") or {**rest, "mcp_servers": servers} != whole:
+        raise problem
+    return match.start(), match.end()
+
+
 def build_codex_config(existing_text: str | None, root: Path) -> str:
     """Return the full ``~/.codex/config.toml`` content, marker-merged.
 
-    Same technique as ``hyodo/connect.py``'s ``.pre-commit-config.yaml``
-    merge: only the text between the marker comments is ever replaced,
-    everything else in the file is left byte-for-byte untouched.
+    Only a block that is exactly what HyoDo writes is replaced; the text around
+    it stays. ``ValueError`` if markers are there, but not around such a block.
     """
     block = _codex_toml_block(root)
     if existing_text is None:
         return block
-    if _TOML_MARKER_BEGIN in existing_text and _TOML_MARKER_END in existing_text:
-        start = existing_text.index(_TOML_MARKER_BEGIN)
-        end = existing_text.index(_TOML_MARKER_END) + len(_TOML_MARKER_END)
-        if end < len(existing_text) and existing_text[end] == "\n":
-            end += 1
-        return existing_text[:start] + block + existing_text[end:]
+    owned = _codex_owned_span(existing_text)
+    if owned is not None:
+        return existing_text[: owned[0]] + block + existing_text[owned[1] :]
     separator = "" if existing_text == "" or existing_text.endswith("\n") else "\n"
     return existing_text + separator + block
-
-
-def _toml_already_owned(existing_text: str | None) -> bool:
-    return existing_text is not None and _TOML_MARKER_BEGIN in existing_text
 
 
 # --------------------------------------------------------------------------
@@ -296,7 +300,7 @@ class HostPlan:
     content: str = ""
     existed_before: bool = False
     will_change: bool = False
-    needs_backup: bool = False
+    backup: Path | None = None  # where the earlier file was copied to
     verified: bool = True
     deep_links: dict[str, str] = field(default_factory=dict)
 
@@ -320,20 +324,29 @@ def plan_host(
     deep_links = {name: _build_deep_link(name, root) for name in DEEP_LINK_HOSTS if name == host}
 
     if target.entry_format == "json":
-        existing = _read_json(target.path)
-        current_text = _read_text(target.path)
-        already_owned = _json_already_owned(existing, target.key_path)
+        existing = read_existing_object(target.path)
+        current_text = read_existing_text(target.path)
+        require_type(target.path, existing, target.key_path[0], dict)
         entry = build_vscode_server_entry(root) if host == "vscode" else build_server_entry(root)
         new_config = build_json_config(existing, target.key_path, entry)
-        content = json.dumps(new_config, indent=2, sort_keys=True) + "\n"
+        content = dump_object(target.path, new_config)
     else:  # toml (codex)
-        current_text = _read_text(target.path)
-        already_owned = _toml_already_owned(current_text)
-        content = build_codex_config(current_text, root)
+        current_text = read_existing_text(target.path, keep_line_ends=True)
+        # Check the old text and the result: a server table that already exists
+        # without the markers would make the merged file invalid.
+        problem = "is not valid TOML"
+        try:
+            tomllib.loads(current_text or "")
+            problem = "cannot be merged"
+            content = with_line_ends(
+                lambda text: build_codex_config(text, root), current_text or ""
+            )
+            tomllib.loads(content)
+        except (ValueError, RecursionError) as exc:
+            raise UnreadableConfigError(f"{target.path} {problem} ({exc})") from exc
 
     existed_before = current_text is not None
     will_change = current_text != content
-    needs_backup = existed_before and not already_owned
     status = "would_write" if will_change else "up_to_date"
     message = (
         (
@@ -352,7 +365,6 @@ def plan_host(
         content=content,
         existed_before=existed_before,
         will_change=will_change,
-        needs_backup=needs_backup,
         verified=target.verified,
         deep_links=deep_links,
     )
@@ -366,18 +378,17 @@ def write_host(
     home: Path | None = None,
     appdata: str | None = None,
 ) -> HostPlan:
-    """Write *host*'s config file (idempotent, ``.bak`` on first foreign write)."""
+    """Write *host*'s config file (idempotent, with a new backup before each change)."""
     plan = plan_host(host, root, platform=platform, home=home, appdata=appdata)
     if plan.status in ("unobserved", "unknown") or plan.path is None:
         return plan
     if not plan.will_change:
         return plan
     full = plan.path
-    if plan.needs_backup:
-        backup_path = full.with_name(full.name + ".bak")
-        shutil.copy2(full, backup_path)
+    if plan.existed_before:
+        plan = replace(plan, backup=back_up(full))
     full.parent.mkdir(parents=True, exist_ok=True)
-    full.write_text(plan.content, encoding="utf-8")
+    write_text(full, plan.content)
     return plan
 
 

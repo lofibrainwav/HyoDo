@@ -6,10 +6,13 @@ claude-code``).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
+import hyodo.connect as connect_mod
 from hyodo.cli.main import app
 from hyodo.connect import (
     CONNECT_RELATIVE_PATH,
@@ -1011,3 +1014,218 @@ def test_connect_doc_opens_with_the_boundary_notice() -> None:
     head = "\n".join(doc.splitlines()[:14])
     assert _BOUNDARY_PHRASE in head
     assert "HOST_CONTRACT.md" in head
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos:\n- repo: https://example.invalid/a\n  rev: v1\n  hooks:\n  - id: a\n",
+        "repos:  # ours\n    # note\n    - repo: https://example.invalid/a\n      hooks: []\n",
+        "---\r\nfail_fast: true\r\nrepos:\r\n  - repo: local\r\n    hooks: []\r\n",
+        "default_stages: [\n  commit,\n]\nrepos:\n- repo: local\n  hooks: []",
+        "fail_fast: true\n",
+        "",
+        "---\n",
+        "# only a note\n",
+        '"repos":\n  - repo: local\n',
+        "repos :\n  - repo: local\n",
+        "  repos:\n    - repo: local\n",
+        "repos: &r  # ours\n  - repo: local\n",
+        "x: &x {a: 1}\n<<: *x\nrepos:\n  - repo: local\n",
+        "repos:\n  -\n    repo: local\n",
+    ],
+)
+def test_precommit_merge_keeps_every_entry(text: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    before = yaml.safe_load(text) or {}
+    merged = connect_mod.build_precommit_config(text)
+    after = yaml.safe_load(merged)
+    assert after["repos"][1:] == before.get("repos", [])
+    assert after["repos"][0]["hooks"] == [{"id": "hyodo-check"}]
+    assert {k: v for k, v in after.items() if k != "repos"} == {
+        k: v for k, v in before.items() if k != "repos"
+    }
+    assert connect_mod.build_precommit_config(merged) == merged
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos: []\n",
+        "repos: [{repo: local, hooks: []}]\n",
+        "repos:\n  [{repo: local, hooks: []}]\n",
+        "{repos: []}\n",
+        "repos: *r\n",
+        "repos: &r\n",
+        "repos: null\n",
+        "repos: local\n",
+        "? repos\n: - repo: local\n",
+        "x: &x\n  repos:\n    - repo: local\n<<: *x\n",
+        "!!str repos:\n  - repo: local\n",
+        "  fail_fast: true\n",
+        "fail_fast: true\n...\n",
+        "- repo: local\n",
+        "a: 'b\n",
+        'a: "\\UFFFFFFFF"\n',
+        "a: \x01\n",
+        "repos:\n  - repo: local\nrepos:\n  - repo: meta\n",
+        "a: 1\n---\nrepos:\n  - repo: local\n",
+    ],
+)
+def test_precommit_layout_that_cannot_be_extended_is_refused(tmp_path: Path, text: str) -> None:
+    config = tmp_path / ".pre-commit-config.yaml"
+    config.write_text(text, encoding="utf-8")
+    for extra in ([], ["--write", "--yes"]):
+        result = runner.invoke(app, ["connect", "pre-commit", "--root", str(tmp_path), *extra])
+        assert result.exit_code == 2, result.output
+    assert config.read_text(encoding="utf-8") == text
+    assert not (tmp_path / ".hyodo").exists()
+
+
+_MARKED = connect_mod.build_precommit_config(None).removeprefix("repos:\n")
+_END = "  # hyodo:connect:end\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "repos:\n" + _MARKED + "---\na: 1\n",
+        "exclude: |\n" + _MARKED + "repos:\n  - repo: local\n    hooks: []\n",
+        "exclude: |\n" + _MARKED,
+        "repos:\n" + _MARKED + _MARKED,
+        "repos:\n  # hyodo:connect:begin\n  - repo: local\n    hooks: []\n",
+        "repos:\n  - repo: local\n    x: |\n      # hyodo:connect:begin\n      - a\n"
+        "      # hyodo:connect:end\n    hooks: []\n",
+        "repos: []\n" + _MARKED,
+        # A second entry, another entry, an edited entry, and an entry that goes on.
+        "repos:\n" + _MARKED.replace(_END, "  - repo: local\n    hooks: []\n" + _END),
+        "repos:\n  # hyodo:connect:begin\n  - repo: local\n    hooks: []\n" + _END,
+        "repos:\n" + _MARKED.replace(_END, "        args: [--json]\n" + _END),
+        "repos:\n" + _MARKED + "      - id: other\n",
+    ],
+)
+def test_misplaced_precommit_markers_are_refused(text: str) -> None:
+    with pytest.raises(ValueError, match=r"not|more than one"):
+        connect_mod.build_precommit_config(text)
+
+
+def test_an_entry_with_the_wrong_indent_from_4_24_3_is_repaired() -> None:
+    yaml = pytest.importorskip("yaml")
+    rest = "- repo: local\n  hooks: []\n"
+    merged = connect_mod.build_precommit_config("repos:\n" + _MARKED + rest)
+    assert yaml.safe_load(merged)["repos"][1:] == [{"repo": "local", "hooks": []}]
+    assert merged.endswith(rest)
+
+
+def test_a_list_under_a_later_key_does_not_set_the_indent() -> None:
+    text = "repos:\ndefault_stages:\n- commit\n"
+    merged = connect_mod.build_precommit_config(text)
+    assert connect_mod.build_precommit_config(merged) == merged
+
+
+@pytest.mark.parametrize("rev", ["v4.0.0  # frozen", "'v4.0.0'", '"v4.0.0"', "0a1b2c3"])
+def test_a_changed_rev_in_the_marked_entry_is_updated(rev: str) -> None:
+    text = "repos:\n" + _MARKED + "  - repo: local\n    hooks: []\n"
+    old = re.sub(r"rev: \S+", f"rev: {rev}", text)
+    assert connect_mod.build_precommit_config(old) == text
+
+
+@pytest.mark.parametrize("header", ["exclude: |", "exclude: >  # c", "ci:\n  a: |2"])
+def test_block_text_without_a_final_newline_is_not_changed(header: str) -> None:
+    text = f"{header}\n    ^vendor/"
+    with pytest.raises(ValueError, match="would change"):
+        connect_mod.build_precommit_config(text)
+    assert connect_mod.build_precommit_config(text + "\n").startswith(text + "\nrepos:\n")
+    assert connect_mod.build_precommit_config("exclude: ^vendor/").startswith("exclude: ^vendor/\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "exclude: ^vendor/  # a |",
+        "# note: |",
+        "exclude: |\n  ^vendor/\nfail_fast: true",
+        "exclude: |-\n  ^vendor/",
+        "exclude: |",
+        "exclude: &q\n  'a b'",
+        "exclude: 'a |'",
+        'exclude: "a\\"b"',
+        "exclude: 'it''s'",
+    ],
+)
+def test_other_files_without_a_final_newline_keep_their_values(text: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    merged = yaml.safe_load(connect_mod.build_precommit_config(text))
+    merged.pop("repos")
+    assert merged == (yaml.safe_load(text) or {})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"a\\"\n  b"',
+        "'it''s\n  b'",
+        '"a\n  b"',
+        '&q "a\n  b"',
+        "!!str 'a\n  b'",
+        "&q  # c\n\n  # d\n  'a\n  b'",
+        '\n  "a\n  b"',
+    ],
+)
+def test_a_quoted_value_that_spans_lines_is_kept(value: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    for rest in ("", "repos:\n  - repo: local\n"):
+        text = f"exclude: {value}\n{rest}"
+        merged = connect_mod.build_precommit_config(text)
+        assert yaml.safe_load(merged)["exclude"] == yaml.safe_load(text)["exclude"]
+        assert connect_mod.build_precommit_config(merged) == merged
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["'a\n\n  repos:\n  - x: b'", "&q\n  !!str\n  'a\n  repos:\n  b'", "|\n  repos:\n  - a"],
+)
+def test_the_word_repos_in_another_value_is_not_the_list(value: str) -> None:
+    yaml = pytest.importorskip("yaml")
+    text = f"exclude: {value}\n"
+    merged = yaml.safe_load(connect_mod.build_precommit_config(text))
+    assert merged["exclude"] == yaml.safe_load(text)["exclude"]
+    assert len(merged["repos"]) == 1
+
+
+@pytest.mark.parametrize("rev", ["&v v4.24.3", "*v", "!!str v1", ">-", "{a: 1}", "'v1"])
+def test_a_rev_that_is_not_a_plain_version_is_refused(rev: str) -> None:
+    """Another entry can use the anchor, so replacing the line would break the file."""
+    text = "repos:\n" + re.sub(r"rev: \S+", f"rev: {rev}", _MARKED)
+    text += "  - repo: local\n    hooks:\n      - id: a\n        name: *v\n"
+    with pytest.raises(ValueError, match="markers"):
+        connect_mod.build_precommit_config(text)
+
+
+@pytest.mark.parametrize("change", ["no backup", "odd backup", "adopted", "same backup"])
+def test_a_record_never_decides_whether_a_backup_is_made(tmp_path: Path, change: str) -> None:
+    """The record can be of an earlier version, incomplete, or of a file HyoDo only found."""
+    write = ["connect", "claude-code", "--write", "--yes", "--root", str(tmp_path)]
+    assert runner.invoke(app, write).exit_code == 0
+    path, record = tmp_path / ".claude/settings.json", tmp_path / ".hyodo/connect.json"
+    before = path.read_bytes()
+    state = json.loads(record.read_text())
+    for entry in state["targets"]["claude-code"]["files"]:
+        if change == "no backup":
+            del entry["backup"]
+        elif change == "odd backup":
+            entry["backup"] = [1]
+    record.write_text(json.dumps(state))
+    if change == "adopted":
+        record.unlink()
+        assert runner.invoke(app, write).exit_code == 0
+        assert not path.with_name("settings.json.bak").exists()
+    if change == "same backup":
+        path.with_name("settings.json.bak").write_bytes(before)
+        path.with_name("settings.json.bak").chmod(0o644)
+    result = runner.invoke(app, [*write, "--shadow"])
+    assert result.exit_code == 0, result.output
+    name = "settings.json.bak" + (".1" if change == "same backup" else "")
+    made = path.with_name(name)
+    assert (made.read_bytes(), made.stat().st_mode & 0o777) == (before, 0o600)
+    assert json.loads(record.read_text())["targets"]["claude-code"]["shadow"] is True

@@ -27,60 +27,69 @@ codes below do not change:
 |---|---|---|---|
 | ALWAYS BLOCK | `high` | exits 1 | never acceptable in a diff |
 | WARN | `medium` | exits 0 | a human should look, but it is often legitimate |
-| (no finding) | — | — | routine and safe |
+| (no finding) | — | — | nothing matched; this does not mean that the command is safe |
 
 **The rule that governs the levels: the two-level check only adds coverage, it
 never lowers a block.** Anything `hyodo safe` blocked before the two-level check
-(the six patterns below, kept in `hyodo/safety.py` as a "legacy floor") is still
-ALWAYS BLOCK and still fails `--strict`. WARN and "no finding" exist only for
-command forms the old patterns did not match at all.
+(the six patterns kept in `hyodo/safety.py` as a "legacy floor") is still
+ALWAYS BLOCK and still fails `--strict`.
+
+The scan reads text. It does not run or interpret a shell or Git, so it does not know
+which path `rm` removes or which ref a push changes. A quote, a variable, a redirection or
+a second target changes the first, and the branches and tags of the remote change the
+second: `main` is a tag if the remote has only a tag with that name. So for `rm` and
+`git push`, only the text that 4.24.3 blocked is ALWAYS BLOCK. Every form that is new in
+5.0.0 is WARN, whatever its target is.
 
 What blocks (fails `--strict`):
 
-- `rm` of anything that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, a home
-  folder, a system directory, and also `/tmp/x`, `~/projects/old`, or a build
-  directory such as `/work/app/node_modules`. Also `$HOME`, `${HOME}`, `"$HOME"`
-  when it is the whole home folder or its contents, and the `--no-preserve-root`
-  forms of `/`.
-- `git push` with a long `--force` flag on any branch, including
-  `--force-with-lease` and `--force-if-includes` and a bare `git push --force`.
-  Also `-f`, `-fu` or `+refspec` aimed at `main`, `master` or `trunk`, and any
-  forced push with `--all` or `--mirror`.
+- `rm` of an unquoted path that starts with `/` or `~`: `/`, `/*`, `~`, `~/*`, and also
+  `/tmp/x`, `~/projects/old`, or a build directory such as `/work/app/node_modules`.
+  Before the path, only option words with an `f` (such as `-rf`) and `--force` are read.
+- `git push` with a long `--force` flag later on the line, on any branch, including
+  `--force-with-lease` and `--force-if-includes` and a bare `git push --force`. This
+  does not read quotes or comments.
 - `git reset --hard`.
 - `chmod 777` and `chmod -R 777`.
-- `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE x`, and
-  `TRUNCATE x;` in SQL upper case.
+- `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE`, `TRUNCATE TABLE` and
+  `TRUNCATE ONLY` in any case, with only white space between the two words. Also
+  `TRUNCATE x` in SQL upper case when the statement ends there or goes on with `CASCADE`,
+  `RESTART` or `CONTINUE`. Here `x` is one name that starts with an ASCII letter or `_`.
 
 What only warns (exit 0, shown and scored):
 
-- `git push -f`, `-fu` or `+refspec` to a branch other than `main`, `master`
-  or `trunk`, or with no branch named, when no long `--force` flag is present.
-- `rm` of a `$HOME`, `${HOME}`, quoted or `--no-preserve-root` target that is
-  not the home folder itself or a build directory.
+- `rm` of `$HOME`, `${HOME}` or a path below it, of a quoted path that starts with `/`,
+  `~`, `$HOME` or `${HOME}`, and of any such path after `--` or `--no-preserve-root`. This
+  includes a build directory such as `$HOME/app/node_modules`.
+- `git push` with `-f` (also in a group such as `-fu`), a `+refspec`, a quoted force flag
+  or `--mirror`, on any branch, including `main`. A later `--no-mirror` or `--no-force` is
+  not read as a cancellation.
 
-What passes with no finding:
+What has no finding:
 
-- `rm` of a build or test directory under `$HOME` (`node_modules`, `dist`,
-  `build`, `.next`, `__pycache__`, `.pytest_cache`, `.turbo`, `coverage`,
-  `*.egg-info`, ...), and relative paths such as `rm -rf ./build`.
-- A push with no force flag; prose and code that merely say "truncate".
+- `rm` with another option word before the path, as in `rm -r -f ~`, and relative paths
+  such as `rm -rf ./build`.
+- A push with no force flag, `+refspec` or `--mirror`; prose and code that merely say "truncate".
+- Other short `TRUNCATE` statements: in lower case, with a quoted name, with a name that starts
+  with another character, or with a list of names.
+- Other spellings of the command itself, such as a quoted `"rm"`, an alias, a line
+  continuation, or `git -C dir push`.
 
-| Label | ALWAYS BLOCK | WARN | passes |
+| Label | ALWAYS BLOCK | WARN | no finding |
 |---|---|---|---|
-| `rm_rf_root` | everything the old pattern matched (a target starting with `/` or `~`, with `-f`/`--force` flags or none); `$HOME`, `${HOME}` and `--no-preserve-root` forms that are the root, the home folder, its contents or a system directory | any other `$HOME`, quoted or `--no-preserve-root` target | a build or test directory under `$HOME`; relative paths |
-| `git_push_force` | everything the old pattern matched (a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force`); `-f` / `-fu` / `+refspec` to `main`, `master` or `trunk`; any forced push with `--all` or `--mirror` | `-f`, `-fu` or `+refspec` to another branch or with no branch named | a push with no force |
-| `truncate_table` | `TRUNCATE TABLE x` (any case); `TRUNCATE x;` in SQL upper case | — | prose and code that merely say "truncate" |
+| `rm_rf_root` | everything the old pattern matched: a target starting with `/` or `~`, with `-f`/`--force` flags or none | a `$HOME`, `${HOME}` or quoted target, or one after `--` or `--no-preserve-root` | relative paths; another option word before the path |
+| `git_push_force` | everything the old pattern matched: a long `--force` flag anywhere on the line, so also `--force-with-lease`, `--force-if-includes`, and a bare `--force` | `-f`, `-fu`, `+refspec`, a quoted force flag or `--mirror` | a push with no force flag, `+refspec` or `--mirror` |
+| `truncate_table` | `TRUNCATE TABLE` and `TRUNCATE ONLY` (any case); upper-case `TRUNCATE x` at the end of a statement or before `CASCADE`, `RESTART` or `CONTINUE` | — | prose and code that merely say "truncate" |
 | `drop_database` | `DROP DATABASE` / `DROP SCHEMA` | — | — |
 | `drop_table` | `DROP TABLE` | — | — |
 | `git_reset_hard` | `git reset --hard` | — | — |
 | `chmod_777` | `chmod [-R] 777` | — | — |
 
-A finding kept at block only because the old pattern matched it says so in its
-detail: `blocked before the two-level check; kept at block`. When one label
-matches several times in the scanned text, the finding reports the worst level
-and the first line at that level, so a passing match never hides a later block.
-`tests/test_safety_two_level.py` holds a copy of the old patterns and checks that
-no text they matched is weaker now.
+A blocked `rm` or `git push` says in its detail: `blocked before the two-level check;
+kept at block`. When one label matches several times in the scanned text, the finding
+reports the worst level and the first line at that level, so a warning never hides a later
+block. `tests/test_safety_two_level.py` holds a copy of the old patterns and checks that no
+text they matched is weaker now, and that no other `rm` or `git push` text blocks.
 
 ### Production impact — `medium` (`PRODUCTION_IMPACT_PATTERNS`, `hyodo/safety.py:43-51`)
 
@@ -139,13 +148,15 @@ The level never changes the exit code. The exit codes are:
 - **Relative destructive paths are not matched.** `rm -rf ./build` or
   `rm -rf build/` is intentionally *not* flagged — only targets rooted at `/`,
   `~` or `$HOME` match `rm_rf_root`, to limit false positives on ordinary
-  build-clean commands. Only the first target after the flags is read, and
-  `rm -r -f /` (the force flag not directly after `rm`) is still not matched.
-- **"Default branch" is a name list, not a lookup.** The scanner reads text and
-  cannot ask the repository, so a short `-f` or `+refspec` push is ALWAYS BLOCK
-  only when it names `main`, `master` or `trunk`; otherwise it is WARN. A long
-  `--force` flag is ALWAYS BLOCK on any branch, as it was before the two-level
-  check.
+  build-clean commands. The first target after the flags decides, so
+  `rm -rf build $HOME` has no finding, and neither has `rm -r -f /`, because the force
+  flag is not directly after `rm`.
+- **A warning is not a statement about the target.** The scanner cannot ask the
+  repository or the shell, so `git push -f origin main` and `rm -rf $HOME` warn like every
+  other new form. If they must not run, deny them in the host.
+- **Pushes that delete are not all covered.** `git push --delete`, `--prune` and
+  `:branch` have no finding, and shortened option names that Git accepts, such as
+  `--forc` or `--mirr`, are not read as the full option.
 - **Generic assignment matching can false-positive on fixtures.** An
   `api_key = "........"`-shaped literal (8+ chars) generally trips
   `generic_api_key_assignment`, including test fixtures and mocks. The scanner

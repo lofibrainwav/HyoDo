@@ -1,6 +1,6 @@
 # HyoDo current state
 
-Public release readback: 2026-12-01 UTC (PyPI JSON `info.version`, GitHub Release).
+Public release readback: 2026-12-27 UTC (PyPI JSON `info.version`, GitHub Release).
 Runtime capability matrix below: measured 2026-09-13 PT, before 4.19.6.
 
 This file separates shipped product capability from live/runtime observation. Exact
@@ -8,13 +8,14 @@ revision identity belongs in the signed release, CI receipt, or runtime identity
 receipt rather than in this self-referential page.
 
 - Canonical source branch: `main`
-- Latest public package on PyPI: HyoDo `4.24.3` (verified 2026-12-07 UTC).
-- Recorded closed release chain: HyoDo `4.24.3` (9/9 observed).
-- Public release chain: CLOSED — signed tag, GitHub Release + SBOM, PyPI OIDC
-  provenance, and install smoke verified in
-  [`releases/4.24.3.md`](./releases/4.24.3.md).
+- Latest public package on PyPI: HyoDo `5.0.0` (verified 2026-12-27 UTC).
+- Recorded closed release chain: HyoDo `5.0.0` (9/9 observed).
+- Public release chain: CLOSED — signed tag, GitHub Release + SBOM, PyPI
+  attestations present, and install smoke observed in
+  [`releases/5.0.0.md`](./releases/5.0.0.md). The attestation signatures were
+  checked separately; the same page records that check.
 - Phase 0: CLOSED; Evidence Pack v1 remains sealed with named residuals.
-- HyoDo product status: the recorded 4.24.3 release is closed. Feature development is frozen. Research and
+- HyoDo product status: the recorded 5.0.0 release is closed. Feature development is frozen. Research and
   integration have separate evidence and promotion criteria; they do not
   silently reopen the sealed public artifact. Live-host and orchestration
   experiments remain downstream integration/research work.
@@ -24,12 +25,13 @@ The public-product/consumer ownership and status-separation contract is in
 branches, approval services, and worktrees do not become HyoDo product
 status. HyoDo does not approve a consumer's merges or deployments.
 
-## 4.22.x, 4.23.x and 4.24.x releases
+## 4.22.x to 5.0.x releases
 
 Each line points to the repository release note, which owns the receipt.
 
 | Release | Summary | Release-chain receipt |
 | --- | --- | --- |
+| 5.0.0 | Cursor native responses exit 0, so that Cursor reads the decision; wider dangerous-command warnings that keep every existing block; a new backup before each change to a host configuration file. Host enforcement was not checked on a running Cursor or Codex | 9/9 OBSERVED, [release receipt](./releases/5.0.0.md) |
 | 4.24.3 | Skill Eval v1 runtime-ownership evidence checks and Factory receipt compatibility | 9/9 OBSERVED, [release receipt](./releases/4.24.3.md) |
 | 4.24.2 | Maintenance patch: CodeQL CORS taint fix and advisory link, linear-time `tarjan_scc`, Factory single-term routing precision floor, and `filelock` 30-CVE lockfile upgrade | 9/9 OBSERVED, [release receipt](./releases/4.24.2.md) |
 | 4.24.1 | Claude legacy hook warning and Codex native input error diagnostics | 9/9 OBSERVED, [release receipt](./releases/4.24.1.md) |

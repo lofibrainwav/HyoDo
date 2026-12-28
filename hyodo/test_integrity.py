@@ -384,7 +384,7 @@ def scan_test_integrity(root: Path) -> TestIntegrityReport:
     for path in candidates:
         try:
             count, file_findings = _scan_file(path, root)
-        except (SyntaxError, UnicodeDecodeError, OSError):
+        except (SyntaxError, ValueError, RecursionError, OSError):
             continue
         scanned_files += 1
         total_tests += count

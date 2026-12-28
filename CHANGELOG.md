@@ -5,6 +5,188 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-27
+
+Adds dangerous-command coverage to `hyodo safe` and artifact-bound
+verification evidence. Neither grants approval or runs an agent.
+
+This is a major release because it changes exit codes and results that 4.24.3
+documented or returned. A script that relies on them can read a denial as
+success.
+
+**Breaking changes. Read these before you upgrade:**
+
+- `hyodo policy check --stdin --hook cursor --native-response --json` now exits
+  0 when it writes a valid response, including a denial. 4.24.3 exited 1 for
+  `DENY`, 2 for `UNOBSERVED`, and 3 for `ASK`. Exit 0 means that the response
+  was delivered, not that the action is allowed. If a script reads this exit
+  code, read the `permission` field instead. Without `--native-response` and
+  `--shadow`, the exit code for each decision is unchanged.
+- With `hyodo policy check --native-response --shadow`, the Cursor and Codex
+  responses now contain only messages. 4.24.3 returned the permission as in
+  enforce mode. A script that reads `permission` or `hookSpecificOutput` in
+  shadow mode finds no such field.
+- With `--shadow`, `hyodo policy check` and `hyodo event record --policy` now
+  exit 0 also when the input is missing, unreadable, or invalid. 4.24.3 exited 1
+  or 2 in most of these cases. The same applies to a wrong `HYODO_AUDIENCE`
+  value and to an event ledger that has unreadable lines, where no row is added.
+  An unsupported option still exits 2, and so does `hyodo event record --shadow`
+  without `--policy`. Shadow mode never blocks, so do not use its exit code as a
+  check.
+- `hyodo policy check --native-response` now exits 2 with a reason for an event
+  that cannot carry a permission, such as a post-action event. 4.24.3 stopped
+  with an uncaught error and exit 1.
+- `hyodo policy check` and `hyodo event` now report input that they cannot parse
+  or use, and exit 2 outside shadow mode. Examples are JSON that is nested too
+  deeply, an integer that is too long, an invalid Unicode character, and,
+  without `--root`, a working directory that is not a valid path. 4.24.3 could
+  stop with an uncaught error and exit 1 for such input. `NaN` and `Infinity`,
+  which JSON does not have, are refused in the same way. So is a number that is
+  too big for a float, such as `1e400`, although JSON allows it. The reason code
+  is then `number_too_big`. 4.24.3 accepted these values. `hyodo admission
+  record` already refused them, and now gives another reason. A
+  `policy.decision` that is a list or an object also stopped 4.24.3. It is now a
+  validation error: `hyodo policy check` exits 2, and the `hyodo event` commands
+  still exit 1. A validation error that 4.24.3 already reported keeps its exit
+  code outside shadow mode.
+- A line in `.hyodo/agent-events.jsonl` that cannot be read, or that has no
+  valid `run_id`, now makes the step count unknown. With `max_steps`, the
+  decision is then `UNOBSERVED`, unless `allowed_tools` or `blocked_path_globs`
+  denies the action. Rules that come after the step count, such as those for web
+  methods, are then not reached. At trust level 2 and higher, so is the decision
+  for an action that needs `ASK` at level 1. 4.24.3 skipped such a line and
+  could count too few steps. If each line is still a JSON object, `hyodo event
+  record --policy` adds its row with this decision and exits 2. In shadow mode
+  it exits 0 and gives the reason on stderr.
+- An `ASK` decision is now `deny` instead of `ask` in Cursor `preToolUse` native
+  responses.
+- `map_codex_permission_response` now raises `ValueError` if `updated_input` is
+  given for a decision other than `ALLOW`. 4.24.3 returned a denial that carried
+  the changed input.
+- The independent verifier now reports the worktree as `UNOBSERVED` if a tracked
+  file uses an executable Git filter, such as Git LFS, or if the repository has
+  a submodule. A staged change is still reported as dirty. 4.24.3 ran Git status
+  there and could report a pass.
+- The independent verifier now reads the `verification` key of its evidence in a
+  defined format and never returns `PASS` for any other value. The same applies
+  if the input contains `verification_summary`, which is for output only. 4.24.3
+  did not check these two keys. Move free text to another key.
+- `hyodo safe --strict` can now exit 1 on SQL that 4.24.3 did not report, such
+  as `TRUNCATE TABLE users;`. For `rm` and `git push`, it blocks exactly what
+  4.24.3 blocked. Other forms that can be dangerous, such as `git push -f origin
+  main` and `rm -rf "$HOME"`, are now a warning, and `--strict` exits 0. The new
+  findings also count in `hyodo score --from-check` and in the dashboard
+  evidence. The same files can therefore get a lower score and a higher risk.
+- `hyodo connect` with a target, `hyodo mcp config` and `hyodo skills ingest`
+  now exit 2 before they write anything if an existing JSON or TOML file that
+  they would change cannot be read or parsed. A preview exits 2 too. If the
+  policy does not allow the ingest, `hyodo skills ingest` does not read its
+  manifest, and records the decision as before. 4.24.3 could replace such a
+  file. For `connect` and `mcp config`, a JSON file with `NaN`, with a number
+  that is too big for a float, or with the same key twice in one object, is
+  refused too. This is not a check of the event ledger: a damaged line there
+  does not stop `hyodo skills ingest` unless the policy needs a step count. The
+  policy file is only checked for readable text, and `connect` does not check
+  YAML syntax in workflow files. A write that fails later, for example on a full
+  disk, can still leave some files written.
+- `hyodo connect pre-commit` now reads `.pre-commit-config.yaml` with PyYAML,
+  before and after the change, and exits 2 if anything except the one HyoDo
+  entry would differ. It also exits 2 for a file that is not valid YAML, for a
+  file that the YAML loader refuses or in which it would not find the HyoDo
+  entry, and for a layout that it cannot extend, such as `repos: []`. The only
+  invalid file that it repairs is one where 4.24.3 wrote its own entry with the
+  wrong indent. 4.24.3 added a second `repos` key, which hid the entries that
+  were there. If the entry between the HyoDo markers was edited or is not alone,
+  it exits 2; 4.24.3 replaced everything between them. The `rev` line is still
+  rewritten, so a comment on that line is removed.
+- `PyYAML` is a new runtime dependency.
+- A local file or folder that a command cannot use no longer causes an uncaught
+  error. Examples are invalid UTF-8 and a folder without read permission. 4.24.3
+  could stop with an uncaught error and exit 1, or in a few cases with another
+  code. A command that stops for this now gives a reason and exits with its own
+  error code. That is 2 in most commands and 1 in `hyodo inspect
+  --remote-inventory` and `hyodo eye verify`. A command that can go on without
+  the file gives its usual result and exit code. The reason is on stdout where
+  the command already reports errors there, such as `hyodo connect --json` and
+  `hyodo inspect`, and otherwise on stderr.
+- `hyodo mcp config codex --write` now exits 2 if the file already has a `hyodo`
+  server that HyoDo did not write, or if the entry between the HyoDo markers was
+  edited. 4.24.3 added a second server, which made the file invalid TOML, or
+  replaced the edited entry without a backup.
+- `hyodo connect --write` and `hyodo mcp config --write` now make a new backup
+  each time before they change an existing file. 4.24.3 did not make one for a
+  file that it had written or recorded before, so later edits could be lost. If
+  the backup cannot be made, for example in a read-only folder, the command
+  exits 2 and does not change the file. An earlier backup is never replaced. If
+  `.bak` exists, the new backup is `.bak.1`, then `.bak.2`. 4.24.3 could replace
+  `.bak`. Only the owner can read a new backup on macOS and Linux; on Windows,
+  and on a disk without access rules such as exFAT, the system decides.
+- `hyodo connect claude-code` now keeps another hook that is in the same group
+  as the HyoDo hook. The HyoDo hook then moves to its own group. 4.24.3 removed
+  the other hook. All copies of the HyoDo hook are replaced by one. 4.24.3
+  replaced only the first. It exits 2 if the command of a HyoDo hook has other
+  options than HyoDo writes, such as `--root /other`. 4.24.3 could replace such
+  a hook.
+- `hyodo inspect` now exits 1 if a `--remote-inventory` file is one of the two
+  manifest files that it writes. 4.24.3 replaced that file. It exits 2 if
+  `.hyodo` or one of the two files is a symbolic link, or if one of the two is
+  not a regular file or has a second name (a hard link). 4.24.3 wrote through a
+  link.
+- `hyodo inspect` now lists a folder that it cannot read, and a named pipe,
+  socket or device, under `unreadable`, and counts it as expected in `coverage`.
+  4.24.3 left out such a folder, so the coverage looked complete.
+- `hyodo inspect` no longer reads the two manifest files that it writes, so they
+  are not in `files`, in the chunks or in `coverage`. A symbolic link to one of
+  them is listed under `unreadable`. 4.24.3 read them if they were in the
+  inspected folder, so each run changed the result of the next one.
+- `hyodo connect --status` now exits 2 if its own record cannot be read, is
+  damaged or has an unsupported schema. 4.24.3 exited 0 for invalid JSON and for
+  a record that it could not find because `.hyodo` was not a folder.
+
+### Added
+
+- Two-level dangerous-command findings in `hyodo safe`: ALWAYS BLOCK (`high`,
+  fails `--strict`) and WARN (`medium`, exit 0). See the
+  [rule list](docs/SAFE_RULES.md) (#739, #740).
+- `hyodo score --yeong-evidence FILE --subject-sha SHA` reports Eternity (Yeong)
+  evidence beside the five-input score. This evidence does not
+  change the score or its exit code. If the evidence file is missing, unreadable, or about another commit,
+  Eternity is `UNOBSERVED`. HyoDo does not judge the age of the evidence, so check
+  its time yourself. If one option is missing or the SHA is not a full commit or
+  artifact SHA, the command exits 2 (#738).
+- Optional artifact-bound check results for the independent verifier. A pass
+  stays within `HOST_REPORTED` and does not prove that a check ran (#747).
+
+### Changed
+
+- The optional `mutation` extra now pins mutmut 3.10.0 instead of 3.8.1.
+
+### Fixed
+
+Most fixes change a result, so the list above has them. These are the others:
+
+- The inspected Cursor 3.32.25 code treats exit 1 and exit 3 as a hook failure.
+  Without `"failClosed": true`, a `DENY` or `ASK` could therefore let the action
+  run. This was read from the code, not observed on a running host. It also
+  accepts `ask` in `preToolUse` but does not enforce it. Other Cursor versions
+  were not checked. See the
+  [verification receipt](docs/research/HOST_WRAPPER_CONTRACT_2026-12-14.md) (#747).
+- An invalid policy file is `UNOBSERVED` also if it is not UTF-8, and an invalid
+  display config is ignored. Any other unexpected error in `hyodo policy check`
+  and `hyodo event record` exits 2, or 0 with `--shadow`.
+- `hyodo connect pre-commit` follows the list indentation of the existing file.
+- `hyodo connect pre-commit` and `hyodo mcp config codex` keep Windows line ends
+  (CRLF). 4.24.3 changed them in the whole file.
+- A ledger whose last row has no newline stays readable after the next append.
+  4.24.3 joined the two rows in some ledgers and damaged both.
+- The independent verifier does not run repository filter programs or the
+  fsmonitor program when it observes a checkout (#747).
+
+### Evidence
+
+- See [the release receipt](docs/releases/5.0.0.md) for measured publication
+  and install evidence. Steps that nobody has measured stay `UNOBSERVED`.
+
 ## [4.24.3] - 2026-12-06
 
 Maintenance patch for the runtime-ownership evidence oracle.

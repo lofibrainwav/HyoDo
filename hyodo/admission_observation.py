@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import append_json_row
+
 ADMISSION_OBSERVATION_SCHEMA_VERSION = "hyodo.admission-observation/v1"
 ADMISSION_OBSERVATIONS_RELATIVE_PATH = Path(".hyodo") / "admission-observations.jsonl"
 DECISIONS = frozenset({"AUTO_RUN", "ASK_COMMANDER", "BLOCK", "UNKNOWN"})
@@ -84,8 +86,7 @@ def append_admission_observation(root: Path, raw: Any) -> dict[str, Any]:
 
     path = root / ADMISSION_OBSERVATIONS_RELATIVE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(serialized + "\n")
+    append_json_row(path, serialized)
     os.chmod(path, 0o600)
     return normalized
 

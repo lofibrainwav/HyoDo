@@ -35,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _lifecycle() -> Any:
+    if "factory.lifecycle" not in sys.modules:  # this test may be the first in its process
+        _load_factory_module()
     return sys.modules["factory.lifecycle"]
 
 

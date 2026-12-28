@@ -5,17 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.24.3 is the latest published release (2026-12-07 UTC). All nine
+HyoDo 5.0.0 is the latest published release (2026-12-27 UTC). All nine
 release-chain steps were observed, including PyPI provenance and install
-readback; see the [4.24.3 receipt](docs/releases/4.24.3.md). The official
+readback; see the [5.0.0 receipt](docs/releases/5.0.0.md). The official
 4.22.9 readback failed on a description link and remains recorded in the
 [4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.24.3 is the latest published release.
-HyoDo 4.24.3 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/4.24.3.md).
+HyoDo 5.0.0 is the latest published release.
+HyoDo 5.0.0 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/5.0.0.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +46,47 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 5.0.0 (released 2026-12-27 UTC)
+
+Make every valid Cursor native response exit 0, so that Cursor reads the decision
+instead of a hook failure (#747). This changes documented exit codes, so it is a
+major release.
+
+Add coverage to the dangerous-command check without weakening an existing block
+(#739, #740), and bind independent verification to original check artifacts (#747).
+
+### After 5.0.0: merge receipts
+
+The merge receipt commands and planner (#737, #739) were on main but were never
+published. Release review found five problems, so 5.0.0 does not contain them.
+They can return in a later release after all five are fixed and reviewed:
+
+1. Batch verification compares only member heads. It must also compare the
+   repository, the base commit, and the combined commit, or say that it does not.
+2. Contradictory input is accepted: a repeated JSON key keeps the last value, the
+   Python API accepts two spellings of one request number and requests that the
+   receipt does not have, and `--requests` ignores an empty item.
+3. The planner tells document-only requests to skip a recheck when the given main
+   commit is newer than their base. Only the repository can grant that exemption.
+4. Ledger writes are not atomic. Concurrent retries can store one receipt twice.
+   A failed mode change leaves the row behind, and a retry does not restore
+   `0600`.
+5. `--file` blocks forever on a named pipe that has no writer.
+
+### After 5.0.0: repository preflight
+
+`hyodo inspect --preflight` (#747) was on main but was never published. Release
+review found gaps in several rounds, so 5.0.0 does not contain it. It can return
+in a later release after these points are fixed and reviewed:
+
+1. The walk stops at a bare-repository candidate and still reports complete
+   coverage. A repository or a link inside it is then not reported. Every skipped
+   folder must be walked or named in the report.
+2. The coverage statement needs a test against an independent directory walk, not
+   only against chosen examples.
+3. The Git configuration reader treats some input that Git accepts as a gap. The
+   guide must say so, or the reader must accept it.
 
 ### 4.24.3 (released 2026-12-07 UTC)
 

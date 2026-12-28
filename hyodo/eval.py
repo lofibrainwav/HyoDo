@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from hyodo.json_input import append_json_row
+
 EVAL_RUNS_RELATIVE_DIR = Path(".hyodo") / "eval-runs"
 EVAL_LEDGER_RELATIVE_PATH = Path(".hyodo") / "eval-runs.jsonl"
 EVAL_SCHEMA_VERSION = "hyodo.eval-run/v1"
@@ -476,21 +478,20 @@ def _persist_result(
             json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         ledger_path = root / EVAL_LEDGER_RELATIVE_PATH
-        with ledger_path.open("a", encoding="utf-8") as ledger:
-            ledger.write(
-                json.dumps(
-                    {
-                        "schema_version": EVAL_SCHEMA_VERSION,
-                        "run_id": result["run_id"],
-                        "measured_at": result["measured_at"],
-                        "status": result["status"],
-                        "pass_rate": result["pass_rate"],
-                        "result_path": relative_result.as_posix(),
-                    },
-                    sort_keys=True,
-                )
-                + "\n"
-            )
+        append_json_row(
+            ledger_path,
+            json.dumps(
+                {
+                    "schema_version": EVAL_SCHEMA_VERSION,
+                    "run_id": result["run_id"],
+                    "measured_at": result["measured_at"],
+                    "status": result["status"],
+                    "pass_rate": result["pass_rate"],
+                    "result_path": relative_result.as_posix(),
+                },
+                sort_keys=True,
+            ),
+        )
     except OSError as exc:
         return 2, {"status": "UNOBSERVED", "reason": f"cannot persist eval result: {exc}"}
     return exit_code, {

@@ -20,6 +20,7 @@ from hyodo.events import (
     unevaluated_policy,
     validate_event,
 )
+from hyodo.json_input import parse_json
 from hyodo.policy import (
     POLICY_RELATIVE_PATH,
     POLICY_SCHEMA_ID,
@@ -96,7 +97,7 @@ def admission_record(
         else:
             assert file is not None
             text = Path(file).read_text(encoding="utf-8")
-        payload = json.loads(text)
+        payload = parse_json(text)
         normalized = append_admission_observation(Path(root).resolve(), payload)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         result = {"ok": False, "reasons": [str(error)], "exit_code": 2}
@@ -142,6 +143,20 @@ def _new_agent_event(
 
 
 _SKILLS_EXIT_CODES = {"ALLOW": 0, "DENY": 1, "UNOBSERVED": 2, "ASK": 3}
+
+
+def _existing_skills(root: Path, *, json_output: bool) -> list[dict[str, Any]]:
+    """Return the stored skills; stop when a damaged manifest would be replaced."""
+    manifest, status = load_manifest(root)
+    if status != "malformed":
+        return list(manifest["skills"]) if manifest is not None else []
+    message = f"{root / SKILLS_MANIFEST_RELATIVE_PATH} exists but cannot be read; not replaced"
+    if json_output:
+        error = {"ok": False, "reasons": ["manifest_malformed"], "message": message, "exit_code": 2}
+        console.print_json(json.dumps(error))
+    else:
+        console.print(message, style="red", markup=False)
+    raise typer.Exit(2)
 
 
 def _skills_ingest_from_node(
@@ -204,6 +219,11 @@ def _skills_ingest_from_node(
 
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
+    # Only a decision that would change the manifest needs to read it. That is before the
+    # first ledger row, so a refusal leaves every file as it was; a denial is recorded.
+    existing_skills: list[dict[str, Any]] = []
+    if decision.decision == "ALLOW" or (decision.decision == "ASK" and yes):
+        existing_skills = _existing_skills(root_path, json_output=json_output)
     stamped = apply_decision_to_event(normalized, decision)
     append_agent_event(root_path, stamped)
 
@@ -222,13 +242,6 @@ def _skills_ingest_from_node(
             if append_agent_event(root_path, approval_normalized):
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
-
-    manifest_data, manifest_status = load_manifest(root_path)
-    existing_skills = (
-        list(manifest_data.get("skills", []))
-        if manifest_data is not None and manifest_status == "ok"
-        else []
-    )
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":
@@ -360,6 +373,11 @@ def skills_ingest(
 
     observed = count_run_events(root_path, run_id)
     decision = evaluate_policy(normalized, cfg, observed_steps=observed, root=root_path)
+    # Only a decision that would change the manifest needs to read it. That is before the
+    # first ledger row, so a refusal leaves every file as it was; a denial is recorded.
+    existing_skills: list[dict[str, Any]] = []
+    if decision.decision == "ALLOW" or (decision.decision == "ASK" and yes):
+        existing_skills = _existing_skills(root_path, json_output=json_output)
     stamped = apply_decision_to_event(normalized, decision)
     append_agent_event(root_path, stamped)
 
@@ -378,13 +396,6 @@ def skills_ingest(
             if append_agent_event(root_path, approval_normalized):
                 approval_event_id = approval_normalized["event_id"]
                 effective_decision = "ALLOW"
-
-    manifest_data, manifest_status = load_manifest(root_path)
-    existing_skills = (
-        list(manifest_data.get("skills", []))
-        if manifest_data is not None and manifest_status == "ok"
-        else []
-    )
 
     compiled_rule_count = 0
     if effective_decision == "ALLOW":

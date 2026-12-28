@@ -34,6 +34,7 @@ from hyodo.events import (
     unevaluated_policy,
     validate_event,
 )
+from hyodo.json_input import parse_json
 from hyodo.phash import UnsupportedImageError, decode_image_grayscale, phash_dct64
 from hyodo.policy import (
     PolicyConfig,
@@ -90,7 +91,7 @@ def load_capture_command(root: Path) -> list[str] | None:
     env_value = os.environ.get(CAPTURE_COMMAND_ENV_VAR)
     if env_value:
         try:
-            parsed = json.loads(env_value)
+            parsed = parse_json(env_value)
         except json.JSONDecodeError:
             return None
         if isinstance(parsed, list) and all(isinstance(item, str) and item for item in parsed):

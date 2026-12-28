@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
+from hyodo.json_input import parse_json
 from hyodo.user_state import (
     USER_STATE_ENV_VAR,
     checkout_shadow,
@@ -208,17 +209,16 @@ def load_gates_config(root: Path) -> GatesConfig | None:
     the user's suite.
     """
     path = root / GATES_CONFIG_RELATIVE_PATH
-    if not path.exists():
-        return None
-
     try:
+        if not path.exists():
+            return None
         raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise GatesConfigError(f"{path}: could not read file: {exc}") from exc
 
     try:
         raw = tomllib.loads(raw_text)
-    except tomllib.TOMLDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise GatesConfigError(f"{path}: invalid TOML: {exc}") from exc
 
     schema = raw.get("schema")
@@ -1169,7 +1169,7 @@ def _read_pyproject(path: Path, display: str, problems: list[str] | None) -> dic
         return None
     try:
         return tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         _report(
             problems,
             f"{display} is not valid TOML ({exc}); HyoDo did not use it to propose gates.",
@@ -1439,7 +1439,7 @@ def _runner_signals_in(directory: Path, prefix: str) -> list[str]:
     if pipfile.is_file():
         try:
             data = tomllib.loads(pipfile.read_bytes().decode("utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        except (OSError, ValueError, RecursionError):
             data = {}
         for section in ("packages", "dev-packages"):
             if any(
@@ -1552,7 +1552,7 @@ def _read_package_json(
     if text is None:
         return None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None

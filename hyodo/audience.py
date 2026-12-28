@@ -75,7 +75,7 @@ def load_config(root: Path) -> dict[str, Any] | None:
     path = Path(root) / CONFIG_RELATIVE_PATH
     try:
         raw_text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     try:
         raw = tomllib.loads(raw_text)

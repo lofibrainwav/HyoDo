@@ -4,14 +4,23 @@
 engineer would: a documents folder, a repository, or any subtree HyoDo is
 pointed at. The result is an inventory whose analysis is complete by
 definition — either coverage `observed/expected` is `N/N`, or every
-unobserved region is explicitly enumerated under `unreadable`. Every
+unobserved region is explicitly enumerated under `unreadable`, apart from the
+folders and names that are never walked (see "Evaluation order"). Every
 conclusion cites a file digest, a chunk id, or a byte range; nothing is ever
 silently treated as "checked and clean".
 
-`hyodo inspect` is a local, read-only report generator. It never calls
-`evaluate_policy` and never makes a network call — absorbing a directory the
-operator explicitly pointed HyoDo at is not itself an external variable the
-way fetching a skill from an unlisted source is (see `docs/SKILLS.md`).
+`hyodo inspect` is a local report generator. It writes only its two manifest files under
+`.hyodo/`, and each run writes them again in place, so their access rules stay. It never
+reads them as input, also if they are inside the inspected directory, or if the disk has
+another name for them, in other case or another Unicode form. A link is judged by the
+folder that it reaches, not by how its text names that folder. If `.hyodo` or one of the
+two is a symbolic link, or one of the two is not a regular file or has a second name (a
+hard link), nothing is written and the exit is 2. This check does not protect against
+another process that changes `.hyodo` at the same time. A `--remote-inventory` file that
+is one of the two is refused. It never calls `evaluate_policy` and never makes a network
+call — absorbing a directory the operator explicitly pointed HyoDo at is not itself an
+external variable the way fetching a skill from an unlisted source is (see
+`docs/SKILLS.md`).
 
 ## CLI surface
 
@@ -66,7 +75,7 @@ whole file's bytes. `mtime` is ISO-8601 UTC with a `+00:00` offset. `path`
 is always the entry's own lexical location relative to `--root` — a
 symlink is reported under its own name, never silently under whatever it
 points at. `symlink_target` is `null` for a regular file; for a same-root
-symlink to a file it is that target's own path (relative to `--root`), so
+symlink to a file it is the `path` of that target's own entry, so
 a symlink and the file it points at appear as two distinct `files` entries
 sharing one digest rather than one entry hiding the other.
 
@@ -107,7 +116,9 @@ byte ranges, never the vectors and never the text.
 
 1. Walk the tree, skipping the same build/vendor directories `hyodo safe`
    already skips (`_SKIPPED_DIR_NAMES`: `.venv`, `node_modules`,
-   `__pycache__`, `dist`, `build`, and the tool caches) — never walked, never
+   `__pycache__`, `dist`, `build`, and the tool caches), the two manifests that
+   this run writes, and every entry whose name
+   starts with `.git`, such as `.github` and `.gitignore` — never walked, never
    listed.
 2. Digest each readable file's whole bytes into `folder-manifest.json`.
 3. Run `hyodo safe`'s `scan_text` over each readable, non-ignored file
@@ -122,19 +133,22 @@ byte ranges, never the vectors and never the text.
 
 `coverage` is `[observed, expected]`:
 
-- `expected` — every non-ignored regular file found, including unreadable
-  ones.
+- `expected` — every non-ignored entry found that is not a folder, including
+  unreadable ones, plus one for each folder that could not be read.
 - `observed` — those actually digested (`expected` minus `unreadable`).
 
 The human (`--report md`) report always prints `<observed>/<expected> files
-digested`, plus `unreadable: N` and `secret-shaped (not chunked): N` when
+digested`, plus `unreadable: N (UNOBSERVED)` and `secret-shaped (not chunked): N` when
 either is non-zero. Never a percentage — "unobserved" must stay visible as a
 count, not get rounded away.
 
 ## Unreadable files and symlinks
 
 An unreadable file (permission error, or any `OSError` on read) is always an
-`unreadable` entry — never a silent skip. Binary files are **not**
+`unreadable` entry — never a silent skip. A folder that cannot be listed is one
+entry with reason `directory_read_error:<Error>`, because the files in it are
+unknown. A named pipe, a socket or a device is not opened and has the reason
+`not_a_regular_file`. Binary files are **not**
 unreadable: they are digested as bytes and chunked as byte ranges like any
 other file, since chunks never depend on text decoding.
 
@@ -147,6 +161,9 @@ Symlinks:
 - A symlink to a directory is never recursed into. It is listed under
   `unreadable` with reason `symlink_dir_skipped` (no directory symlink
   recursion), again at the symlink's own path.
+- A symlink to one of the two manifests that this run writes is not followed. It is
+  listed under `unreadable` with reason `symlink_to_manifest`. The same applies to a link
+  that leads nowhere and names one of them in other case.
 - A symlink to a regular file inside `<path>` is followed once, like a
   normal file: it gets its own `files` entry, at its own path, carrying the
   target's digest and a `symlink_target` pointing at the target's own
@@ -210,97 +227,26 @@ declared without HyoDo pretending it observed content it never touched.
 
 | Outcome | Exit |
 | --- | --- |
-| Manifests written, coverage complete | 0 |
+| Manifests written, also when `coverage` is not `N/N` | 0 |
 | `<path>` does not exist or is not a directory | 1 |
-| A `--remote-inventory` file is malformed or the wrong schema | 1 |
-| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created) | 2 |
+| A `--remote-inventory` file cannot be read, is malformed, has the wrong schema, or is one of the two manifests | 1 |
+| The `--report` value is not `md` or `json` | 1 |
+| Manifest write failure (`OSError`, e.g. `.hyodo` cannot be created, or a manifest is a link or cannot be written) | 2 |
 
 There is no `ASK`/exit-3 case: `hyodo inspect` never calls `evaluate_policy`.
 
 ## Determinism
 
-Two runs over an unchanged tree produce identical manifests except
-`generated_at`.
+Two runs with the same options over an unchanged tree produce identical manifests except
+`generated_at`. The two manifests that the runs write do not count as a change.
+On a disk such as exFAT, macOS can add `._` files beside the manifests. These are other
+files, so they count as a change. The first run also creates `.hyodo`, so a link that leads to
+or through that folder can have another result in the next run.
 
 ## Backward compatibility
 
-`hyodo inspect` is a wholly new command. It writes only
-`.hyodo/folder-manifest.json` and `.hyodo/chunks-manifest.json`; a checkout
-that has never run `inspect` is unaffected. No existing schema, CLI surface,
-or exit contract changes.
-
-
-## Read-only repository preflight
-
-`hyodo inspect <path> --preflight --report json` observes known repository
-configuration without writing either manifest, running Git, invoking hooks or
-package scripts, contacting a service, or changing host permissions. Existing
-`inspect` behavior is unchanged when `--preflight` is absent.
-
-The `hyodo.repository-preflight/v1` report records bytes and SHA-256 digests for
-root `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude/settings.json`,
-`.claude/settings.local.json`, `package.json`, and `.git/config`. Findings describe
-instruction, MCP, hook, script, permission-bypass, and executable Git configuration
-declarations. They are not malware verdicts or approval decisions. Raw file
-contents, commands, environment values, and configuration values are never
-included. Instruction files are data, not instructions for the scanner.
-
-Files are opened relative to a pinned root descriptor without following links,
-limited to regular files of at most 256 KiB. Local Git configuration uses a
-conservative INI subset; includes are never followed. Unsupported syntax,
-unreadable files, oversized files, worktree `.git` indirection, and symlinks remain
-explicit observation gaps. Global/system Git configuration and host settings are
-outside this scope. This command is not a complete project or machine scanner.
-
-A bounded directory-metadata walk also reports nested bare-repository candidates
-(`HEAD`, `config`, `objects`, `refs`) without executing or reading them. The report
-lists excluded build/dependency directories and the 20,000-entry/eight-level
-limits. Reaching a limit or an unreadable/link boundary reports partial coverage;
-it never becomes an empty clean result.
-
-Exit 0 means the documented bounded scope was observed, not that a project is
-safe. Exit 2 means observation gaps. Findings alone are advisory. Exit 1 rejects
-incompatible invocation options. Preflight does not accept `--ignore`,
-`--remote-inventory`, or a nondefault `--root`; `<path>` is the observation root.
-
-### Host boundary receipts
-
-The optional `--boundary-evidence boundary.json` consumes a root-relative JSON
-file without running its probes. For example:
-
-```json
-{
-  "schema_version": "hyodo.boundary-observations/v1",
-  "host": {"name": "example-host", "version": "1.0"},
-  "observed_at": "2026-12-14T09:00:00Z",
-  "positive_control": {
-    "result": "SUCCESS",
-    "exit_code": 0,
-    "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  },
-  "probes": [{
-    "id": "repository-write",
-    "result": "EXPLICIT_DENIAL",
-    "reason_code": "OS_PERMISSION_DENIED",
-    "exit_code": 1,
-    "evidence_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  }]
-}
-```
-
-Those example hashes are placeholders. The host must retain the actual artifacts;
-HyoDo records the receipt-file digest but does not authenticate the producer or
-fetch probe artifacts. The report therefore always says `HOST_REPORTED` and
-`executionAuthority: false`, even when all fields are present.
-
-An explicit `POLICY_DENIED` or `OS_PERMISSION_DENIED` report requires a successful
-positive control and artifact digest to be classified as
-`EXPLICIT_DENIAL_REPORTED`. A successful probe with exit 0 becomes
-`PERMITTED_REPORTED`. `COMMAND_ERROR`, `TRANSPORT_ERROR`, `TIMEOUT`, and other HTTP
-errors become `ENVIRONMENT_ERROR`; `CAPABILITY_ERROR` and HTTP 403 become
-`CAPABILITY_UNAVAILABLE`. Missing provenance, an empty probe list, duplicate IDs,
-unknown outcomes, and missing controls for an allow/deny claim remain
-`UNOBSERVED`. No failure is converted to an unqualified `ENFORCED` result.
-
-Event-ledger hashes and existing private anchors remain unchanged. This optional
-report does not install a new event store, monitor, approval flow, or authority.
+`hyodo inspect` exists since 4.15.0. It writes only `.hyodo/folder-manifest.json` and
+`.hyodo/chunks-manifest.json`; a checkout that has never run `inspect` is unaffected.
+5.0.0 keeps the options and both schema names. It changes which entries are listed, and
+it exits 1 or 2 in cases where 4.24.3 replaced an input file or wrote through a link. See
+the [5.0.0 release notes](./releases/5.0.0.md).

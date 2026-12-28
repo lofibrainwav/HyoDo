@@ -182,7 +182,7 @@ def load_policy_config(path: Path) -> PolicyConfig:
     """Load and validate a policy.toml. Raises PolicyConfigError on bad shape."""
     try:
         raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise PolicyConfigError(f"{path}: unreadable ({exc})") from exc
     try:
         raw = tomllib.loads(raw_text)
@@ -312,11 +312,11 @@ def load_policy_config(path: Path) -> PolicyConfig:
 
 def try_load_policy(path: Path) -> tuple[PolicyConfig | None, str | None]:
     """Load policy without raising. Returns ``(config, error_code)``."""
-    if not path.exists():
-        return None, "policy_missing"
     try:
+        if not path.exists():
+            return None, "policy_missing"
         return load_policy_config(path), None
-    except PolicyConfigError:
+    except (OSError, PolicyConfigError):
         return None, "policy_invalid"
 
 

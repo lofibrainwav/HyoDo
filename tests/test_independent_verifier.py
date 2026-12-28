@@ -227,6 +227,8 @@ def test_gitlink_is_unobserved_without_entering_submodule(tmp_path: Path) -> Non
         ],
         check=True,
     )
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "add entry"], check=True)
     assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
 
 
@@ -241,4 +243,45 @@ def test_nonempty_unicode_whitespace_filter_is_not_treated_as_disabled(tmp_path:
     )
     (tmp_path / ".git/info/attributes").write_text("x filter=canary\n")
     (tmp_path / "x").write_text("modified tracked bytes")
+    assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"
+
+
+def test_a_staged_submodule_removal_is_dirty(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    _repo(tmp_path)
+    git("update-index", "--add", "--cacheinfo", f"160000,{git('rev-parse', 'HEAD')},sub")
+    git("commit", "-qm", "add a submodule entry")
+    git("config", "diff.ignoreSubmodules", "all")
+    git("rm", "-q", "--cached", "sub")
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+    head = git("rev-parse", "HEAD")
+    git("commit", "-qm", "remove it")
+    assert observe_candidate(tmp_path)["worktree"] == "CLEAN"
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},one")
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},two")
+    git("commit", "-qm", "two entries")
+    git("rm", "-q", "--cached", "one")
+    assert observe_candidate(tmp_path)["worktree"] == "DIRTY"
+
+
+def test_active_filter_is_found_for_a_name_with_a_carriage_return(tmp_path: Path) -> None:
+    import subprocess
+
+    from hyodo.independent_verifier import observe_candidate
+
+    _repo(tmp_path)
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+    path = tmp_path / "a\rb.bin"
+    path.write_text("tracked")
+    subprocess.run([*git, "add", "--", path.name], check=True)
+    subprocess.run([*git, "commit", "-qm", "add"], check=True)
+    subprocess.run([*git, "config", "filter.canary.clean", "never-run-this"], check=True)
+    (tmp_path / ".git/info/attributes").write_text("*.bin filter=canary\n")
+    path.write_text("changed bytes")
     assert observe_candidate(tmp_path)["worktree"] == "UNOBSERVED"

@@ -236,7 +236,7 @@ def test_event_loader_failures_preserve_native_error_and_shadow_contracts(
                 # Python versions differ in their JSON depth limit. Exercise
                 # the decoder failure on every supported interpreter as well
                 # as the real deeply nested input above.
-                def recursion_failure(_text: str):
+                def recursion_failure(_text: str, **_options: object):
                     raise RecursionError("decoder nesting limit")
 
                 patch.setattr(events.json, "loads", recursion_failure)
@@ -266,7 +266,7 @@ def test_event_loader_reports_decoder_recursion_for_text_and_file(
     path = tmp_path / "event.json"
     path.write_text("{}")
 
-    def recursion_failure(_text: str):
+    def recursion_failure(_text: str, **_options: object):
         raise RecursionError("decoder nesting limit")
 
     monkeypatch.setattr(events.json, "loads", recursion_failure)

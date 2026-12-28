@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from hyodo.events import content_digest
+from hyodo.json_input import parse_json, refusal_code
 from hyodo.virtues import CANONICAL_VIRTUE_KEYS
 
 SKILLS_MANIFEST_SCHEMA = "hyodo.skills-manifest/v1"
@@ -282,7 +283,7 @@ def resolve_source(root: Path, source: str) -> ParsedSource:
         rel_str = source
     try:
         text = resolved.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return ParsedSource(
             kind="path",
             raw_source=source,
@@ -340,12 +341,12 @@ def parse_node_retrieval_file(path: Path) -> tuple[dict[str, Any] | None, list[s
     """
     try:
         raw_text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None, ["file_unreadable"]
     try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError:
-        return None, ["invalid_json"]
+        data = parse_json(raw_text)
+    except json.JSONDecodeError as exc:
+        return None, [refusal_code(exc)]
     if not isinstance(data, dict):
         return None, ["invalid_field:root"]
     return data, []
@@ -562,20 +563,22 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
     """Load ``manifest.json``. Returns ``(manifest_or_none, status)``.
 
     ``status`` is one of ``"ok"``, ``"missing"``, ``"malformed"``. A malformed
-    manifest is treated as empty by callers, never crashed on.
+    manifest is never crashed on, and the ingest commands do not replace it.
     """
     path = root / MANIFEST_RELATIVE_PATH
     if not path.exists():
         return None, "missing"
+    if not path.is_file():
+        return None, "malformed"
     try:
         raw_text = path.read_text(encoding="utf-8")
-        data = json.loads(raw_text)
-    except (OSError, json.JSONDecodeError):
+        data = parse_json(raw_text)
+    except (OSError, ValueError):
         return None, "malformed"
     if not isinstance(data, dict) or data.get("schema") != SKILLS_MANIFEST_SCHEMA:
         return None, "malformed"
     skills = data.get("skills")
-    if not isinstance(skills, list):
+    if not isinstance(skills, list) or not all(isinstance(row, dict) for row in skills):
         return None, "malformed"
     return data, "ok"
 
@@ -806,7 +809,7 @@ def _rules_for_manifest_entry(entry: dict[str, Any], root: Path) -> list[Rule]:
         return []
     try:
         text = target.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return []
     name = entry.get("name")
     skill_name = name if isinstance(name, str) and name else skill_name_for(target)
@@ -830,6 +833,8 @@ def _source_digest_mismatch(entry: dict[str, Any], root: Path) -> bool:
         current = target.read_text(encoding="utf-8")
     except OSError:
         return False
+    except UnicodeError:
+        return True  # it was text when it was ingested
     return content_digest(current) != expected
 
 
