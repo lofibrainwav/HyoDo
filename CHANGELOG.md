@@ -5,6 +5,15 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - Unreleased
+
+Adds the `hyodo instrument` panel: six evidence gauges
+(Jin-seon-mi-in-hyo-yeong), read side by side, never summed. Jin reads
+claim-observation receipts; Seon reads declared-rule conformance and Hyo
+reads burden/respect proxies from `--events` records. Axes without
+evidence read UNOBSERVED, never zero. The generational care story behind
+the name is told in PHILOSOPHY.md and on hyodo.app.
+
 ## [5.0.0] - 2026-12-27
 
 Adds dangerous-command coverage to `hyodo safe` and artifact-bound
