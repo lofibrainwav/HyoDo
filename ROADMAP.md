@@ -5,18 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 5.0.0 is the latest published release (2026-12-27 UTC). All nine
+HyoDo 5.1.0 is the latest published release (2026-12-29 UTC). All nine
 release-chain steps were observed, including PyPI provenance and install
-readback; see the [5.0.0 receipt](docs/releases/5.0.0.md). The official
+readback; see the [5.1.0 receipt](docs/releases/5.1.0.md). The official
 4.22.9 readback failed on a description link and remains recorded in the
 [4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 5.0.0 is the latest published release.
-HyoDo 5.1.0 is the current release target recorded by VERSION and is
-not yet published. See the [5.0.0 release receipt](docs/releases/5.0.0.md)
-for the published baseline.
+HyoDo 5.1.0 is the current release target recorded by VERSION and has been
+published. See the [5.1.0 release receipt](docs/releases/5.1.0.md).
+
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -48,7 +47,7 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 5.1.0 (release target, not yet published)
+### 5.1.0 (released 2026-12-29 UTC)
 
 The instrument panel: six evidence gauges, never summed, with Jin, Seon,
 and Hyo wired to receipts and event records; unwired axes read
