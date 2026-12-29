@@ -10,10 +10,10 @@ unknown. It is an open framework for examining human–AI work through evidence,
 not a moral judge or an agent runtime. HyoDo records what it can observe; the
 integrating host still owns orchestration and action authority.
 
-### The name: 효도, a loop of care
+### The name: hyodo, a loop of care
 
-효도 is often translated as "filial devotion," but the closer word is care —
-마음씀, looking after someone. My father spent his life serving our family.
+hyodo is often translated as "filial devotion," but the closer word is care —
+maeum-sseum, looking after someone. My father spent his life serving our family.
 Now that he is older and weaker, it is my turn to call, to check in, to look
 after him — the way I watched him look after my grandfather. My son sees
 that, and one day he will do the same. That is the loop: care received,
@@ -25,7 +25,7 @@ truth has to come first. Without truth, goodness, beauty, humanity, care,
 and continuity all collapse; an agent that says "done" when it is not done
 cannot be trusted with anyone.
 
-진선미인효영 — truth, goodness, beauty, humanity, care, eternity — is a
+Jin-seon-mi-in-hyo-yeong — truth, goodness, beauty, humanity, care, eternity — is a
 posture I built for that purpose: a mirror an agent can check itself
 against, how it stands and how it knows itself. It is not a moral judge.
 It is how the agent keeps its word.
@@ -35,7 +35,7 @@ recorder than a thermometer: it does not measure goodness, beauty, or
 eternity directly, and it does not directly measure an agent's weak spots
 either. It records the state of the evidence, the proxies it discloses, and,
 honestly, what remains `UNOBSERVED`. The posture — the mirror — is a
-separate layer from the receipts. 중용, the mean, is practiced, not scored.
+separate layer from the receipts. Jungyong, the mean, is practiced, not scored.
 
 ## 2. Six reference values
 
