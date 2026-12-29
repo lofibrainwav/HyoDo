@@ -56,12 +56,23 @@ existing `.hyodo/history.jsonl` gate receipts (PASS = matched, FAIL =
 mismatched with no correction payload, SKIP/UNOBSERVED = unobserved).
 No receipt source means Jin reads `UNOBSERVED` too.
 
-The other five gauges read `UNOBSERVED` in this phase. That blank is the
-honesty proof, not a gap to hide: an axis leaves `UNOBSERVED` only when a
-calibrated proxy exists for it. Display labels name the proxy, never the
-virtue itself — Seon is "declared-rule conformance", Yeong is "continuity
-evidence" — because the instrument cannot know goodness or eternity, and
-the label must not pretend otherwise.
+Display labels name the proxy, never the virtue itself — Seon is
+"declared-rule conformance", Yeong is "continuity evidence" — because the
+instrument cannot know goodness or eternity, and the label must not
+pretend otherwise.
+
+## Phase 2: Seon and Hyo wired into the panel
+
+Seon (goodness) and Hyo (care) are wired into `hyodo instrument` via
+`--events <events.jsonl>` (gate/policy/step/check-in records; see
+`hyodo/instrument_seon_hyo.py` for accepted shapes). Seon reads
+declared-rule conformance only, with `who_decides_good` stated on the
+reading; Hyo reads burden/respect proxies, weakest observed sub-proxy
+setting the band. Band edges may be declared in `posture.yaml` under the
+goodness/hyo `thresholds`. Wiring is not evidence: with no event records
+both gauges read `UNOBSERVED`, exactly like the three still-unwired axes
+(beauty, benevolence, eternity). That blank is the honesty proof, not a
+gap to hide.
 
 ## Posture and calibration
 
