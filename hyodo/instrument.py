@@ -151,9 +151,7 @@ def _hyo_thresholds(posture: Posture) -> HyoThresholds:
     )
 
 
-def _from_seon_hyo(
-    posture: Posture, axis: str, raw: Mapping[str, Any], proxy: str
-) -> GaugeReading:
+def _from_seon_hyo(posture: Posture, axis: str, raw: Mapping[str, Any], proxy: str) -> GaugeReading:
     """Adapt a Seon/Hyo aggregator dict onto the canonical panel axis.
 
     The aggregators key themselves ``seon``/``hyo``; the panel keys are
@@ -313,8 +311,8 @@ __all__ = [
     "AXIS_LABELS",
     "HYO_PROXY",
     "JIN_PROXY",
-    "SEON_PROXY",
     "NO_PROXY_YET",
+    "SEON_PROXY",
     "GaugeReading",
     "instrument_payload",
     "read_instrument",
