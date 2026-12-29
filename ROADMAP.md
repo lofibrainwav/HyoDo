@@ -5,17 +5,17 @@ when implementation, tests, documentation, and release evidence agree.
 
 ## Current public baseline
 
-HyoDo 4.24.3 is the latest published release (2026-12-07 UTC). All nine
+HyoDo 5.0.0 is the latest published release (2026-12-27 UTC). All nine
 release-chain steps were observed, including PyPI provenance and install
-readback; see the [4.24.3 receipt](docs/releases/4.24.3.md). The official
+readback; see the [5.0.0 receipt](docs/releases/5.0.0.md). The official
 4.22.9 readback failed on a description link and remains recorded in the
 [4.22.9 receipt](docs/releases/4.22.9.md).
 
 ## Current release
 
-HyoDo 4.24.3 is the latest published release.
-HyoDo 5.0.0 is the current release target recorded by VERSION, not yet
-published. See the [release receipt](docs/releases/5.0.0.md).
+HyoDo 5.0.0 is the latest published release.
+HyoDo 5.0.0 is the current release target recorded by VERSION and has
+been published. See the [release receipt](docs/releases/5.0.0.md).
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -47,7 +47,7 @@ evidence is not converted into a pass.
 
 ## Current focus
 
-### 5.0.0 (release target)
+### 5.0.0 (released 2026-12-27 UTC)
 
 Make every valid Cursor native response exit 0, so that Cursor reads the decision
 instead of a hook failure (#747). This changes documented exit codes, so it is a
