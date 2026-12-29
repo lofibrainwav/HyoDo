@@ -8,12 +8,12 @@ Philosophy branding is intentional. Every public label pairs with a
 
 ## The name: hyodo, a loop of care
 
-hyodo is often translated as "filial devotion," but the closer word is care —
-maeum-sseum, looking after someone. My father spent his life serving our family.
-Now that he is older and weaker, it is my turn to call, to check in, to look
-after him — the way I watched him look after my grandfather. My son sees
-that, and one day he will do the same. That is the loop: care received,
-care returned, across generations.
+hyodo is often translated as "filial devotion," but the closer word is
+care — maeum-sseum, looking after someone. My father spent his life
+serving our family. Now that he is older and weaker, it is my turn to
+call, to check in, to look after him — the way I watched him look after
+my grandfather. My son sees that, and one day he will do the same. That
+is the loop: care received, care returned, across generations.
 
 HyoDo is the hope that an agent can enter that loop too — truly
 understanding what a person intends, and caring for them that way. For that,
@@ -21,10 +21,10 @@ truth has to come first. Without truth, goodness, beauty, humanity, care,
 and continuity all collapse; an agent that says "done" when it is not done
 cannot be trusted with anyone.
 
-Jin-seon-mi-in-hyo-yeong — truth, goodness, beauty, humanity, care, eternity — is a
-posture I built for that purpose: a mirror an agent can check itself
-against, how it stands and how it knows itself. It is not a moral judge.
-It is how the agent keeps its word.
+Jin-seon-mi-in-hyo-yeong — truth, goodness, beauty, humanity, care,
+eternity — is a posture I built for that purpose: a mirror an agent can
+check itself against, how it stands and how it knows itself. It is not a
+moral judge. It is how the agent keeps its word.
 
 That also bounds what HyoDo itself claims. It is closer to a flight
 recorder than a thermometer: it does not measure goodness, beauty, or
