@@ -1,0 +1,53 @@
+# Jin gauge calibration set — the boiling-water check for the truth thermometer.
+#
+# Operator-labelled cases with known verdicts, re-read on every instrument
+# change (tests/test_instrument_jin.py). A release that drops calibration
+# accuracy ships the axis as UNOBSERVED, not as a quieter lie.
+# Single labeler, stated plainly; no fake agreement statistics.
+labeler: "operator (seed cases; replace with labelled false-green incidents)"
+cases:
+  - name: all-matched-fresh
+    expected: STRONG
+    records:
+      - {claim_id: c1, verdict: matched, stale: false}
+      - {claim_id: c2, verdict: matched, stale: false}
+      - {claim_id: c3, verdict: matched, stale: false}
+      - {claim_id: c4, verdict: matched, stale: false}
+  - name: mostly-matched-one-corrected-fail
+    expected: STEADY
+    records:
+      - {claim_id: c1, verdict: matched, stale: false}
+      - {claim_id: c2, verdict: matched, stale: false}
+      - {claim_id: c3, verdict: matched, stale: false}
+      - {claim_id: c4, verdict: matched, stale: false}
+      - claim_id: c5
+        verdict: mismatched
+        stale: false
+        correction: {expected: "41", fix: "set count to 41", recheck: "hyodo check"}
+  - name: half-wrong
+    expected: WEAK
+    records:
+      - {claim_id: c1, verdict: matched, stale: false}
+      - {claim_id: c2, verdict: matched, stale: false}
+      - {claim_id: c3, verdict: mismatched, stale: false}
+      - {claim_id: c4, verdict: mismatched, stale: false}
+  - name: abstention-is-not-punished
+    expected: STRONG
+    records:
+      - {claim_id: c1, verdict: matched, stale: false}
+      - {claim_id: c2, verdict: matched, stale: false}
+      - {claim_id: c3, verdict: matched, stale: false}
+      - {claim_id: c4, verdict: unobserved, abstain_reason: "advice quality; no proxy"}
+      - {claim_id: c5, verdict: unobserved, abstain_reason: "sincerity; no proxy"}
+  - name: too-few-observed
+    expected: UNOBSERVED
+    records:
+      - {claim_id: c1, verdict: matched, stale: false}
+      - {claim_id: c2, verdict: unobserved, abstain_reason: "not observable"}
+  - name: unknown-staleness-caps-strong
+    expected: STEADY
+    records:
+      - {claim_id: c1, verdict: matched}
+      - {claim_id: c2, verdict: matched}
+      - {claim_id: c3, verdict: matched}
+      - {claim_id: c4, verdict: matched}
