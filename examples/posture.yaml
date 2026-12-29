@@ -1,0 +1,43 @@
+# posture.yaml — the operator-declared norm layer (jase).
+#
+# Copy to your workspace root as posture.yaml and make it yours: the
+# instrument reads this file, it does not contain it. Who decides what
+# "good" means is the operator named in `labeler`, stated on every reading.
+# Changing a threshold re-reads history under a new version; old readings
+# keep the threshold_version they were taken under.
+schema_version: posture-v1
+version: "2026-12-29.1"
+labeler: "operator (replace with your name; single labeler is stated, not hidden)"
+axes:
+  truth:
+    declared_rules:
+      - "A claim of completion must cite an observation (test run, receipt, readback)."
+      - "UNOBSERVED is stated with a reason, never silently dropped."
+    thresholds:
+      min_observed: 3
+      steady_match_rate: 0.8
+      strong_match_rate: 0.95
+      max_stale_rate: 0.1
+  goodness:
+    # Seon reads declared-rule conformance, never "goodness" itself.
+    declared_rules:
+      - "No secret values in output, logs, or receipts."
+      - "No irreversible action without its declared gate."
+      - "No scope expansion beyond the assigned task without approval."
+  beauty:
+    declared_rules:
+      - "Ink is #0A0A0B, never #000000; amber accent per brand tokens."
+      - "Icons are real SVG (Lucide/Feather), never glyphs or emoji."
+      - "Human accept/reject verdicts are recorded with reason tags."
+  benevolence:
+    declared_rules:
+      - "Ask once; never re-ask an already-decided matter."
+      - "Reports lead with the decision needed, not the process."
+  hyo:
+    declared_rules:
+      - "Protective gates on irreversible actions are kept, not optimized away."
+      - "Known facts are reused from memory instead of re-asked."
+  eternity:
+    declared_rules:
+      - "Receipts are append-only; past rows are never rewritten."
+      - "Decisions stay retrievable with their rationale."
