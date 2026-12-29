@@ -271,6 +271,7 @@ class CalibrationResult:
 
     @property
     def passed(self) -> bool:
+        """True when the gauge still reads this labelled case as expected."""
         return self.expected == self.actual
 
 

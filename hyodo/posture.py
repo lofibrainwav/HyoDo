@@ -77,6 +77,7 @@ class Posture:
         return f"posture@{self.version}"
 
     def axis(self, key: str) -> AxisPosture:
+        """Declared posture for one axis key; unknown keys raise KeyError."""
         for axis in self.axes:
             if axis.key == key:
                 return axis

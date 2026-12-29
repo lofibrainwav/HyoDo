@@ -75,6 +75,7 @@ class GaugeReading:
             )
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON-ready gauge reading; no composite field, by construction."""
         return {
             "axis": self.axis,
             "label": self.label,
