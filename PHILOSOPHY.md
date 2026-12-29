@@ -26,6 +26,13 @@ posture I built for that purpose: a mirror an agent can check itself
 against, how it stands and how it knows itself. It is not a moral judge.
 It is how the agent keeps its word.
 
+That also bounds what HyoDo itself claims. It is closer to a flight
+recorder than a thermometer: it does not measure goodness, beauty, or
+eternity directly, and it does not directly measure an agent's weak spots
+either. It records the state of the evidence, the proxies it discloses, and,
+honestly, what remains `UNOBSERVED`. The posture — the mirror — is a
+separate layer from the receipts. 중용, the mean, is practiced, not scored.
+
 ## Philosophy version
 
 - **Philosophy:** V6 (Hyo supersedes one-sided Loyalty).
