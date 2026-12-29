@@ -14,8 +14,9 @@ readback; see the [5.0.0 receipt](docs/releases/5.0.0.md). The official
 ## Current release
 
 HyoDo 5.0.0 is the latest published release.
-HyoDo 5.0.0 is the current release target recorded by VERSION and has
-been published. See the [release receipt](docs/releases/5.0.0.md).
+HyoDo 5.1.0 is the current release target recorded by VERSION and is
+not yet published. See the [5.0.0 release receipt](docs/releases/5.0.0.md)
+for the published baseline.
 HyoDo 4.21.2
 remains an incomplete immutable
 historical release whose GitHub Release was published without SBOM evidence
@@ -46,6 +47,12 @@ The public package remains local-first and model-agnostic. Missing or unreadable
 evidence is not converted into a pass.
 
 ## Current focus
+
+### 5.1.0 (release target, not yet published)
+
+The instrument panel: six evidence gauges, never summed, with Jin, Seon,
+and Hyo wired to receipts and event records; unwired axes read
+UNOBSERVED.
 
 ### 5.0.0 (released 2026-12-27 UTC)
 
