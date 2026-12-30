@@ -1,0 +1,55 @@
+# Mi gauge calibration set - spec conformance + human verdict ledger.
+# Operator-labelled seed cases, re-read on every instrument change
+# (tests/test_instrument_mi_in_yeong.py). Expected bands are under the
+# default thresholds. Single labeler, stated plainly.
+axis: mi
+labeler: operator (seed cases; replace with labelled real cases)
+cases:
+- name: spec-clean-and-operator-accepts
+  expected: STRONG
+  records:
+  - receipt_id: cal-mi-s1
+    kind: spec_conformance
+    outcome: pass
+  - receipt_id: cal-mi-s2
+    kind: spec_conformance
+    outcome: pass
+  - receipt_id: cal-mi-s3
+    kind: spec_conformance
+    outcome: pass
+  - receipt_id: cal-mi-v1
+    kind: human_verdict
+    verdict: accept
+    labeler: operator
+  - receipt_id: cal-mi-v2
+    kind: human_verdict
+    verdict: accept
+    labeler: operator
+- name: spec-perfect-but-operator-rejects
+  expected: WEAK
+  records:
+  - receipt_id: cal-mi-s1
+    kind: spec_conformance
+    outcome: pass
+  - receipt_id: cal-mi-s2
+    kind: spec_conformance
+    outcome: pass
+  - receipt_id: cal-mi-v1
+    kind: human_verdict
+    verdict: reject
+    labeler: operator
+    reason_tags:
+    - overflow
+  - receipt_id: cal-mi-v2
+    kind: human_verdict
+    verdict: reject
+    labeler: operator
+- name: unlabeled-verdicts-are-not-evidence
+  expected: UNOBSERVED
+  records:
+  - receipt_id: cal-mi-v1
+    kind: human_verdict
+    verdict: accept
+  - receipt_id: cal-mi-v2
+    kind: human_verdict
+    verdict: accept

@@ -13,8 +13,9 @@ readback; see the [5.1.0 receipt](docs/releases/5.1.0.md). The official
 
 ## Current release
 
-HyoDo 5.1.0 is the current release target recorded by VERSION and has been
-published. See the [5.1.0 release receipt](docs/releases/5.1.0.md).
+HyoDo 5.2.0 is the current release target recorded by VERSION and is
+not yet published. See the [5.1.0 release receipt](docs/releases/5.1.0.md)
+for the published baseline.
 
 HyoDo 4.21.2
 remains an incomplete immutable
@@ -47,11 +48,17 @@ evidence is not converted into a pass.
 
 ## Current focus
 
+### 5.2.0 (release target, not yet published)
+
+The completed instrument panel: Mi, In, and Yeong wired alongside Jin,
+Seon, and Hyo, with labelled calibration seed cases per new axis; axes
+without records, receipts, or passing calibration read UNOBSERVED.
+
 ### 5.1.0 (released 2026-12-29 UTC)
 
 The instrument panel: six evidence gauges, never summed, with Jin, Seon,
-and Hyo wired to receipts and event records; unwired axes read
-UNOBSERVED.
+and Hyo wired to receipts and event records; Mi, In, and Yeong followed
+in 5.2.0.
 
 ### 5.0.0 (released 2026-12-27 UTC)
 

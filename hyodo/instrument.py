@@ -6,15 +6,15 @@ radar chart, enforced here in the data model rather than by convention:
 :class:`GaugeReading` has no score field, and the payload has no aggregate
 key to fill in later.
 
-Three gauges are live: Jin (:mod:`hyodo.jin`), Seon and Hyo
-(:mod:`hyodo.instrument_seon_hyo`, wired in here). The other three read
-UNOBSERVED -- honestly blank, not zero, not interpolated. That blank is the
-honesty proof, not a gap to hide: an axis leaves UNOBSERVED only when a
-calibrated proxy exists for it. A live gauge with no records also reads
-UNOBSERVED; wiring is not evidence.
+All six gauges are wired: Jin (:mod:`hyodo.jin`), Seon and Hyo
+(:mod:`hyodo.instrument_seon_hyo`), and Mi, In, and Yeong
+(:mod:`hyodo.instrument_mi_in_yeong`). Wiring is not evidence: a gauge
+with no records -- or, for Mi/In/Yeong, no passing calibration -- reads
+UNOBSERVED, honestly blank, not zero, not interpolated. That blank is the
+honesty proof, not a gap to hide.
 
-Interface for later axes (In/Yeong/Mi): produce a :class:`GaugeReading`
-for your axis and pass it via ``readings_override`` to
+A caller with its own calibrated aggregator may still pass a
+:class:`GaugeReading` via ``readings_override`` to
 :func:`read_instrument`. Do not sum, average, or rank readings against each
 other inside this module; weakest-axis/support narration belongs to the
 display layer and must cite receipts.
@@ -26,6 +26,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from hyodo.instrument_mi_in_yeong import (
+    InThresholds,
+    MiThresholds,
+    YeongThresholds,
+    read_in,
+    read_mi,
+    read_yeong,
+)
 from hyodo.instrument_seon_hyo import HyoThresholds, SeonThresholds, read_hyo, read_seon
 from hyodo.jin import Band, ClaimRecord, aggregate_jin, jin_thresholds
 from hyodo.posture import Posture, PostureError
@@ -46,6 +54,9 @@ AXIS_LABELS: Mapping[str, str] = {
 JIN_PROXY = "claim-observation match rate, correction presence, stale rate"
 SEON_PROXY = "declared-rule conformance over observed gate/policy checks"
 HYO_PROXY = "burden carried, protective gates, scope/consent, check-in cadence"
+MI_PROXY = "declared-spec conformance + human verdict ledger, shown separately"
+IN_PROXY = "decisions per task, re-asks of decided matters, stacked reports"
+YEONG_PROXY = "ledger continuity, decision retrievability, still-true checks"
 NO_PROXY_YET = "none yet (no calibrated proxy; axis stays blank)"
 
 
@@ -151,13 +162,85 @@ def _hyo_thresholds(posture: Posture) -> HyoThresholds:
     )
 
 
-def _from_seon_hyo(posture: Posture, axis: str, raw: Mapping[str, Any], proxy: str) -> GaugeReading:
-    """Adapt a Seon/Hyo aggregator dict onto the canonical panel axis.
+_MI_THRESHOLD_NAMES = frozenset({"weak_below", "strong_at_least", "min_observed_for_strong"})
+_IN_THRESHOLD_NAMES = frozenset(
+    {
+        "weak_below",
+        "strong_at_least",
+        "min_observed_for_strong",
+        "max_decisions_per_task_for_strong",
+        "weak_decisions_per_task_above",
+    }
+)
+_YEONG_THRESHOLD_NAMES = _MI_THRESHOLD_NAMES
 
-    The aggregators key themselves ``seon``/``hyo``; the panel keys are
-    ``goodness``/``hyo``. The label, cannot-see list, and threshold version
-    come from the posture, so the reading states whose norm it was read
-    under. ``who_decides_good`` rides in the basis when present.
+
+def _mi_thresholds(posture: Posture) -> MiThresholds:
+    """Mi band edges from the posture beauty axis, rejecting unknowns."""
+    declared = posture.axis("beauty").thresholds
+    unknown = set(declared) - _MI_THRESHOLD_NAMES
+    if unknown:
+        raise PostureError(f"unknown beauty threshold names: {sorted(unknown)}")
+    defaults = MiThresholds()
+    return MiThresholds(
+        weak_below=declared.get("weak_below", defaults.weak_below),
+        strong_at_least=declared.get("strong_at_least", defaults.strong_at_least),
+        min_observed_for_strong=int(
+            declared.get("min_observed_for_strong", defaults.min_observed_for_strong)
+        ),
+    )
+
+
+def _in_thresholds(posture: Posture) -> InThresholds:
+    """In band edges from the posture benevolence axis, rejecting unknowns."""
+    declared = posture.axis("benevolence").thresholds
+    unknown = set(declared) - _IN_THRESHOLD_NAMES
+    if unknown:
+        raise PostureError(f"unknown benevolence threshold names: {sorted(unknown)}")
+    defaults = InThresholds()
+    return InThresholds(
+        weak_below=declared.get("weak_below", defaults.weak_below),
+        strong_at_least=declared.get("strong_at_least", defaults.strong_at_least),
+        min_observed_for_strong=int(
+            declared.get("min_observed_for_strong", defaults.min_observed_for_strong)
+        ),
+        max_decisions_per_task_for_strong=declared.get(
+            "max_decisions_per_task_for_strong",
+            defaults.max_decisions_per_task_for_strong,
+        ),
+        weak_decisions_per_task_above=declared.get(
+            "weak_decisions_per_task_above",
+            defaults.weak_decisions_per_task_above,
+        ),
+    )
+
+
+def _yeong_thresholds(posture: Posture) -> YeongThresholds:
+    """Yeong band edges from the posture eternity axis, rejecting unknowns."""
+    declared = posture.axis("eternity").thresholds
+    unknown = set(declared) - _YEONG_THRESHOLD_NAMES
+    if unknown:
+        raise PostureError(f"unknown eternity threshold names: {sorted(unknown)}")
+    defaults = YeongThresholds()
+    return YeongThresholds(
+        weak_below=declared.get("weak_below", defaults.weak_below),
+        strong_at_least=declared.get("strong_at_least", defaults.strong_at_least),
+        min_observed_for_strong=int(
+            declared.get("min_observed_for_strong", defaults.min_observed_for_strong)
+        ),
+    )
+
+
+def _from_aggregator(
+    posture: Posture, axis: str, raw: Mapping[str, Any], proxy: str
+) -> GaugeReading:
+    """Adapt an aggregator dict onto the canonical panel axis.
+
+    The aggregators key themselves by romanized name (``seon``, ``mi``,
+    ...); the panel keys are canonical (``goodness``, ``beauty``, ...).
+    The label, cannot-see list, and threshold version come from the
+    posture, so the reading states whose norm it was read under.
+    ``who_decides_good`` rides in the basis when present.
     """
     basis = dict(raw["basis"])
     if "who_decides_good" in raw:
@@ -174,7 +257,8 @@ def _from_seon_hyo(posture: Posture, axis: str, raw: Mapping[str, Any], proxy: s
         threshold_version=posture.threshold_version,
         receipts=tuple(raw["receipts"]),
         reason=(
-            "no observed records for this gauge yet; blank is the honest reading"
+            raw.get("reason")
+            or "no observed records for this gauge yet; blank is the honest reading"
             if band == "UNOBSERVED"
             else None
         ),
@@ -186,17 +270,20 @@ def read_instrument(
     jin_records: Sequence[ClaimRecord] = (),
     readings_override: Mapping[str, GaugeReading] | None = None,
     seon_hyo_records: Iterable[Mapping[str, Any]] = (),
+    mi_in_yeong_records: Iterable[Mapping[str, Any]] = (),
 ) -> tuple[GaugeReading, ...]:
     """Read all six gauges under the declared posture, in canonical order.
 
     Jin is aggregated from ``jin_records``; Seon (goodness) and Hyo from
     ``seon_hyo_records`` (gate/policy/step/check-in event dicts, see
-    :mod:`hyodo.instrument_seon_hyo`). With no records those gauges read
-    UNOBSERVED -- wired, but blank until evidence exists. Remaining axes
-    read UNOBSERVED unless a later-phase aggregator supplies its reading
-    through ``readings_override`` (keyed by canonical axis key, threshold
-    version must match this posture -- stale-threshold readings are not
-    silently re-read). Overrides win over the built-in aggregators.
+    :mod:`hyodo.instrument_seon_hyo`); Mi (beauty), In (benevolence), and
+    Yeong (eternity) from ``mi_in_yeong_records`` (spec-conformance,
+    human-verdict, friction, and continuity event dicts, see
+    :mod:`hyodo.instrument_mi_in_yeong`). With no records a gauge reads
+    UNOBSERVED -- wired, but blank until evidence exists.
+    ``readings_override`` (keyed by canonical axis key, threshold version
+    must match this posture -- stale-threshold readings are not silently
+    re-read) wins over the built-in aggregators.
 
     Posture ``declared_rules`` are prose norms, not rule ids, so they are
     not used to filter records; who decides good is stated on the Seon
@@ -217,7 +304,7 @@ def read_instrument(
             )
     jin = aggregate_jin(jin_records, jin_thresholds(posture))
     events = list(seon_hyo_records)
-    seon = _from_seon_hyo(
+    seon = _from_aggregator(
         posture,
         "goodness",
         read_seon(
@@ -227,7 +314,7 @@ def read_instrument(
         ),
         SEON_PROXY,
     )
-    hyo = _from_seon_hyo(
+    hyo = _from_aggregator(
         posture,
         "hyo",
         read_hyo(
@@ -237,7 +324,44 @@ def read_instrument(
         ),
         HYO_PROXY,
     )
-    wired = {"goodness": seon, "hyo": hyo}
+    friction_events = list(mi_in_yeong_records)
+    mi = _from_aggregator(
+        posture,
+        "beauty",
+        read_mi(
+            friction_events,
+            thresholds=_mi_thresholds(posture),
+            threshold_version=posture.threshold_version,
+        ),
+        MI_PROXY,
+    )
+    in_reading = _from_aggregator(
+        posture,
+        "benevolence",
+        read_in(
+            friction_events,
+            thresholds=_in_thresholds(posture),
+            threshold_version=posture.threshold_version,
+        ),
+        IN_PROXY,
+    )
+    yeong = _from_aggregator(
+        posture,
+        "eternity",
+        read_yeong(
+            friction_events,
+            thresholds=_yeong_thresholds(posture),
+            threshold_version=posture.threshold_version,
+        ),
+        YEONG_PROXY,
+    )
+    wired = {
+        "goodness": seon,
+        "beauty": mi,
+        "benevolence": in_reading,
+        "hyo": hyo,
+        "eternity": yeong,
+    }
     readings: list[GaugeReading] = []
     for virtue in VIRTUE_CONTRACT:
         axis = virtue.key
@@ -265,7 +389,7 @@ def read_instrument(
                 _unobserved(
                     posture,
                     axis,
-                    "no calibrated proxy for this axis yet; blank is the honest reading",
+                    "no records for this gauge yet; blank is the honest reading",
                 )
             )
     return tuple(readings)
@@ -310,9 +434,12 @@ def render_instrument(readings: Sequence[GaugeReading]) -> str:
 __all__ = [
     "AXIS_LABELS",
     "HYO_PROXY",
+    "IN_PROXY",
     "JIN_PROXY",
+    "MI_PROXY",
     "NO_PROXY_YET",
     "SEON_PROXY",
+    "YEONG_PROXY",
     "GaugeReading",
     "instrument_payload",
     "read_instrument",

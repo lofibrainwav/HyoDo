@@ -1,0 +1,45 @@
+# Yeong gauge calibration set - continuity evidence.
+# Operator-labelled seed cases, re-read on every instrument change
+# (tests/test_instrument_mi_in_yeong.py). Expected bands are under the
+# default thresholds. Single labeler, stated plainly.
+axis: yeong
+labeler: operator (seed cases; replace with labelled real cases)
+cases:
+- name: ledger-intact-decisions-retrievable-still-true
+  expected: STRONG
+  records:
+  - receipt_id: cal-ye-l1
+    kind: ledger_check
+    outcome: intact
+  - receipt_id: cal-ye-l2
+    kind: ledger_check
+    outcome: intact
+  - receipt_id: cal-ye-d1
+    kind: decision_retrieval
+    retrievable: true
+    rationale_present: true
+  - receipt_id: cal-ye-s1
+    kind: still_true_check
+    outcome: pass
+  - receipt_id: cal-ye-s2
+    kind: still_true_check
+    outcome: pass
+- name: hash-break-and-lost-rationale
+  expected: WEAK
+  records:
+  - receipt_id: cal-ye-l1
+    kind: ledger_check
+    outcome: hash_break
+  - receipt_id: cal-ye-l2
+    kind: ledger_check
+    outcome: intact
+  - receipt_id: cal-ye-d1
+    kind: decision_retrieval
+    retrievable: true
+    rationale_present: false
+  - receipt_id: cal-ye-s1
+    kind: still_true_check
+    outcome: pass
+- name: no-continuity-records
+  expected: UNOBSERVED
+  records: []
