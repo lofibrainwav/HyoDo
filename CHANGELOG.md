@@ -5,6 +5,21 @@ All notable changes to HyoDo will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.0] - Unreleased
+
+Completes the `hyodo instrument` panel: Mi, In, and Yeong are wired
+alongside Jin, Seon, and Hyo, all reading from `--events` records. Mi
+shows declared-spec conformance and the human verdict ledger (labeler
+required) as separate sub-proxies, never merged; In reads
+cognitive-friction proxies (decisions demanded per task, re-asks of
+decided matters, stacked reports), lower friction reading stronger;
+Yeong reads continuity evidence (ledger gaps and hash breaks, decision
+retrievability, still-true re-verification). Each axis ships labelled
+calibration seed cases (`calibration/mi|in|yeong/cases.yaml`) and reads
+UNOBSERVED without records, receipts, or passing calibration. Bands stay
+ordinal, coverage stays next to the band, and there is still no
+composite score.
+
 ## [5.1.0] - Unreleased
 
 Adds the `hyodo instrument` panel: six evidence gauges

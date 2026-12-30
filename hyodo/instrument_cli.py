@@ -1,11 +1,13 @@
-"""``hyodo instrument``: print the six gauges, three wired, three blank.
+"""``hyodo instrument``: print the six gauges, all wired, blank without evidence.
 
 Read-only. Reads the operator's ``posture.yaml`` (``--posture``, else
 ``<root>/posture.yaml`` if present, else labelled builtin defaults) and
 claim receipts (``--receipts`` JSONL, else existing
 ``<root>/.hyodo/history.jsonl`` gate receipts adapted by
-:func:`hyodo.jin.records_from_history_rows`) and Seon/Hyo event records
-(``--events`` JSONL: gate/policy/step/check-in dicts). Runs no gates and
+:func:`hyodo.jin.records_from_history_rows`) and event records
+(``--events`` JSONL: gate/policy/step/check-in dicts for Seon/Hyo plus
+spec-conformance/human-verdict/friction/continuity dicts for
+Mi/In/Yeong; one file feeds all five event gauges). Runs no gates and
 writes nothing: a missing source reads UNOBSERVED, never zero.
 """
 
@@ -92,18 +94,23 @@ def instrument(
     ] = None,
     events: Annotated[
         Path | None,
-        typer.Option("--events", help="Event JSONL for the Seon/Hyo gauges."),
+        typer.Option("--events", help="Event JSONL for the Seon/Hyo/Mi/In/Yeong gauges."),
     ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit the machine-readable panel as JSON.")
     ] = False,
 ) -> None:
-    """Print six gauges; axes without a calibrated proxy read UNOBSERVED."""
+    """Print six gauges; axes without evidence read UNOBSERVED."""
     declared = _load_posture(root, posture)
     records = _load_records(root, receipts)
     try:
         event_rows = _jsonl_rows(events) if events is not None else []
-        readings = read_instrument(declared, records, seon_hyo_records=event_rows)
+        readings = read_instrument(
+            declared,
+            records,
+            seon_hyo_records=event_rows,
+            mi_in_yeong_records=event_rows,
+        )
     except PostureError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc

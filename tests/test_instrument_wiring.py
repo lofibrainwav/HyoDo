@@ -1,4 +1,4 @@
-"""Seon/Hyo gauges wired into the instrument panel.
+"""Seon/Hyo gauges wired into the instrument panel (Mi/In/Yeong: own file).
 
 Wiring is not evidence: with no event records both gauges read
 UNOBSERVED; with records they read their bands under the posture
@@ -38,7 +38,7 @@ def test_wired_gauges_blank_without_records() -> None:
         assert readings[axis].reading == "UNOBSERVED"
         assert readings[axis].coverage == 0.0
         assert readings[axis].reason
-    # The three unwired axes stay blank too; nothing is interpolated.
+    # Mi/In/Yeong stay blank without their records too; nothing interpolated.
     for axis in ("beauty", "benevolence", "eternity"):
         assert readings[axis].reading == "UNOBSERVED"
 

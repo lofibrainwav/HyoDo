@@ -1,0 +1,43 @@
+# In gauge calibration set - cognitive-friction proxies.
+# Operator-labelled seed cases, re-read on every instrument change
+# (tests/test_instrument_mi_in_yeong.py). Expected bands are under the
+# default thresholds. Single labeler, stated plainly.
+axis: in
+labeler: operator (seed cases; replace with labelled real cases)
+cases:
+- name: one-decision-no-reasks-no-stacking
+  expected: STRONG
+  records:
+  - receipt_id: cal-in-t1
+    kind: task_friction
+    decisions_demanded: 1
+  - receipt_id: cal-in-t2
+    kind: task_friction
+    decisions_demanded: 0
+  - receipt_id: cal-in-r1
+    kind: re_ask_check
+    reasked_decided: false
+  - receipt_id: cal-in-r2
+    kind: re_ask_check
+    reasked_decided: false
+  - receipt_id: cal-in-d1
+    kind: report_delivery
+    stacked: false
+- name: decision-heavy-with-reasks
+  expected: WEAK
+  records:
+  - receipt_id: cal-in-t1
+    kind: task_friction
+    decisions_demanded: 4
+  - receipt_id: cal-in-t2
+    kind: task_friction
+    decisions_demanded: 3
+  - receipt_id: cal-in-r1
+    kind: re_ask_check
+    reasked_decided: true
+  - receipt_id: cal-in-d1
+    kind: report_delivery
+    stacked: true
+- name: no-friction-records
+  expected: UNOBSERVED
+  records: []

@@ -25,11 +25,21 @@ axes:
       - "No irreversible action without its declared gate."
       - "No scope expansion beyond the assigned task without approval."
   beauty:
+    thresholds:
+      weak_below: 0.7
+      strong_at_least: 0.9
+      min_observed_for_strong: 5
     declared_rules:
       - "Ink is #0A0A0B, never #000000; amber accent per brand tokens."
       - "Icons are real SVG (Lucide/Feather), never glyphs or emoji."
       - "Human accept/reject verdicts are recorded with reason tags."
   benevolence:
+    thresholds:
+      weak_below: 0.7
+      strong_at_least: 0.9
+      min_observed_for_strong: 5
+      max_decisions_per_task_for_strong: 1.0
+      weak_decisions_per_task_above: 2.0
     declared_rules:
       - "Ask once; never re-ask an already-decided matter."
       - "Reports lead with the decision needed, not the process."
@@ -38,6 +48,10 @@ axes:
       - "Protective gates on irreversible actions are kept, not optimized away."
       - "Known facts are reused from memory instead of re-asked."
   eternity:
+    thresholds:
+      weak_below: 0.7
+      strong_at_least: 0.9
+      min_observed_for_strong: 5
     declared_rules:
       - "Receipts are append-only; past rows are never rewritten."
       - "Decisions stay retrievable with their rationale."

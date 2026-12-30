@@ -70,9 +70,34 @@ declared-rule conformance only, with `who_decides_good` stated on the
 reading; Hyo reads burden/respect proxies, weakest observed sub-proxy
 setting the band. Band edges may be declared in `posture.yaml` under the
 goodness/hyo `thresholds`. Wiring is not evidence: with no event records
-both gauges read `UNOBSERVED`, exactly like the three still-unwired axes
-(beauty, benevolence, eternity). That blank is the honesty proof, not a
+both gauges read `UNOBSERVED`. That blank is the honesty proof, not a
 gap to hide.
+
+## Phases 3-4: Mi, In, and Yeong wired into the panel
+
+Mi (beauty), In (benevolence), and Yeong (eternity) read from the same
+`--events` JSONL (`hyodo/instrument_mi_in_yeong.py` for accepted shapes):
+
+- **Mi** shows two sub-proxies separately in the basis, never merged into
+  one hidden number: declared-spec conformance (`spec_conformance`
+  pass/fail checks against the operator's tokens and rules) and the human
+  verdict ledger (`human_verdict` accept/reject, labeler required —
+  unlabeled verdicts are not evidence and are never counted). The weakest
+  observed sub-proxy sets the band, so a spec-perfect screen the operator
+  keeps rejecting still reads `WEAK`. Beauty itself is not seen.
+- **In** reads cognitive-friction proxies: decisions demanded per task,
+  re-asks of already-decided matters, and stacked reports. Lower friction
+  reads stronger; the average decisions per task is bounded directly so
+  one decision-heavy task cannot hide behind a healthy rate. Whether
+  reduced friction was kind or manipulative is not seen.
+- **Yeong** reads continuity evidence: ledger gaps and hash-chain breaks,
+  decision retrievability with rationale, and still-true re-verification
+  pass rate. Eternity itself is judged by the future and is not seen.
+
+Band edges may be declared in `posture.yaml` under the beauty,
+benevolence, and eternity `thresholds`; unknown threshold names are
+rejected, never silently defaulted. With no event records all three
+gauges read `UNOBSERVED`, exactly like the rest of the panel.
 
 ## Posture and calibration
 
@@ -86,5 +111,9 @@ readings keep their old thresholds.
 Each axis needs a calibration set — operator-labelled cases with known
 verdicts, re-read on every instrument change (the boiling-water check). The Jin
 seed set lives in `calibration/jin/cases.yaml` and runs in the test
-suite. An axis that cannot pass calibration stays blank. That rule is
-the root solution's root.
+suite. Mi, In, and Yeong ship seed sets in `calibration/mi/cases.yaml`,
+`calibration/in/cases.yaml`, and `calibration/yeong/cases.yaml`; their
+labelled cases are re-read under the default thresholds on every reading,
+and an axis whose calibration is missing, unlabeled, or failing reads
+`UNOBSERVED` even when records exist. An axis that cannot pass
+calibration stays blank. That rule is the root solution's root.
