@@ -12,10 +12,9 @@ import json
 from pathlib import Path
 
 import pytest
-from hyodo.cli.dispatch import app as cli_app
-from hyodo.posture import PostureError, default_posture, parse_posture
 from typer.testing import CliRunner
 
+from hyodo.cli.dispatch import app as cli_app
 from hyodo.instrument import instrument_payload, read_instrument
 from hyodo.instrument_mi_in_yeong import (
     load_calibration,
@@ -25,6 +24,7 @@ from hyodo.instrument_mi_in_yeong import (
     read_yeong,
     run_calibration,
 )
+from hyodo.posture import PostureError, default_posture, parse_posture
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
