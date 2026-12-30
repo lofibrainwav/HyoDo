@@ -14,8 +14,9 @@ readback; see the [5.1.0 receipt](docs/releases/5.1.0.md). The official
 ## Current release
 
 HyoDo 5.2.0 is the current release target recorded by VERSION and is
-not yet published. See the [5.1.0 release receipt](docs/releases/5.1.0.md)
-for the published baseline.
+not yet published. See the [5.2.0 release notes](docs/releases/5.2.0.md)
+for changes and release evidence, and the
+[5.1.0 release receipt](docs/releases/5.1.0.md) for the published baseline.
 
 HyoDo 4.21.2
 remains an incomplete immutable
