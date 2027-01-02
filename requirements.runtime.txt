@@ -11,7 +11,7 @@ markdown-it-py==4.4.0
 mdurl==0.1.2
 pydantic==2.14.4
 pydantic-core==2.50.5
-pygments==2.21.0
+pygments==2.21.1
 pyyaml==6.0.3
 referencing==0.37.0
 rich==15.0.0
